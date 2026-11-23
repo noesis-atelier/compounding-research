@@ -1,0 +1,22 @@
+title = "sota-research-convergence gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude gitignored virtualenvs, caches, built docs, and local portal runtime state."
+paths = [
+  '''(?:^|/)\.venv/''',
+  '''(?:^|/)artifacts/''',
+  '''(?:^|/)site/''',
+  '''(?:^|/)optuna\.db''',
+  '''(?:^|/)dagster_home/''',
+  '''(?:^|/)mlartifacts/''',
+  '''(?:^|/)mlflow\.db''',
+  '''(?:^|/)__pycache__/''',
+  '''\.pyc$''',
+  '''(?:^|/)\.pytest_cache/''',
+  '''(?:^|/)\.ruff_cache/''',
+  '''(?:^|/)\.hypothesis/''',
+  '''(?:^|/)\.cache/''',
+]

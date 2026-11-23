@@ -10,30 +10,22 @@
 
 ```bash
 uv sync --python 3.13
-uv run python scripts/seal_manifest.py --check
-bash scripts/check.sh
+make check
 ```
 
-### Self-Hosted Convergence Portals
+### Seamless Project Harness & `Makefile` Shortcuts
 
-- **Mac M5 Max (Native Loopback Coexistence with `tier0-quant`, `MAC_BROKER_PORTS=0`):**
+- **Project Harness:** Includes [.mcp.json](.mcp.json) (`codebase-memory` + `xerj`), [CLAUDE.md](CLAUDE.md), `.claude/` rules & slash workflows (`/converge-topic`, `/converge-check`, `/converge-host`), `orca.yaml` registration, and `topics/` starter templates (`topics/_template/`).
+- **Mac M5 Max Coexistence (`OFFSET=200` default, `MAC_BROKER_PORTS=0`):**
   ```bash
-  CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh start
-  CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh status
-  CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh index-xerj
+  make up        # start all 7 portals (:8210, :5250, :3200, :8280, :7775, :2918, shared xerj :9200)
+  make status    # verify HTTP 200 & MAC_BROKER_PORTS=0
+  make index     # index repo into XERJ (--prefix convergence)
   ```
-- **Run a General-Purpose Convergence Campaign:**
+- **Start a New Topic & Run a Fail-Closed Campaign:**
   ```bash
-  uv run python scripts/run_convergence_campaign.py \
-    --topic sota-general-baseline \
-    --cluster general-algorithm-search \
-    --track GENERAL_RESEARCH \
-    --hypothesis "Baseline quadratic objective convergence probe inside Monty sandbox" \
-    --code "alpha * alpha + 1.0" \
-    --baseline 4.0 \
-    --trials 3 \
-    --tags "monty,optuna,baseline-probe" \
-    --mlflow-uri http://127.0.0.1:5150
+  make topic TOPIC=my-topic
+  make campaign TOPIC=sota-general-baseline CLUSTER=general-algorithm-search
   ```
 - **Linux / Noesis (Docker Compose + Air-Gapped Evolution Sandbox):**
   ```bash

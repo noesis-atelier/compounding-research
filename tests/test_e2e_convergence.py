@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -2422,6 +2423,8 @@ class TestTier4RealWorldWorkflows:
 
             xerj_state_dir = tmp_path / "xerj-state"
             xerj_state_dir.mkdir(parents=True, exist_ok=True)
+            test_prefix = f"convergence-e2e-{uuid.uuid4().hex[:8]}"
+            index_env = {**env, "CONVERGENCE_XERJ_PREFIX": test_prefix}
             index_proc = subprocess.run(
                 [
                     bash_bin,
@@ -2432,7 +2435,7 @@ class TestTier4RealWorldWorkflows:
                     str(xerj_state_dir),
                 ],
                 cwd=str(index_repo),
-                env=env,
+                env=index_env,
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -2441,8 +2444,31 @@ class TestTier4RealWorldWorkflows:
             assert index_proc.returncode == 0, index_proc.stderr or index_proc.stdout
             index_out = index_proc.stdout + "\n" + index_proc.stderr
             assert "dry run" in index_out.lower()
-            assert "convergence-docs" in index_out
+            assert f"{test_prefix}-docs" in index_out
             assert not (index_repo / "artifacts" / "convergence-hosts").exists()
+
+            real_xerj_state_dir = tmp_path / "real-xerj-state"
+            real_xerj_state_dir.mkdir(parents=True, exist_ok=True)
+            real_index_proc = subprocess.run(
+                [
+                    bash_bin,
+                    str(src_host_script),
+                    "index-xerj",
+                    "--dry-run",
+                    "--state-dir",
+                    str(real_xerj_state_dir),
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert real_index_proc.returncode == 0, real_index_proc.stderr or real_index_proc.stdout
+            real_index_out = real_index_proc.stdout + "\n" + real_index_proc.stderr
+            assert "dry run" in real_index_out.lower()
+            assert "convergence-docs" in real_index_out
             assert (REPO_ROOT / "artifacts" / "convergence-hosts").exists() == (
                 had_repo_host_artifacts
             )
