@@ -1,0 +1,172 @@
+schema_version = "1.0.0"
+
+[budget]
+max_prod_loc = 1200
+max_module_loc = 350
+max_adrs = 12
+
+[planes.P1]
+name = "Evolutionary Algorithm & Code Discovery"
+winners = ["skydiscover", "shinka-evolve", "autoresearch-ratchet"]
+rejected_overlaps = ["aideml-host-only", "alphaevolve-closed"]
+upgrade_triggers = [
+  "OpenEvolve multi-language kernels",
+  "Darwin Godel Machine self-modifying harness",
+]
+
+[planes.P2]
+name = "Reflective Textual-Feedback & Policy Optimization"
+winners = ["dspy", "gepa"]
+rejected_overlaps = ["prompt-guessing", "manual-fewshot-tuning"]
+upgrade_triggers = [
+  "PrimeIntellect/verifiers RLVR rollout hub",
+]
+
+[planes.P3]
+name = "World Model, Literature Grounding & Dual Memory"
+winners = ["paper-qa", "openscholar", "xerj", "zensical"]
+rejected_overlaps = [
+  "mkdocs",
+  "mkdocs-material",
+  "bespoke-rag-store",
+  "ungrounded-citation-synthesis",
+]
+upgrade_triggers = [
+  "FutureHouse Kosmos structured world-model loop",
+  "EvoScientist structured ideation and experimentation memory",
+]
+
+[planes.P4]
+name = "Domain-Native Quant & Multi-Topic Discovery"
+winners = ["nautilus_trader", "hftbacktest", "polars", "duckdb"]
+rejected_overlaps = [
+  "rdagent",
+  "rd_agent",
+  "finrl",
+  "fingpt",
+  "yfinance",
+  "backtrader",
+  "vectorbt",
+  "zipline",
+]
+upgrade_triggers = [
+  "QuantaAlpha trajectory crossover logic inside isolated sandbox",
+  "FactorMiner anti-crowding correlation cluster indexing",
+]
+
+[planes.P5]
+name = "State-Based Eval Harnesses & Zero-Trust Sandboxes"
+winners = ["inspect-ai", "harbor", "pydantic-monty", "microsandbox", "openhands"]
+rejected_overlaps = [
+  "deepeval",
+  "unsandboxed-host-execution",
+  "crewai",
+  "autogen-chat-loop",
+]
+upgrade_triggers = [
+  "Firecracker or gVisor remote E2B microVM execution bursts",
+]
+
+[planes.P6]
+name = "Durable Orchestration, Trial Ledgers & Reactive Portals"
+winners = [
+  "dagster",
+  "mlflow",
+  "optuna",
+  "marimo",
+  "prometheus",
+  "grafana",
+  "opentelemetry-sdk",
+]
+rejected_overlaps = [
+  "wandb",
+  "clearml",
+  "neptune",
+  "prefect",
+  "streamlit",
+  "dash",
+  "gradio",
+  "fastapi",
+  "flask",
+  "starlette",
+]
+upgrade_triggers = [
+  "Temporal or Restate multi-day durable agent workflow replay",
+]
+
+[planes.P7]
+name = "Falsification, Formal & Supply-Chain Security Oracles"
+winners = [
+  "skfolio",
+  "ml4t-diagnostic",
+  "arch",
+  "statsmodels",
+  "hypothesis",
+  "pytest",
+  "ruff",
+  "ty",
+  "ast-grep",
+  "gitleaks",
+  "shellcheck",
+]
+rejected_overlaps = [
+  "black",
+  "isort",
+  "flake8",
+  "bandit",
+  "mypy",
+  "pyright",
+  "mlfinlab",
+  "pypfopt",
+]
+upgrade_triggers = [
+  "DoubleML causal de-confounding prior to factor promotion",
+  "CrossHair + Z3 formal invariant proofs and mutmut mutation testing",
+  "trivy + osv-scanner + syft + zizmor CI supply-chain gates",
+]
+
+[files."src/sota_convergence/__init__.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "Public typed contract and manifest surface"
+max_loc = 350
+
+[files."src/sota_convergence/contracts.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "Frozen Pydantic v2 models for 7 planes, 3 tracks, ratchet outcomes, and dual memory"
+max_loc = 350
+
+[files."src/sota_convergence/tracks.py"]
+how = "integrate"
+upstream = "nautilus_trader"
+secondary_upstreams = ["skfolio", "ml4t-diagnostic", "paper-qa", "harbor", "zensical"]
+feature = "Declarative contracts across Trading, Architecture/ADR, and General Research tracks"
+max_loc = 350
+
+[files."src/sota_convergence/ratchet.py"]
+how = "build-on"
+upstream = "pydantic-monty"
+secondary_upstreams = ["gepa", "xerj"]
+feature = "Fail-closed ratchet gate, XERJ-ready dual memory JSONL ledger, and Rust Monty sandbox runner"
+max_loc = 350
+
+[files."src/sota_convergence/manifest.py"]
+how = "integrate"
+upstream = "ast-grep"
+secondary_upstreams = ["zensical", "ruff"]
+feature = "Deterministic SHA-256 manifest builder and zero-overlap / LOC / ADR / host verifier"
+max_loc = 350
+
+[files."src/sota_convergence/definitions.py"]
+how = "build-on"
+upstream = "dagster"
+feature = "Official Dagster Definitions exposing convergence governance and track assets"
+max_loc = 350
+
+[files."src/sota_convergence/telemetry.py"]
+how = "build-on"
+upstream = "prometheus"
+secondary_upstreams = ["opentelemetry-sdk"]
+feature = "Official prometheus_client metrics collector and loopback HTTP exporter"
+max_loc = 350

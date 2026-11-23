@@ -1,0 +1,325 @@
+{
+  "adrs": {
+    "count": 4,
+    "files": [
+      "ADR-0001-seven-plane-sota-research-convergence-architecture.md",
+      "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md",
+      "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md",
+      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md"
+    ],
+    "sha256": {
+      "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "032e751bab5d5f18bc01b509fd6381ddccc98230c2caac39e4f233ddaaf12e63",
+      "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md": "9b675e79bc3db347215f83572ea1ddd5d2fa81fdf40a79e2b44e3ad037d0ba04",
+      "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md": "4447772a59a25b78226f259d7c321b06882ed09c62cbd9b34ff0aedad7e75c0d",
+      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md": "723e7bec249a6270175c1cdcd1671e2e7ac69791a9be5fae15fafa487807484f"
+    }
+  },
+  "budget": {
+    "max_adrs": 12,
+    "max_module_loc": 350,
+    "max_prod_loc": 1200
+  },
+  "hosting": {
+    "docker_compose_sha256": "5535358f4af6cf3db05a3ee11cad8fb4b34be41485b320bd886a853bb42e74b1",
+    "docker_services": {
+      "dagster-daemon": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "dagster-webserver": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:3000:3000"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "evolution-sandbox": {
+        "cap_drop": [
+          "ALL"
+        ],
+        "network_mode": "none",
+        "ports": [],
+        "profiles": [
+          "sandbox"
+        ],
+        "read_only": true,
+        "user": "1000:1000"
+      },
+      "grafana": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:3001:3000"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": null
+      },
+      "inspect-view": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:7575:7575"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "marimo": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:2718:2718"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "mlflow": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:5000:5000"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "optuna-dashboard": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:8080:8080"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "prometheus": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:9090:9090"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": null
+      },
+      "telemetry-exporter": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:9464:9464"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "xerj": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:9200:9200"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      },
+      "zensical": {
+        "cap_drop": [],
+        "network_mode": null,
+        "ports": [
+          "127.0.0.1:8010:8000"
+        ],
+        "profiles": [],
+        "read_only": false,
+        "user": "1000:1000"
+      }
+    },
+    "mac_host_script_sha256": "b9a0a45aa6de6aee7ef563e4f7ef444dcb5c66a23aa44fe2f22a1f32347b47e7"
+  },
+  "inputs_sha256": {
+    "orca_yaml": "ccae4d4fc66e5ad826ea6eda9128138733e4d275bfdd654483218c53f7c174db",
+    "pyproject_toml": "ed09dc3b1d0d85cab6d757d8656615cbd90977872972acdbb985bd360e6a5973",
+    "upstream_map_toml": "7a36d2a599e95bb93afa9bc7b6e8f57a57836f1cd5e29079e325a17a259878a2"
+  },
+  "manifest_sha256": "8d1635149d4924a86e1cddb250866caf31ba9849b88a448040df7fa715b97823",
+  "orca_lanes": [
+    "lane-1-literature-memory",
+    "lane-2-evolution-sandbox",
+    "lane-3-trading-falsification",
+    "lane-4-architecture-adr-gates"
+  ],
+  "planes": {
+    "P1": {
+      "name": "Evolutionary Algorithm & Code Discovery",
+      "rejected_overlaps": [
+        "aideml-host-only",
+        "alphaevolve-closed"
+      ],
+      "upgrade_triggers": [
+        "OpenEvolve multi-language kernels",
+        "Darwin Godel Machine self-modifying harness"
+      ],
+      "winners": [
+        "skydiscover",
+        "shinka-evolve",
+        "autoresearch-ratchet"
+      ]
+    },
+    "P2": {
+      "name": "Reflective Textual-Feedback & Policy Optimization",
+      "rejected_overlaps": [
+        "prompt-guessing",
+        "manual-fewshot-tuning"
+      ],
+      "upgrade_triggers": [
+        "PrimeIntellect/verifiers RLVR rollout hub"
+      ],
+      "winners": [
+        "dspy",
+        "gepa"
+      ]
+    },
+    "P3": {
+      "name": "World Model, Literature Grounding & Dual Memory",
+      "rejected_overlaps": [
+        "mkdocs",
+        "mkdocs-material",
+        "bespoke-rag-store",
+        "ungrounded-citation-synthesis"
+      ],
+      "upgrade_triggers": [
+        "FutureHouse Kosmos structured world-model loop",
+        "EvoScientist structured ideation and experimentation memory"
+      ],
+      "winners": [
+        "paper-qa",
+        "openscholar",
+        "xerj",
+        "zensical"
+      ]
+    },
+    "P4": {
+      "name": "Domain-Native Quant & Multi-Topic Discovery",
+      "rejected_overlaps": [
+        "rdagent",
+        "rd_agent",
+        "finrl",
+        "fingpt",
+        "yfinance",
+        "backtrader",
+        "vectorbt",
+        "zipline"
+      ],
+      "upgrade_triggers": [
+        "QuantaAlpha trajectory crossover logic inside isolated sandbox",
+        "FactorMiner anti-crowding correlation cluster indexing"
+      ],
+      "winners": [
+        "nautilus_trader",
+        "hftbacktest",
+        "polars",
+        "duckdb"
+      ]
+    },
+    "P5": {
+      "name": "State-Based Eval Harnesses & Zero-Trust Sandboxes",
+      "rejected_overlaps": [
+        "deepeval",
+        "unsandboxed-host-execution",
+        "crewai",
+        "autogen-chat-loop"
+      ],
+      "upgrade_triggers": [
+        "Firecracker or gVisor remote E2B microVM execution bursts"
+      ],
+      "winners": [
+        "inspect-ai",
+        "harbor",
+        "pydantic-monty",
+        "microsandbox",
+        "openhands"
+      ]
+    },
+    "P6": {
+      "name": "Durable Orchestration, Trial Ledgers & Reactive Portals",
+      "rejected_overlaps": [
+        "wandb",
+        "clearml",
+        "neptune",
+        "prefect",
+        "streamlit",
+        "dash",
+        "gradio",
+        "fastapi",
+        "flask",
+        "starlette"
+      ],
+      "upgrade_triggers": [
+        "Temporal or Restate multi-day durable agent workflow replay"
+      ],
+      "winners": [
+        "dagster",
+        "mlflow",
+        "optuna",
+        "marimo",
+        "prometheus",
+        "grafana",
+        "opentelemetry-sdk"
+      ]
+    },
+    "P7": {
+      "name": "Falsification, Formal & Supply-Chain Security Oracles",
+      "rejected_overlaps": [
+        "black",
+        "isort",
+        "flake8",
+        "bandit",
+        "mypy",
+        "pyright",
+        "mlfinlab",
+        "pypfopt"
+      ],
+      "upgrade_triggers": [
+        "DoubleML causal de-confounding prior to factor promotion",
+        "CrossHair + Z3 formal invariant proofs and mutmut mutation testing",
+        "trivy + osv-scanner + syft + zizmor CI supply-chain gates"
+      ],
+      "winners": [
+        "skfolio",
+        "ml4t-diagnostic",
+        "arch",
+        "statsmodels",
+        "hypothesis",
+        "pytest",
+        "ruff",
+        "ty",
+        "ast-grep",
+        "gitleaks",
+        "shellcheck"
+      ]
+    }
+  },
+  "repo_name": "sota-research-convergence",
+  "schema_version": "1.0.0",
+  "src_loc": {
+    "modules": {
+      "__init__.py": 36,
+      "contracts.py": 116,
+      "definitions.py": 112,
+      "manifest.py": 173,
+      "ratchet.py": 201,
+      "telemetry.py": 115,
+      "tracks.py": 120
+    },
+    "total": 873
+  }
+}

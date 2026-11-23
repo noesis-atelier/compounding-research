@@ -1,0 +1,57 @@
+name: sota-research-convergence
+topology:
+  single_active_broker_host: Noesis
+  mac_broker_ports: 0
+  docker_compose: docker/compose.convergence.yml
+  mac_host_script: scripts/convergence_host.sh
+lanes:
+  - id: lane-1-literature-memory
+    title: Literature Grounding, World Model & Dual Persistent Memory
+    track: GENERAL_RESEARCH
+    engine: paper-qa+openscholar+xerj+zensical
+    research_hosts:
+      - xerj:9200
+      - zensical:8010
+      - marimo:2718
+    handoff_artifacts:
+      - artifacts/memory/ideation.jsonl
+      - artifacts/memory/experimentation.jsonl
+    handoff_gate: grounded_literature_zero_phantom_citations
+
+  - id: lane-2-evolution-sandbox
+    title: Sample-Efficient Evolution & Reflective Pareto Optimization
+    track: GENERAL_RESEARCH
+    engine: skydiscover+shinka-evolve+dspy+gepa+pydantic-monty+harbor+inspect-ai
+    research_hosts:
+      - mlflow:5000
+      - optuna:8080
+      - inspect:7575
+    handoff_artifacts:
+      - artifacts/inspect-logs
+      - mlflow.db
+    handoff_gate: multi_trial_state_based_eval_pass
+
+  - id: lane-3-trading-falsification
+    title: Quantitative Pre-Wall & 6-Gate Falsification Bridge (Delegates to tier0-quant)
+    track: TRADING
+    engine: nautilus_trader+hftbacktest+skfolio+ml4t-diagnostic+arch+statsmodels
+    research_hosts:
+      - dagster:3000
+      - mlflow:5000
+      - grafana:3001
+    handoff_artifacts:
+      - SOTA_CONVERGENCE_MANIFEST.json
+    handoff_gate: pit_causal_wall_2026_10_15
+
+  - id: lane-4-architecture-adr-gates
+    title: Bounded MADR 4.0 ADRs, Zero-Overlap Atlas & Supply-Chain Security Gates
+    track: ARCHITECTURE_ADR
+    engine: ast-grep+ruff+ty+zensical+gitleaks+shellcheck+pytest
+    research_hosts:
+      - zensical:8010
+      - prometheus:9090
+      - grafana:3001
+    handoff_artifacts:
+      - docs/adr/CATALOG.md
+      - SOTA_CONVERGENCE_MANIFEST.json
+    handoff_gate: deterministic_sha256_manifest_parity

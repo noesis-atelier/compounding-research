@@ -1,0 +1,387 @@
+services:
+  mlflow:
+    image: sota-convergence-research:latest
+    cpus: "4.0"
+    mem_limit: 2g
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.convergence
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - mlflow
+      - server
+      - --backend-store-uri
+      - sqlite:////workspace/mlflow.db
+      - --default-artifact-root
+      - /workspace/mlartifacts
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --allowed-hosts
+      - mlflow:5000,127.0.0.1:5000,localhost:5000
+      - --cors-allowed-origins
+      - http://127.0.0.1:5000,http://localhost:5000
+      - --workers
+      - "2"
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ..:/workspace
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+      - MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  optuna-dashboard:
+    image: sota-convergence-research:latest
+    cpus: "2.0"
+    mem_limit: 1g
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - optuna-dashboard
+      - sqlite:////workspace/optuna.db
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ..:/workspace
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+    depends_on:
+      - mlflow
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  dagster-webserver:
+    image: sota-convergence-research:latest
+    cpus: "4.0"
+    mem_limit: 2g
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - dagster-webserver
+      - -m
+      - sota_convergence.definitions
+      - -h
+      - 0.0.0.0
+      - -p
+      - "3000"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ..:/workspace
+      - ./dagster.yaml:/workspace/dagster_home/dagster.yaml:ro
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+      - DAGSTER_HOME=/workspace/dagster_home
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - XERJ_URL=http://xerj:9200
+      - PYTHONPATH=/workspace/src:/workspace
+    depends_on:
+      - mlflow
+      - xerj
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  dagster-daemon:
+    image: sota-convergence-research:latest
+    cpus: "4.0"
+    mem_limit: 4g
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - dagster-daemon
+      - run
+      - -m
+      - sota_convergence.definitions
+    volumes:
+      - ..:/workspace
+      - ./dagster.yaml:/workspace/dagster_home/dagster.yaml:ro
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+      - DAGSTER_HOME=/workspace/dagster_home
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - XERJ_URL=http://xerj:9200
+      - PYTHONPATH=/workspace/src:/workspace
+    depends_on:
+      - dagster-webserver
+      - xerj
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  inspect-view:
+    image: sota-convergence-research:latest
+    cpus: "2.0"
+    mem_limit: 1g
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - inspect
+      - view
+      - start
+      - --host
+      - 0.0.0.0
+      - --port
+      - "7575"
+      - --log-dir
+      - /workspace/artifacts/inspect-logs
+    ports:
+      - "127.0.0.1:7575:7575"
+    volumes:
+      - ..:/workspace
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+    depends_on:
+      - mlflow
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  marimo:
+    image: sota-convergence-research:latest
+    cpus: "2.0"
+    mem_limit: 2g
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - marimo
+      - run
+      - notebooks/convergence_workbench.py
+      - --host
+      - 0.0.0.0
+      - --port
+      - "2718"
+      - --headless
+    ports:
+      - "127.0.0.1:2718:2718"
+    volumes:
+      - ..:/workspace
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+      - PYTHONPATH=/workspace/src:/workspace
+    depends_on:
+      - mlflow
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  zensical:
+    image: sota-convergence-research:latest
+    cpus: "2.0"
+    mem_limit: 1g
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - zensical
+      - serve
+      - --dev-addr
+      - 0.0.0.0:8000
+    ports:
+      - "127.0.0.1:8010:8000"
+    volumes:
+      - ..:/workspace
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+    depends_on:
+      - mlflow
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  telemetry-exporter:
+    image: sota-convergence-research:latest
+    cpus: "1.0"
+    mem_limit: 512m
+    pull_policy: never
+    user: "1000:1000"
+    working_dir: /workspace
+    command:
+      - python
+      - -m
+      - sota_convergence.telemetry
+    ports:
+      - "127.0.0.1:9464:9464"
+    volumes:
+      - ..:/workspace
+    environment:
+      - HOME=/tmp
+      - USER=sota
+      - LOGNAME=sota
+      - CONVERGENCE_REPO_ROOT=/workspace
+      - CONVERGENCE_METRICS_HOST=0.0.0.0
+      - CONVERGENCE_METRICS_PORT=9464
+    depends_on:
+      - mlflow
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    cpus: "1.0"
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    environment:
+      - GOMAXPROCS=2
+    depends_on:
+      - telemetry-exporter
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    cpus: "2.0"
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    environment:
+      - GOMAXPROCS=2
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  xerj:
+    image: sota-convergence-xerj:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.xerj
+    cpus: "2.0"
+    mem_limit: 2g
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - ../artifacts/xerj-data:/data
+    environment:
+      - HOME=/tmp
+      - XERJ_LOG=info
+      - XERJ_BIND_ADDRESS=0.0.0.0
+      - XERJ_ALLOW_INSECURE_NETWORK_BIND=true
+      - XERJ_DISABLE_FEEDBACK=true
+      - TOKIO_WORKER_THREADS=4
+      - RAYON_NUM_THREADS=4
+    command:
+      - --insecure
+      - --data-dir
+      - /data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  evolution-sandbox:
+    profiles:
+      - sandbox
+    image: sota-convergence-evolution-sandbox:latest
+    cpus: "4.0"
+    mem_limit: 8g
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.evolution-sandbox
+    network_mode: "none"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    user: "1000:1000"
+    volumes:
+      - ..:/workspace:ro
+    environment:
+      - HOME=/tmp
+      - USER=sandbox
+      - LOGNAME=sandbox
+    command:
+      - python
+      - -c
+      - "import shinka, skydiscover, gepa, pydantic_monty; print({'shinka': True, 'skydiscover': True, 'gepa': True, 'monty': True, 'network': 'none'})"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  prometheus_data:

@@ -1,0 +1,61 @@
+id: no-banned-overlap-library-import
+language: python
+severity: error
+message: Banned or overlapping library prohibited by upstream-map.toml zero-overlap policy.
+rule:
+  any:
+    - pattern: import rdagent
+    - pattern: from rdagent import $$$
+    - pattern: import rd_agent
+    - pattern: from rd_agent import $$$
+    - pattern: import finrl
+    - pattern: from finrl import $$$
+    - pattern: import fingpt
+    - pattern: from fingpt import $$$
+    - pattern: import wandb
+    - pattern: from wandb import $$$
+    - pattern: import clearml
+    - pattern: from clearml import $$$
+    - pattern: import neptune
+    - pattern: from neptune import $$$
+    - pattern: import prefect
+    - pattern: from prefect import $$$
+    - pattern: import deepeval
+    - pattern: from deepeval import $$$
+    - pattern: import mkdocs
+    - pattern: from mkdocs import $$$
+    - pattern: import streamlit
+    - pattern: from streamlit import $$$
+    - pattern: import dash
+    - pattern: from dash import $$$
+    - pattern: import gradio
+    - pattern: from gradio import $$$
+    - pattern: import fastapi
+    - pattern: from fastapi import $$$
+    - pattern: import flask
+    - pattern: from flask import $$$
+    - pattern: import starlette
+    - pattern: from starlette import $$$
+    - pattern: import yfinance
+    - pattern: from yfinance import $$$
+    - pattern: import backtrader
+    - pattern: from backtrader import $$$
+    - pattern: import vectorbt
+    - pattern: from vectorbt import $$$
+    - pattern: import mlfinlab
+    - pattern: from mlfinlab import $$$
+---
+id: no-hardcoded-live-broker-ports
+language: python
+severity: error
+message: Hardcoded live real-money broker endpoint port is forbidden in research convergence code.
+rule:
+  any:
+    - pattern: "4001"
+    - pattern: "7496"
+    - pattern: "8798"
+    - pattern: "8796"
+    - pattern: '"4001"'
+    - pattern: '"7496"'
+    - pattern: '"8798"'
+    - pattern: '"8796"'

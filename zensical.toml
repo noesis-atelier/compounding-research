@@ -1,0 +1,76 @@
+[project]
+site_name = "sota-research-convergence — 7-Plane SOTA Research Convergence Portal"
+site_description = "Self-hosted dual-machine 7-plane SOTA research convergence architecture across Trading Falsification, Architecture/ADRs, and General-Purpose Autonomous Research."
+docs_dir = "docs"
+site_dir = "site"
+
+nav = [
+  { "Overview" = "index.md" },
+  { "7-Plane Convergence Workflow" = "CONVERGENCE_WORKFLOW.md" },
+  { "Dual-Machine Hosting Topology" = "HOSTING_TOPOLOGY.md" },
+  { "Practice Tracks" = [
+    { "Track A: Trading & Pre-Wall Falsification" = "tracks/TRADING_CONVERGENCE.md" },
+    { "Track B: Architecture, Repos & Bounded ADRs" = "tracks/ARCHITECTURE_ADR_CONVERGENCE.md" },
+    { "Track C: General-Purpose Autonomous Research" = "tracks/GENERAL_RESEARCH_CONVERGENCE.md" },
+  ] },
+  { "Bounded MADR 4.0 ADRs (1..12)" = [
+    { "ADR Catalog" = "adr/CATALOG.md" },
+    { "ADR-0001: Seven-Plane Convergence" = "adr/ADR-0001-seven-plane-sota-research-convergence-architecture.md" },
+    { "ADR-0002: Dual-Machine Self-Hosted Stack" = "adr/ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md" },
+    { "ADR-0003: Three-Track Practice Architecture" = "adr/ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md" },
+    { "ADR-0004: Dual Memory & Fail-Closed Ratchet" = "adr/ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.code.select",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
