@@ -16,10 +16,24 @@ bash scripts/check.sh
 
 ### Self-Hosted Convergence Portals
 
-- **Mac M5 Max (Native Loopback, `MAC_BROKER_PORTS=0`):**
+- **Mac M5 Max (Native Loopback Coexistence with `tier0-quant`, `MAC_BROKER_PORTS=0`):**
   ```bash
-  bash scripts/convergence_host.sh start
-  bash scripts/convergence_host.sh status
+  CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh start
+  CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh status
+  CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh index-xerj
+  ```
+- **Run a General-Purpose Convergence Campaign:**
+  ```bash
+  uv run python scripts/run_convergence_campaign.py \
+    --topic sota-general-baseline \
+    --cluster general-algorithm-search \
+    --track GENERAL_RESEARCH \
+    --hypothesis "Baseline quadratic objective convergence probe inside Monty sandbox" \
+    --code "alpha * alpha + 1.0" \
+    --baseline 4.0 \
+    --trials 3 \
+    --tags "monty,optuna,baseline-probe" \
+    --mlflow-uri http://127.0.0.1:5150
   ```
 - **Linux / Noesis (Docker Compose + Air-Gapped Evolution Sandbox):**
   ```bash

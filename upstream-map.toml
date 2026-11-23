@@ -215,6 +215,13 @@ secondary_upstreams = ["zensical"]
 feature = "Deterministic SHA-256 SOTA_CONVERGENCE_MANIFEST.json sealer & verifier"
 max_loc = 100
 
+[files."scripts/run_convergence_campaign.py"]
+how = "build-on"
+upstream = "optuna"
+secondary_upstreams = ["mlflow", "pydantic-monty"]
+feature = "Reusable multi-track convergence campaign CLI with Optuna, MLflow 3, Monty & Dual Memory"
+max_loc = 250
+
 [files."evals/convergence_eval.py"]
 how = "build-on"
 upstream = "inspect-ai"
