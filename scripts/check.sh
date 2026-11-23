@@ -46,4 +46,20 @@ else
   exit 1
 fi
 
+echo "=== 10. GitHub Actions security audit (zizmor) ==="
+if command -v zizmor >/dev/null 2>&1; then
+  zizmor --offline .github/workflows/
+else
+  echo "[ERROR] zizmor binary missing from PATH" >&2
+  exit 1
+fi
+
+echo "=== 11. Container & IaC misconfiguration scan (trivy config) ==="
+if command -v trivy >/dev/null 2>&1; then
+  trivy config --exit-code 1 --severity CRITICAL,HIGH,MEDIUM docker/
+else
+  echo "[ERROR] trivy binary missing from PATH" >&2
+  exit 1
+fi
+
 echo "[ALL GATES PASSED]"

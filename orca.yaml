@@ -4,11 +4,118 @@ topology:
   mac_broker_ports: 0
   docker_compose: docker/compose.convergence.yml
   mac_host_script: scripts/convergence_host.sh
+upstream_skills_lock: UPSTREAM_SKILLS_LOCK.json
+scripts:
+  host: bash scripts/convergence_host.sh
+  check: bash scripts/check.sh
+  seal: uv run python scripts/seal_manifest.py --check
+  audit: uv run python scripts/convergence_audit.py
+federation:
+  primary_host: Noesis
+  mac_broker_ports: 0
+  xerj_prefix: convergence
+  delegates_trading_to: tier0-quant
+agents:
+  claude:
+    model: claude-fable-5-2
+    effort: xhigh
+    role: primary-author
+  codex:
+    model: gpt-6.2-astra
+    reasoning_effort: xhigh
+    role: adversarial-critic
+  opencode:
+    model: anthropic/claude-sonnet-5-5
+    role: evolution-auditor
+  antigravity:
+    harness: antigravity
+    role: architecture-ui-reviewer
+  dsh:
+    harness: deepseek-harness
+    role: long-context-audit
+  omp:
+    harness: oh-my-pi
+    role: effort-scaled-worker
+runtime_resilience:
+  cross_vendor_failover: true
+  circuit_breaker:
+    trigger_on:
+      - rate_limit_429
+      - quota_exhaustion
+      - stall_timeout_s_300
+    fallback_order:
+      claude: [opencode, codex, antigravity]
+      codex: [antigravity, opencode, claude]
+      antigravity: [claude, opencode, codex]
+      opencode: [claude, antigravity, codex]
+    never_downgrade_fail_closed_gates: true
+orchestration:
+  coordinator: claude:convergence-coordinator
+  coordination_protocol:
+    intra_team_bus: claude-code-agent-teams
+    cross_worktree_bus: stablyai/orca isolated worktrees
+    shared_knowledge_plane: codebase-memory-mcp + xerj:9200 (--prefix convergence) + mlflow:5000 + dagster:3000
+  veto_lanes:
+    - lane-3-trading-falsification
+    - lane-4-architecture-adr-gates
+  dag:
+    - stage: literature-and-world-model
+      lanes: [lane-1-literature-memory]
+      needs: []
+      gates: [grounded_literature_zero_phantom_citations]
+    - stage: evolution-and-reflective-eval
+      lanes: [lane-2-evolution-sandbox]
+      needs: [literature-and-world-model]
+      gates: [multi_trial_state_based_eval_pass, zero_trust_sandbox_isolation]
+    - stage: trading-prewall-falsification
+      lanes: [lane-3-trading-falsification]
+      needs: [literature-and-world-model, evolution-and-reflective-eval]
+      requires: tier0_quant_prewall_2026_10_15 AND MAC_BROKER_PORTS == 0
+      gates: [pit_causal_wall_2026_10_15, mac_broker_ports_zero]
+    - stage: architecture-adr-and-supply-chain
+      lanes: [lane-4-architecture-adr-gates]
+      needs: [evolution-and-reflective-eval, trading-prewall-falsification]
+      gates: [deterministic_sha256_manifest_parity, zero_overlap_plane_bijection]
 lanes:
   - id: lane-1-literature-memory
     title: Literature Grounding, World Model & Dual Persistent Memory
     track: GENERAL_RESEARCH
-    engine: paper-qa+openscholar+xerj+zensical
+    engine: paper-qa+openscholar+xerj+zensical+codebase-memory-mcp+mcp
+    consumes_from: []
+    produces_for:
+      - lane-2-evolution-sandbox
+      - lane-3-trading-falsification
+    agent: claude
+    secondary_agent: opencode
+    review_agent: opencode
+    author_chain: [claude, opencode, antigravity]
+    review_chain: [opencode, antigravity, codex]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: opencode:anthropic/claude-sonnet-5-5
+      reviewer: opencode:anthropic/claude-sonnet-5-5
+      fallback: antigravity:antigravity
+    skills:
+      - ml4t-agent-state-memory
+      - tier0-upstream-convergence
+      - verification-before-completion
+    lane_rule: rules/lane-1-literature-memory.md
+    active_sota_frameworks:
+      - paper-qa
+      - openscholar
+      - xerj
+      - zensical
+      - marimo
+      - codebase-memory-mcp
+      - mcp
+      - pydantic
+    conditional_sota_frameworks:
+      - framework: Future-House/kosmos
+        plane: P3
+        trigger: Activate structured world-model loop for multi-paper hypothesis trees
+      - framework: EvoScientist/EvoScientist
+        plane: P3
+        trigger: Activate structured ideation and experimentation memory distillation
     research_hosts:
       - xerj:9200
       - zensical:8010
@@ -21,11 +128,58 @@ lanes:
   - id: lane-2-evolution-sandbox
     title: Sample-Efficient Evolution & Reflective Pareto Optimization
     track: GENERAL_RESEARCH
-    engine: skydiscover+shinka-evolve+dspy+gepa+pydantic-monty+harbor+inspect-ai
+    engine: skydiscover+shinka-evolve+dspy+gepa+pydantic-monty+harbor+inspect-ai+promptfoo+skillevaluator
+    consumes_from:
+      - lane-1-literature-memory
+    produces_for:
+      - lane-3-trading-falsification
+      - lane-4-architecture-adr-gates
+    agent: claude
+    secondary_agent: codex
+    review_agent: codex
+    author_chain: [claude, codex, opencode]
+    review_chain: [codex, opencode, antigravity]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: codex:gpt-6.2-astra
+      reviewer: codex:gpt-6.2-astra
+      fallback: opencode:anthropic/claude-sonnet-5-5
+    skills:
+      - skillevaluator
+      - ml4t-research-operator
+      - orchestration
+      - orca-cli
+      - orca-per-workspace-env
+    lane_rule: rules/lane-2-evolution-sandbox.md
+    active_sota_frameworks:
+      - skydiscover
+      - shinka-evolve
+      - autoresearch-ratchet
+      - dspy
+      - gepa
+      - pydantic-monty
+      - microsandbox
+      - openhands
+      - harbor
+      - inspect-ai
+      - promptfoo
+      - skillevaluator
+      - mlflow
+      - optuna
+    conditional_sota_frameworks:
+      - framework: algorithmicsuperintelligence/openevolve
+        plane: P1
+        trigger: Activate for multi-language evolutionary kernel search inside sandbox
+      - framework: PrimeIntellect-ai/verifiers
+        plane: P2
+        trigger: Activate for RLVR rollout verification on multi-turn harnesses
+      - framework: firecracker-microvm/firecracker
+        plane: P5
+        trigger: Activate on Noesis when remote microVM bursts exceed local libkrun
     research_hosts:
       - mlflow:5000
-      - optuna:8080
-      - inspect:7575
+      - optuna-dashboard:8080
+      - inspect-view:7575
     handoff_artifacts:
       - artifacts/inspect-logs
       - mlflow.db
@@ -34,23 +188,127 @@ lanes:
   - id: lane-3-trading-falsification
     title: Quantitative Pre-Wall & 6-Gate Falsification Bridge (Delegates to tier0-quant)
     track: TRADING
-    engine: nautilus_trader+hftbacktest+skfolio+ml4t-diagnostic+arch+statsmodels
+    engine: nautilus_trader+hftbacktest+skfolio+ml4t-diagnostic+arch+statsmodels+doubleml+mapie+z3+crosshair
+    consumes_from:
+      - lane-1-literature-memory
+      - lane-2-evolution-sandbox
+    produces_for:
+      - lane-4-architecture-adr-gates
+    agent: claude
+    secondary_agent: codex
+    review_agent: codex
+    author_chain: [claude, codex, opencode]
+    review_chain: [codex, antigravity, opencode]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: codex:gpt-6.2-astra
+      reviewer: codex:gpt-6.2-astra
+      fallback: opencode:anthropic/claude-sonnet-5-5
+    skills:
+      - tier0-quant-falsification
+      - ml4t-point-in-time
+      - ml4t-polars-patterns
+      - ml4t-cpcv
+      - ml4t-deflated-sharpe
+      - ml4t-causal-identification
+      - backtest-expert
+    lane_rule: rules/lane-3-trading-falsification.md
+    active_sota_frameworks:
+      - nautilus_trader
+      - hftbacktest
+      - polars
+      - duckdb
+      - dagster
+      - mlflow
+      - skfolio
+      - ml4t-diagnostic
+      - arch
+      - statsmodels
+      - doubleml
+      - mapie
+      - z3
+      - crosshair
+    conditional_sota_frameworks:
+      - framework: QuantaAlpha/QuantaAlpha
+        plane: P4
+        trigger: Activate trajectory crossover strictly inside sandbox on pre-wall data
+      - framework: PriorLabs/TabPFN
+        plane: P4
+        trigger: Activate for small-sample regime classification after PIT cutoff <= 2026-10-15 audit
+      - framework: py-why/causal-learn
+        plane: P7
+        trigger: Activate alongside DoubleML for causal discovery refutation prior to factor promotion
     research_hosts:
-      - dagster:3000
+      - dagster-webserver:3000
       - mlflow:5000
+      - telemetry-exporter:9464
       - grafana:3001
     handoff_artifacts:
       - SOTA_CONVERGENCE_MANIFEST.json
     handoff_gate: pit_causal_wall_2026_10_15
+    gated_by: tier0_quant_prewall_2026_10_15 AND MAC_BROKER_PORTS == 0
 
   - id: lane-4-architecture-adr-gates
     title: Bounded MADR 4.0 ADRs, Zero-Overlap Atlas & Supply-Chain Security Gates
     track: ARCHITECTURE_ADR
-    engine: ast-grep+ruff+ty+zensical+gitleaks+shellcheck+pytest
+    engine: uv+orca+ast-grep+ruff+ty+zensical+gitleaks+shellcheck+pytest+trivy+osv-scanner+syft+zizmor
+    consumes_from:
+      - lane-2-evolution-sandbox
+      - lane-3-trading-falsification
+    produces_for: []
+    agent: claude
+    secondary_agent: antigravity
+    review_agent: antigravity
+    author_chain: [claude, antigravity, opencode]
+    review_chain: [antigravity, codex, opencode]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: antigravity:antigravity
+      reviewer: antigravity:antigravity
+      fallback: codex:gpt-6.2-astra
+    skills:
+      - tier0-code-intel-and-gates
+      - tier0-upstream-convergence
+      - tier0-upstream-dashboards-and-observability
+      - dagster-docs-skill
+      - security-audit
+      - skillevaluator
+      - verification-before-completion
+    lane_rule: rules/lane-4-architecture-adr-gates.md
+    active_sota_frameworks:
+      - uv
+      - orca
+      - zensical
+      - prometheus
+      - prometheus-client
+      - grafana
+      - opentelemetry-sdk
+      - hypothesis
+      - pytest
+      - ruff
+      - ty
+      - ast-grep
+      - gitleaks
+      - shellcheck
+      - trivy
+      - osv-scanner
+      - syft
+      - zizmor
+    conditional_sota_frameworks:
+      - framework: temporalio/temporal
+        plane: P6
+        trigger: Activate for multi-day durable agent workflow replay
+      - framework: sigstore/cosign
+        plane: P7
+        trigger: Activate for OCI artifact signing on Noesis container releases
+      - framework: boxed/mutmut
+        plane: P7
+        trigger: Activate mutation testing on critical fail-closed ratchet and risk modules
     research_hosts:
       - zensical:8010
       - prometheus:9090
       - grafana:3001
+      - telemetry-exporter:9464
     handoff_artifacts:
       - docs/adr/CATALOG.md
       - SOTA_CONVERGENCE_MANIFEST.json

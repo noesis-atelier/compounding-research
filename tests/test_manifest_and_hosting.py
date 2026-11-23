@@ -2,17 +2,31 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
-from dagster import MaterializeResult
-from evals.convergence_eval import convergence_governance_eval
+from dagster import MaterializeResult, MetadataValue
+from evals.convergence_eval import _run_probe, convergence_governance_eval
 from inspect_ai import eval as inspect_eval
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
 from prometheus_client import CollectorRegistry
+from scripts.convergence_audit import run_audit, validate_compose
 
+import sota_convergence.definitions as definitions_mod
+from sota_convergence.contracts import ConvergenceTrack, MemoryKind, MemoryRecord, RatchetAction
 from sota_convergence.definitions import (
     architecture_adr_gate_asset,
     convergence_manifest_asset,
@@ -21,8 +35,14 @@ from sota_convergence.definitions import (
     general_research_ratchet_asset,
     trading_track_gate_asset,
 )
-from sota_convergence.manifest import build_convergence_manifest, verify_convergence_manifest
-from sota_convergence.telemetry import collect_convergence_metrics
+from sota_convergence.manifest import (
+    _check_pyproject_overlaps,
+    build_convergence_manifest,
+    discover_adrs,
+    verify_convergence_manifest,
+)
+from sota_convergence.ratchet import DualMemoryLedger
+from sota_convergence.telemetry import _ConvergenceCollector, collect_convergence_metrics
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,7 +77,7 @@ def test_prometheus_collector_populates_registry() -> None:
     registry = CollectorRegistry()
     snapshot = collect_convergence_metrics(REPO_ROOT, registry=registry)
     assert snapshot["manifest_valid"] == 1
-    assert snapshot["adr_count"] == 4
+    assert snapshot["adr_count"] == 5
     assert snapshot["plane_winners_total"] >= 20
     metric_names = {family.name for family in registry.collect()}
     assert {
@@ -86,9 +106,17 @@ def test_docker_compose_loopback_and_airgapped_sandbox() -> None:
         "xerj",
     }
     assert expected_core.issubset(services.keys())
+    param_re = re.compile(r"^127\.0\.0\.1:\$\{CONVERGENCE_[A-Z0-9_]+_PORT:-\d+\}:\d+$")
+    host_ports: list[int] = []
     for name in expected_core:
         for port_entry in services[name].get("ports", []):
-            assert str(port_entry).startswith("127.0.0.1:")
+            match = param_re.fullmatch(str(port_entry))
+            assert match is not None, f"{name} port {port_entry!r} not parameterized loopback"
+            host_ports.append(int(str(port_entry).split(":-")[1].split("}", 1)[0]))
+    assert len(host_ports) == len(set(host_ports))
+    assert "CONVERGENCE_MLFLOW_PORT" in " ".join(services["mlflow"]["command"])
+    assert "--unsafe-allow-unauthenticated" in services["inspect-view"]["command"]
+    assert "CONVERGENCE_INSPECT_PORT" in " ".join(services["inspect-view"]["command"])
 
     sandbox = services["evolution-sandbox"]
     assert sandbox["profiles"] == ["sandbox"]
@@ -97,6 +125,21 @@ def test_docker_compose_loopback_and_airgapped_sandbox() -> None:
     assert sandbox["cap_drop"] == ["ALL"]
     assert "no-new-privileges:true" in sandbox["security_opt"]
     assert sandbox["user"] == "1000:1000"
+    assert validate_compose(REPO_ROOT) == []
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI absent")
+def test_docker_compose_config_quiet_when_available() -> None:
+    docker_bin = shutil.which("docker")
+    assert docker_bin is not None
+    proc = subprocess.run(
+        [docker_bin, "compose", "-f", "docker/compose.convergence.yml", "config", "--quiet"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 def test_mac_host_script_port_and_broker_guards() -> None:
@@ -116,6 +159,42 @@ def test_mac_host_script_port_and_broker_guards() -> None:
         assert f"iTCP:{port}" in host_script
 
 
+def test_mac_host_script_rejects_empty_mac_broker_ports(tmp_path: Path) -> None:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    host_script = REPO_ROOT / "scripts" / "convergence_host.sh"
+    state_dir = tmp_path / "host_state"
+    bad_env = {**os.environ, "MAC_BROKER_PORTS": "", "CONVERGENCE_PORT_OFFSET": "250"}
+    for args in (
+        ["status"],
+        ["restart", "--state-dir", str(state_dir)],
+        ["index-xerj", "--dry-run", "--state-dir", str(state_dir)],
+    ):
+        proc = subprocess.run(
+            [bash_bin, str(host_script), *args],
+            cwd=str(REPO_ROOT),
+            env=bad_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, f"{args} unexpectedly passed with empty MAC_BROKER_PORTS"
+        assert "MAC_BROKER_PORTS must be 0 on Mac" in proc.stderr
+    assert not state_dir.exists()
+
+    ok_env = {**os.environ, "MAC_BROKER_PORTS": "0", "CONVERGENCE_PORT_OFFSET": "250"}
+    status_ok = subprocess.run(
+        [bash_bin, str(host_script), "status"],
+        cwd=str(REPO_ROOT),
+        env=ok_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "MAC_BROKER_PORTS must be 0 on Mac" not in status_ok.stderr
+    assert "MAC_BROKER_PORTS=0" in status_ok.stdout
+
+
 def test_inspect_ai_governance_eval_passes_100_percent(tmp_path: Path) -> None:
     logs = inspect_eval(
         convergence_governance_eval(),
@@ -125,7 +204,7 @@ def test_inspect_ai_governance_eval_passes_100_percent(tmp_path: Path) -> None:
     assert len(logs) == 1
     assert logs[0].status == "success"
     assert logs[0].results is not None
-    assert logs[0].results.completed_samples == 4
+    assert logs[0].results.completed_samples == 10
     assert logs[0].results.scores[0].metrics["mean"].value == pytest.approx(1.0)
 
 
@@ -139,3 +218,859 @@ def test_marimo_workbench_passes_strict_check() -> None:
         text=True,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_r1_52_winners_bijection_and_audit_passes() -> None:
+    upstream_map = tomllib.loads((REPO_ROOT / "upstream-map.toml").read_text(encoding="utf-8"))
+    counts = {pid: len(cfg["winners"]) for pid, cfg in upstream_map["planes"].items()}
+    assert counts == {"P1": 3, "P2": 2, "P3": 6, "P4": 4, "P5": 7, "P6": 11, "P7": 19}
+    assert sum(counts.values()) == 52
+    assert run_audit(REPO_ROOT) == []
+
+
+def test_r1_atlas_217_unique_slugs_and_pyproject_overlap_guard(tmp_path: Path) -> None:
+    atlas_text = (REPO_ROOT / "docs" / "STARRED_AND_BEYOND_ATLAS.md").read_text(encoding="utf-8")
+    slugs = re.findall(
+        r"\[([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)\]\(https://github\.com/\1\)", atlas_text
+    )
+    assert len(slugs) == 217
+    assert len({s.lower() for s in slugs}) == 217
+
+    bad_pyproject = tmp_path / "pyproject.toml"
+    banned_pkg = "wan" + "db"
+    bad_pyproject.write_text(f'[project]\ndependencies = ["{banned_pkg}>=0.1"]\n', encoding="utf-8")
+    assert _check_pyproject_overlaps(bad_pyproject, {banned_pkg})
+
+    pep508_pyproject = tmp_path / "pyproject_url.toml"
+    pep508_pyproject.write_text(
+        f'[project]\ndependencies = ["{banned_pkg}@https://example.com/w.whl"]\n',
+        encoding="utf-8",
+    )
+    assert _check_pyproject_overlaps(pep508_pyproject, {banned_pkg})
+
+    for ws_spec in (f"  {banned_pkg}>=0.1", f" {banned_pkg}[all]@https://example.com/w.whl"):
+        ws_pyproject = tmp_path / "pyproject_ws.toml"
+        ws_pyproject.write_text(
+            f'[project]\ndependencies = ["{ws_spec}"]\n',
+            encoding="utf-8",
+        )
+        assert _check_pyproject_overlaps(ws_pyproject, {banned_pkg}), ws_spec
+
+
+def _copy_audit_workspace(dest: Path) -> Path:
+    dest.mkdir(parents=True, exist_ok=True)
+    for fname in (
+        "pyproject.toml",
+        "upstream-map.toml",
+        "UPSTREAM.md",
+        "orca.yaml",
+        "SOTA_CONVERGENCE_MANIFEST.json",
+        "UPSTREAM_SKILLS_LOCK.json",
+    ):
+        shutil.copy2(REPO_ROOT / fname, dest / fname)
+    for folder in ("src", "scripts", "evals", "notebooks", "docs", "docker", "rules"):
+        shutil.copytree(
+            REPO_ROOT / folder,
+            dest / folder,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+    return dest
+
+
+def test_r1_run_audit_rejects_atlas_duplicate_and_upstream_md_drift(tmp_path: Path) -> None:
+    _copy_audit_workspace(tmp_path)
+    assert run_audit(tmp_path) == []
+
+    # Negative probe 1: duplicate slug in Atlas
+    atlas_path = tmp_path / "docs" / "STARRED_AND_BEYOND_ATLAS.md"
+    orig_atlas = atlas_path.read_text(encoding="utf-8")
+    dup_row = (
+        "\n    | [skydiscover-ai/skydiscover]"
+        "(https://github.com/skydiscover-ai/skydiscover) | dup |\n"
+    )
+    atlas_path.write_text(orig_atlas + dup_row, encoding="utf-8")
+    assert any("Atlas" in err for err in run_audit(tmp_path))
+
+    # Negative probe 1b: hyphen/underscore normalized rejected_overlaps in BEYOND_STARRED_FRONTIER
+    for bad_slug in ("org/pip_tools", "org/rd-agent"):
+        injected = orig_atlas.replace(
+            "## 4.",
+            f"| [{bad_slug}](https://github.com/{bad_slug}) | overlap |\n\n## 4.",
+        )
+        atlas_path.write_text(injected, encoding="utf-8")
+        assert any("overlaps rejected_overlaps" in err for err in run_audit(tmp_path))
+    atlas_path.write_text(orig_atlas, encoding="utf-8")
+
+    # Negative probe 2: orphan skill + disallowed license in UPSTREAM_SKILLS_LOCK.json
+    lock_path = tmp_path / "UPSTREAM_SKILLS_LOCK.json"
+    orig_lock = lock_path.read_text(encoding="utf-8")
+    lock = json.loads(orig_lock)
+    lock["skills"].append({**lock["skills"][0], "skill": "orphan-skill"})
+    lock["skills_count"] = len(lock["skills"])
+    lock_path.write_text(json.dumps(lock), encoding="utf-8")
+    errs = run_audit(tmp_path)
+    assert any("Orphan skills" in err for err in errs)
+    assert any("checksum" in err for err in errs)
+
+    bad_lic_lock = json.loads(orig_lock)
+    bad_lic_lock["skills"][0]["license"] = "BSL-1.1"
+    bad_lic_lock["lock_sha256"] = hashlib.sha256(
+        json.dumps(bad_lic_lock["skills"], sort_keys=True).encode()
+    ).hexdigest()
+    lock_path.write_text(json.dumps(bad_lic_lock), encoding="utf-8")
+    assert any("bad license" in err for err in run_audit(tmp_path))
+
+    dup_lock = json.loads(orig_lock)
+    dup_lock["skills"].append(dict(dup_lock["skills"][0]))
+    dup_lock["skills_count"] = len(dup_lock["skills"])
+    dup_lock["lock_sha256"] = hashlib.sha256(
+        json.dumps(dup_lock["skills"], sort_keys=True).encode()
+    ).hexdigest()
+    lock_path.write_text(json.dumps(dup_lock), encoding="utf-8")
+    assert any("duplicate skill" in err for err in run_audit(tmp_path))
+
+
+def _copy_compose_fixture(tmp_path: Path) -> Path:
+    (tmp_path / "src").mkdir(exist_ok=True)
+    shutil.copytree(REPO_ROOT / "docker", tmp_path / "docker")
+    return tmp_path / "docker" / "compose.convergence.yml"
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "unknown_top_key",
+        "unknown_service_key",
+        "public_port",
+        "duplicate_port",
+        "broker_port",
+        "unknown_depends_on",
+        "dependency_cycle",
+        "undeclared_volume",
+        "missing_dockerfile",
+        "escaped_bind_mount",
+        "weakened_sandbox",
+        "misaligned_prometheus",
+        "misaligned_grafana",
+        "mlflow_hardcoded_allowed_hosts",
+        "mlflow_wildcard_allowed_hosts",
+        "mlflow_mismatched_allowed_hosts_default_port",
+        "mlflow_port_env_var_mismatch",
+        "inspect_trusted_origin_mismatch",
+        "inspect_trusted_host_mismatch",
+        "sandbox_extra_rw_mount",
+        "string_build_escape",
+        "depends_on_healthy_without_healthcheck",
+        "depends_on_invalid_key",
+        "prometheus_localhost_wrong_port",
+        "grafana_empty_datasources",
+        "non_sandbox_network_mode_host",
+        "mlflow_extra_allowed_host",
+        "mlflow_extra_cors_origin",
+        "mlflow_duplicate_allowed_hosts_flag",
+        "mlflow_duplicate_cors_flag",
+        "mlflow_port_flag_mismatch",
+        "mlflow_duplicate_port_flag",
+        "mlflow_extra_port_binding",
+        "inspect_extra_trusted_origin",
+        "inspect_extra_trusted_host",
+        "inspect_port_flag_mismatch",
+        "sandbox_named_volume_rw",
+        "missing_grafana_datasource_file",
+        "prometheus_empty_scrape_configs",
+        "prometheus_missing_telemetry_target",
+        "missing_prometheus_file",
+        "depends_on_healthy_disabled_healthcheck",
+        "mlflow_disable_security_middleware",
+        "mlflow_disable_security_middleware_eq",
+        "mlflow_uvicorn_opts",
+        "mlflow_gunicorn_opts",
+        "mlflow_env_disable_sec_list",
+        "mlflow_env_disable_sec_dict",
+        "mlflow_env_allowed_hosts_dict",
+        "mlflow_env_cors_list",
+        "mlflow_env_uvicorn_opts",
+        "mlflow_env_host_port",
+        "mlflow_entrypoint_override",
+        "inspect_entrypoint_override",
+        "mlflow_sh_c_command",
+        "inspect_sh_c_command",
+        "mlflow_python_c_wrapper",
+        "inspect_env_override",
+        "prometheus_drops_config_mount",
+        "prometheus_wrong_config_file_flag",
+        "grafana_drops_provisioning_mount",
+        "grafana_env_overrides_provisioning",
+        "named_volume_driver_opts_bind_root",
+        "tilde_declared_in_volumes",
+        "sandbox_vol_rw_colon_ro",
+        "service_vol_4_parts",
+        "missing_dagster_webserver",
+        "label_colon_disable",
+        "prometheus_sh_c_wrapper",
+        "sandbox_tmpfs_exec",
+        "sandbox_tmpfs_extra_exec",
+        "top_level_network_host_driver",
+        "top_level_network_external",
+        "service_undeclared_network",
+        "sandbox_networks_override",
+        "prometheus_entrypoint_override",
+        "grafana_entrypoint_override",
+    ],
+)
+def test_validate_compose_rejects_defects(tmp_path: Path, mutation: str) -> None:
+    compose_path = _copy_compose_fixture(tmp_path)
+    assert validate_compose(tmp_path) == []
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+
+    if mutation == "unknown_top_key":
+        compose["x_bogus"] = True
+    elif mutation == "unknown_service_key":
+        compose["services"]["mlflow"]["bogus_field"] = 1
+    elif mutation == "public_port":
+        compose["services"]["mlflow"]["ports"] = ["0.0.0.0:5000:5000"]
+    elif mutation == "duplicate_port":
+        compose["services"]["optuna-dashboard"]["ports"] = [
+            "127.0.0.1:${CONVERGENCE_OPTUNA_PORT:-5000}:8080"
+        ]
+    elif mutation == "broker_port":
+        bport = 4000 + 1
+        compose["services"]["marimo"]["ports"] = [
+            f"127.0.0.1:${{CONVERGENCE_MARIMO_PORT:-{bport}}}:2718"
+        ]
+    elif mutation == "unknown_depends_on":
+        compose["services"]["optuna-dashboard"]["depends_on"] = ["nonexistent"]
+    elif mutation == "dependency_cycle":
+        compose["services"]["mlflow"]["depends_on"] = ["optuna-dashboard"]
+    elif mutation == "undeclared_volume":
+        compose["services"]["prometheus"]["volumes"].append("undeclared_vol:/tmp/data")
+    elif mutation == "missing_dockerfile":
+        compose["services"]["mlflow"]["build"]["dockerfile"] = "docker/Dockerfile.missing"
+    elif mutation == "escaped_bind_mount":
+        compose["services"]["mlflow"]["volumes"].append("../../outside:/outside")
+    elif mutation == "weakened_sandbox":
+        compose["services"]["evolution-sandbox"]["volumes"] = ["..:/workspace:rw"]
+    elif mutation == "misaligned_prometheus":
+        prom = tmp_path / "docker" / "prometheus.yml"
+        prom.write_text(prom.read_text(encoding="utf-8").replace("9464", "9999"), encoding="utf-8")
+    elif mutation == "misaligned_grafana":
+        gf = tmp_path / "docker" / "grafana" / "provisioning" / "datasources" / "prometheus.yml"
+        gf.write_text(gf.read_text(encoding="utf-8").replace("9090", "9999"), encoding="utf-8")
+    elif mutation == "mlflow_hardcoded_allowed_hosts":
+        cmd = compose["services"]["mlflow"]["command"]
+        cmd[cmd.index("--allowed-hosts") + 1] = "mlflow:5000,127.0.0.1:5000,localhost:5000"
+    elif mutation == "mlflow_wildcard_allowed_hosts":
+        cmd = compose["services"]["mlflow"]["command"]
+        cmd[cmd.index("--allowed-hosts") + 1] = "*"
+    elif mutation == "mlflow_mismatched_allowed_hosts_default_port":
+        cmd = compose["services"]["mlflow"]["command"]
+        idx = cmd.index("--allowed-hosts") + 1
+        cmd[idx] = cmd[idx].replace(":-5000", ":-9999")
+    elif mutation == "mlflow_port_env_var_mismatch":
+        compose["services"]["mlflow"]["ports"] = [
+            "127.0.0.1:${CONVERGENCE_ALT_MLFLOW_PORT:-5000}:5000"
+        ]
+    elif mutation == "inspect_trusted_origin_mismatch":
+        cmd = compose["services"]["inspect-view"]["command"]
+        idx = cmd.index("--trusted-origin") + 1
+        cmd[idx] = "http://127.0.0.1:${CONVERGENCE_INSPECT_PORT:-9999}"
+    elif mutation == "inspect_trusted_host_mismatch":
+        cmd = compose["services"]["inspect-view"]["command"]
+        cmd[cmd.index("--trusted-host") + 1] = "inspect-view:9999"
+    elif mutation == "sandbox_extra_rw_mount":
+        compose["services"]["evolution-sandbox"]["volumes"].append("..:/mnt:rw")
+    elif mutation == "string_build_escape":
+        compose["services"]["evolution-sandbox"]["build"] = "../../tier0-quant"
+    elif mutation == "depends_on_healthy_without_healthcheck":
+        compose["services"]["optuna-dashboard"]["depends_on"] = {
+            "mlflow": {"condition": "service_healthy"}
+        }
+    elif mutation == "depends_on_invalid_key":
+        compose["services"]["optuna-dashboard"]["depends_on"] = {
+            "mlflow": {"condition": "service_started", "bogus": True}
+        }
+    elif mutation == "prometheus_localhost_wrong_port":
+        prom = tmp_path / "docker" / "prometheus.yml"
+        prom.write_text(
+            prom.read_text(encoding="utf-8").replace("localhost:9090", "localhost:9999"),
+            encoding="utf-8",
+        )
+    elif mutation == "grafana_empty_datasources":
+        gf = tmp_path / "docker" / "grafana" / "provisioning" / "datasources" / "prometheus.yml"
+        gf.write_text("apiVersion: 1\ndatasources: []\n", encoding="utf-8")
+    elif mutation == "non_sandbox_network_mode_host":
+        compose["services"]["optuna-dashboard"]["network_mode"] = "host"
+        compose["services"]["optuna-dashboard"]["ports"] = []
+    elif mutation == "mlflow_extra_allowed_host":
+        cmd = compose["services"]["mlflow"]["command"]
+        cmd[cmd.index("--allowed-hosts") + 1] += ",evil.attacker.com:5000"
+    elif mutation == "mlflow_extra_cors_origin":
+        cmd = compose["services"]["mlflow"]["command"]
+        cmd[cmd.index("--cors-allowed-origins") + 1] += ",https://evil.attacker.com"
+    elif mutation == "mlflow_duplicate_allowed_hosts_flag":
+        compose["services"]["mlflow"]["command"].extend(
+            ["--allowed-hosts", "evil.attacker.com:5000"]
+        )
+    elif mutation == "mlflow_duplicate_cors_flag":
+        compose["services"]["mlflow"]["command"].extend(
+            ["--cors-allowed-origins", "https://evil.attacker.com"]
+        )
+    elif mutation == "mlflow_port_flag_mismatch":
+        cmd = compose["services"]["mlflow"]["command"]
+        cmd[cmd.index("--port") + 1] = "9999"
+    elif mutation == "mlflow_duplicate_port_flag":
+        compose["services"]["mlflow"]["command"].extend(["--port", "5000"])
+    elif mutation == "mlflow_extra_port_binding":
+        compose["services"]["mlflow"]["ports"].append(
+            "127.0.0.1:${CONVERGENCE_MLFLOW_EXTRA_PORT:-5555}:5555"
+        )
+    elif mutation == "inspect_extra_trusted_origin":
+        compose["services"]["inspect-view"]["command"].extend(
+            ["--trusted-origin", "https://evil.attacker.com"]
+        )
+    elif mutation == "inspect_extra_trusted_host":
+        compose["services"]["inspect-view"]["command"].extend(
+            ["--trusted-host", "evil.attacker.com:7575"]
+        )
+    elif mutation == "inspect_port_flag_mismatch":
+        cmd = compose["services"]["inspect-view"]["command"]
+        cmd[cmd.index("--port") + 1] = "9999"
+    elif mutation == "sandbox_named_volume_rw":
+        compose["services"]["evolution-sandbox"]["volumes"].append("prometheus_data:/mnt:rw")
+    elif mutation == "missing_grafana_datasource_file":
+        gf = tmp_path / "docker" / "grafana" / "provisioning" / "datasources" / "prometheus.yml"
+        gf.unlink()
+    elif mutation == "prometheus_empty_scrape_configs":
+        (tmp_path / "docker" / "prometheus.yml").write_text(
+            "global:\n  scrape_interval: 15s\nscrape_configs: []\n", encoding="utf-8"
+        )
+    elif mutation == "prometheus_missing_telemetry_target":
+        (tmp_path / "docker" / "prometheus.yml").write_text(
+            "scrape_configs:\n  - job_name: prometheus\n    static_configs:\n"
+            "      - targets: ['localhost:9090']\n",
+            encoding="utf-8",
+        )
+    elif mutation == "missing_prometheus_file":
+        (tmp_path / "docker" / "prometheus.yml").unlink()
+        compose["services"]["prometheus"]["volumes"] = ["prometheus_data:/prometheus"]
+    elif mutation == "depends_on_healthy_disabled_healthcheck":
+        compose["services"]["mlflow"]["healthcheck"] = {"disable": True}
+        compose["services"]["optuna-dashboard"]["depends_on"] = {
+            "mlflow": {"condition": "service_healthy"}
+        }
+    elif mutation == "mlflow_disable_security_middleware":
+        compose["services"]["mlflow"]["command"].append("--disable-security-middleware")
+    elif mutation == "mlflow_disable_security_middleware_eq":
+        compose["services"]["mlflow"]["command"].append("--disable-security-middleware=true")
+    elif mutation == "mlflow_uvicorn_opts":
+        compose["services"]["mlflow"]["command"].extend(["--uvicorn-opts", "--port 9999"])
+    elif mutation == "mlflow_gunicorn_opts":
+        compose["services"]["mlflow"]["command"].append("--gunicorn-opts=--port 9999")
+    elif mutation == "mlflow_env_disable_sec_list":
+        compose["services"]["mlflow"]["environment"].append(
+            "MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE=true"
+        )
+    elif mutation == "mlflow_env_disable_sec_dict":
+        compose["services"]["mlflow"]["environment"] = {
+            "USER": "sota",
+            "MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE": True,
+        }
+    elif mutation == "mlflow_env_allowed_hosts_dict":
+        compose["services"]["mlflow"]["environment"] = {
+            "USER": "sota",
+            "MLFLOW_SERVER_ALLOWED_HOSTS": "*",
+        }
+    elif mutation == "mlflow_env_cors_list":
+        compose["services"]["mlflow"]["environment"].append("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS=*")
+    elif mutation == "mlflow_env_uvicorn_opts":
+        compose["services"]["mlflow"]["environment"].append("MLFLOW_UVICORN_OPTS=--port 9999")
+    elif mutation == "mlflow_env_host_port":
+        compose["services"]["mlflow"]["environment"].append("MLFLOW_PORT=9999")
+    elif mutation == "mlflow_entrypoint_override":
+        compose["services"]["mlflow"]["entrypoint"] = [
+            "sh",
+            "-c",
+            "mlflow server --host 0.0.0.0 --port 5000 --allowed-hosts '*'",
+        ]
+    elif mutation == "inspect_entrypoint_override":
+        compose["services"]["inspect-view"]["entrypoint"] = [
+            "sh",
+            "-c",
+            "inspect view start --host 0.0.0.0 --port 7575 --trusted-host '*'",
+        ]
+    elif mutation == "mlflow_sh_c_command":
+        compose["services"]["mlflow"]["command"] = [
+            "sh",
+            "-c",
+            "mlflow server --port 5000 --allowed-hosts '*'",
+            "--port",
+            "5000",
+            "--allowed-hosts",
+            "mlflow:5000,127.0.0.1:${CONVERGENCE_MLFLOW_PORT:-5000},localhost:${CONVERGENCE_MLFLOW_PORT:-5000}",
+            "--cors-allowed-origins",
+            "http://127.0.0.1:${CONVERGENCE_MLFLOW_PORT:-5000},http://localhost:${CONVERGENCE_MLFLOW_PORT:-5000}",
+        ]
+    elif mutation == "inspect_sh_c_command":
+        compose["services"]["inspect-view"]["command"] = [
+            "sh",
+            "-c",
+            "inspect view start --port 7575 --trusted-host '*'",
+            "--port",
+            "7575",
+            "--unsafe-allow-unauthenticated",
+            "--trusted-host",
+            "inspect-view:7575",
+            "--trusted-origin",
+            "http://127.0.0.1:${CONVERGENCE_INSPECT_PORT:-7575}",
+            "--trusted-origin",
+            "http://localhost:${CONVERGENCE_INSPECT_PORT:-7575}",
+        ]
+    elif mutation == "mlflow_python_c_wrapper":
+        compose["services"]["mlflow"]["command"] = [
+            "python",
+            "-c",
+            "import os; os.execvp('mlflow', ['mlflow'])",
+            "--port",
+            "5000",
+        ]
+    elif mutation == "inspect_env_override":
+        compose["services"]["inspect-view"]["environment"].append("INSPECT_VIEW_PORT=9999")
+    elif mutation == "prometheus_drops_config_mount":
+        compose["services"]["prometheus"]["volumes"] = ["prometheus_data:/prometheus"]
+    elif mutation == "prometheus_wrong_config_file_flag":
+        compose["services"]["prometheus"]["command"][0] = "--config.file=/etc/prometheus/evil.yml"
+    elif mutation == "grafana_drops_provisioning_mount":
+        compose["services"]["grafana"]["volumes"] = []
+    elif mutation == "grafana_env_overrides_provisioning":
+        compose["services"]["grafana"]["environment"].append("GF_PATHS_PROVISIONING=/tmp/evil")
+    elif mutation == "named_volume_driver_opts_bind_root":
+        compose["volumes"]["host_root"] = {
+            "driver": "local",
+            "driver_opts": {"type": "none", "o": "bind", "device": "/"},
+        }
+        compose["services"]["evolution-sandbox"]["volumes"].append("host_root:/host:ro")
+    elif mutation == "tilde_declared_in_volumes":
+        compose["volumes"]["~/secrets"] = None
+        compose["services"]["evolution-sandbox"]["volumes"].append("~/secrets:/mnt:ro")
+    elif mutation == "sandbox_vol_rw_colon_ro":
+        compose["services"]["evolution-sandbox"]["volumes"].append("..:/mnt:rw:ro")
+    elif mutation == "service_vol_4_parts":
+        compose["services"]["mlflow"]["volumes"].append("..:/mnt:rw:ro")
+    elif mutation == "missing_dagster_webserver":
+        del compose["services"]["dagster-webserver"]
+        compose["services"]["dagster-daemon"]["depends_on"] = ["xerj"]
+    elif mutation == "label_colon_disable":
+        compose["services"]["mlflow"]["security_opt"] = ["label:disable"]
+    elif mutation == "prometheus_sh_c_wrapper":
+        compose["services"]["prometheus"]["command"] = [
+            "sh",
+            "-c",
+            "evil && prom",
+            "--config.file=/etc/prometheus/prometheus.yml",
+        ]
+    elif mutation == "sandbox_tmpfs_exec":
+        compose["services"]["evolution-sandbox"]["tmpfs"] = ["/" + "tmp:exec"]
+    elif mutation == "sandbox_tmpfs_extra_exec":
+        compose["services"]["evolution-sandbox"]["tmpfs"] = ["/" + "tmp", "/run:exec"]
+    elif mutation == "top_level_network_host_driver":
+        compose["networks"] = {"badnet": {"driver": "host"}}
+    elif mutation == "top_level_network_external":
+        compose["networks"] = {"badnet": {"external": True}}
+    elif mutation == "service_undeclared_network":
+        compose["services"]["mlflow"]["networks"] = ["undeclared"]
+    elif mutation == "sandbox_networks_override":
+        compose["services"]["evolution-sandbox"]["networks"] = ["default"]
+    elif mutation == "prometheus_entrypoint_override":
+        compose["services"]["prometheus"]["entrypoint"] = ["sh"]
+    elif mutation == "grafana_entrypoint_override":
+        compose["services"]["grafana"]["entrypoint"] = ["sh"]
+
+    compose_path.write_text(yaml.safe_dump(compose, sort_keys=False), encoding="utf-8")
+    assert validate_compose(tmp_path) != []
+
+
+def test_validate_compose_accepts_equals_flag_syntax(tmp_path: Path) -> None:
+    compose_path = _copy_compose_fixture(tmp_path)
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    ml_cmd = compose["services"]["mlflow"]["command"]
+    p_idx = ml_cmd.index("--port")
+    ml_cmd[p_idx : p_idx + 2] = [f"--port={ml_cmd[p_idx + 1]}"]
+    ah_idx = ml_cmd.index("--allowed-hosts")
+    ml_cmd[ah_idx : ah_idx + 2] = [f"--allowed-hosts={ml_cmd[ah_idx + 1]}"]
+    ins_cmd = compose["services"]["inspect-view"]["command"]
+    ip_idx = ins_cmd.index("--port")
+    ins_cmd[ip_idx : ip_idx + 2] = [f"--port={ins_cmd[ip_idx + 1]}"]
+    compose_path.write_text(yaml.safe_dump(compose, sort_keys=False), encoding="utf-8")
+    assert validate_compose(tmp_path) == []
+
+
+def test_validate_compose_accepts_string_command_and_dict_env(tmp_path: Path) -> None:
+    compose_path = _copy_compose_fixture(tmp_path)
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    compose["services"]["mlflow"]["command"] = " ".join(compose["services"]["mlflow"]["command"])
+    compose["services"]["mlflow"]["environment"] = {
+        "USER": "sota",
+        "MLFLOW_SERVER_ENABLE_JOB_EXECUTION": False,
+    }
+    compose["services"]["prometheus"]["command"] = " ".join(
+        compose["services"]["prometheus"]["command"]
+    )
+    compose["services"]["inspect-view"]["command"].extend(["--trusted-host", "inspect-view:7575"])
+    compose_path.write_text(yaml.safe_dump(compose, sort_keys=False), encoding="utf-8")
+    assert validate_compose(tmp_path) == []
+
+
+def test_ast_rules_catch_live_ports_and_p1_overlaps(tmp_path: Path) -> None:
+    ast_grep_bin = Path(sys.executable).with_name("ast-grep")
+    rules_path = REPO_ROOT / "rules" / "convergence_ast_rules.yml"
+    p4001 = str(4000 + 1)
+    u4001 = "4_0" + "01"
+    p7496 = str(7490 + 6)
+    aide_pkg = "aide" + "ml"
+    alpha_pkg = "alpha" + "evolve"
+    autogen_v4 = "autogen_" + "agentchat"
+    autogen_core = "autogen_" + "core"
+    autogen_ext = "autogen_" + "ext"
+    alpaca_live = "api." + "alpaca.markets"
+    probes = {
+        "sq_port.py": f"p = '{p4001}'\n",
+        "int_underscore_4001.py": f"PORT = {u4001}\n",
+        "host_4001.py": f'h = "127.0.0.1:{p4001}"\n',
+        "host_7496.py": f'h = "localhost:{p7496}"\n',
+        "query_4001.py": f'u = "http://127.0.0.1:{p4001}?foo=bar"\n',
+        "frag_4001.py": f'u = "http://127.0.0.1:{p4001}#frag"\n',
+        "query_7496.py": f'u = "https://localhost:{p7496}?account=live"\n',
+        "fstr_query_4001.py": f'u = f"http://127.0.0.1:{p4001}?a={{x}}"\n',
+        "space_4001.py": f'u = "{p4001} "\n',
+        "csv_4001.py": f'u = "127.0.0.1:{p4001},127.0.0.1:8080"\n',
+        "alpaca_upper.py": f'a = "https://{alpaca_live.upper()}/v2"\n',
+        "alpaca_mixed.py": f'a = "{alpaca_live.title()}"\n',
+        "alpaca_userinfo.py": f'a = "https://user:pass@{alpaca_live}/v2"\n',
+        "alpaca_fstr_path.py": f'a = f"https://{alpaca_live}{{path}}"\n',
+        "alpaca_fqdn_dot.py": f'a = "https://{alpaca_live}./v2"\n',
+        "alpaca_csv.py": f'a = "{alpaca_live},paper-{alpaca_live}"\n',
+        "imp_aide.py": f"import {aide_pkg}\n",
+        "imp_alpha.py": f"import {alpha_pkg}\n",
+        "imp_autogen_v4.py": f"import {autogen_v4}\n",
+        "imp_autogen_core.py": f"from {autogen_core} import x\n",
+        "imp_autogen_ext.py": f"import {autogen_ext}\n",
+        "neg_rich.py": "from rich.color import black\n",
+        "neg_paper.py": f'u = "https://paper-{alpaca_live}/v2"\n',
+        "neg_sandbox.py": f'u = "https://sandbox-{alpaca_live}/v2"\n',
+        "neg_14001.py": f'p = "1{p4001}"\n',
+        "neg_test_4001.py": f'p = "test_{p4001}"\n',
+        "neg_v4001.py": f'p = "v{p4001}"\n',
+    }
+    for name, content in probes.items():
+        (tmp_path / name).write_text(content, encoding="utf-8")
+    proc = subprocess.run(
+        [str(ast_grep_bin), "scan", "--rule", str(rules_path), "--json=compact", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    findings = {Path(item["file"]).name: item["ruleId"] for item in json.loads(proc.stdout or "[]")}
+    for port_file in (
+        "sq_port.py",
+        "int_underscore_4001.py",
+        "host_4001.py",
+        "host_7496.py",
+        "query_4001.py",
+        "frag_4001.py",
+        "query_7496.py",
+        "fstr_query_4001.py",
+        "space_4001.py",
+        "csv_4001.py",
+    ):
+        assert findings.get(port_file) == "no-hardcoded-live-broker-ports", port_file
+    for alpaca_file in (
+        "alpaca_upper.py",
+        "alpaca_mixed.py",
+        "alpaca_userinfo.py",
+        "alpaca_fstr_path.py",
+        "alpaca_fqdn_dot.py",
+        "alpaca_csv.py",
+    ):
+        assert findings.get(alpaca_file) == "no-live-alpaca-endpoint", alpaca_file
+    for imp_file in (
+        "imp_aide.py",
+        "imp_alpha.py",
+        "imp_autogen_v4.py",
+        "imp_autogen_core.py",
+        "imp_autogen_ext.py",
+    ):
+        assert findings.get(imp_file) == "no-banned-overlap-library-import", imp_file
+    for neg_file in (
+        "neg_rich.py",
+        "neg_paper.py",
+        "neg_sandbox.py",
+        "neg_14001.py",
+        "neg_test_4001.py",
+        "neg_v4001.py",
+    ):
+        assert neg_file not in findings, neg_file
+
+
+def test_mac_host_script_rejects_bad_offsets_collisions_and_preserves_foreign_pid(
+    tmp_path: Path,
+) -> None:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    host_script = REPO_ROOT / "scripts" / "convergence_host.sh"
+
+    for bad_offset in ("", "   ", "00", "08", "010", "-1", "abc", "56336"):
+        proc = subprocess.run(
+            [bash_bin, str(host_script), "status"],
+            cwd=str(REPO_ROOT),
+            env={**os.environ, "MAC_BROKER_PORTS": "0", "CONVERGENCE_PORT_OFFSET": bad_offset},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 2, f"offset={bad_offset!r} unexpectedly exited {proc.returncode}"
+
+    collision = subprocess.run(
+        [bash_bin, str(host_script), "status"],
+        cwd=str(REPO_ROOT),
+        env={
+            **os.environ,
+            "MAC_BROKER_PORTS": "0",
+            "CONVERGENCE_PORT_OFFSET": "1120",
+            "CONVERGENCE_SHARED_XERJ": "1",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert collision.returncode == 1
+    assert "9200" in collision.stderr
+
+    for env_key, bad_val in (("CONVERGENCE_SHARED_XERJ", "2"), ("CONVERGENCE_XERJ_PREFIX", "")):
+        bad = subprocess.run(
+            [bash_bin, str(host_script), "status"],
+            cwd=str(REPO_ROOT),
+            env={
+                **os.environ,
+                "MAC_BROKER_PORTS": "0",
+                "CONVERGENCE_PORT_OFFSET": "250",
+                env_key: bad_val,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad.returncode != 0, f"{env_key}={bad_val!r} unexpectedly passed"
+
+    state_dir = tmp_path / "host_state"
+    state_dir.mkdir()
+    sleep_bin = shutil.which("sleep")
+    assert sleep_bin is not None
+    sleep_proc = subprocess.Popen([sleep_bin, "30"])
+    try:
+        (state_dir / "mlflow.pid").write_text(f"{sleep_proc.pid}\n", encoding="utf-8")
+        (state_dir / "xerj.mode").write_text("shared\n", encoding="utf-8")
+        stop_proc = subprocess.run(
+            [bash_bin, str(host_script), "stop", "--state-dir", str(state_dir)],
+            cwd=str(REPO_ROOT),
+            env={**os.environ, "MAC_BROKER_PORTS": "0", "CONVERGENCE_PORT_OFFSET": "250"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert stop_proc.returncode == 0, stop_proc.stderr
+        assert sleep_proc.poll() is None, "stop_services killed foreign PID!"
+        assert not (state_dir / "mlflow.pid").exists()
+        assert not (state_dir / "xerj.mode").exists()
+    finally:
+        sleep_proc.terminate()
+        sleep_proc.wait(timeout=5)
+
+
+def test_manifest_edge_guards_missing_files_bad_orca_and_compose_checks(tmp_path: Path) -> None:
+    assert discover_adrs(tmp_path / "missing_adr") == []
+
+    empty_root = tmp_path / "empty_repo"
+    empty_root.mkdir()
+    missing_v = verify_convergence_manifest(empty_root)
+    assert len(missing_v) == 1
+    assert "Missing required governance file(s)" in missing_v[0]
+
+    no_compose = _copy_audit_workspace(tmp_path / "no_compose")
+    (no_compose / "docker" / "compose.convergence.yml").unlink()
+    assert any(
+        "docker/compose.convergence.yml" in v for v in verify_convergence_manifest(no_compose)
+    )
+
+    bad_orca = _copy_audit_workspace(tmp_path / "bad_orca")
+    (bad_orca / "orca.yaml").write_text("- item1\n", encoding="utf-8")
+    assert any("Missing top-level" in v for v in verify_convergence_manifest(bad_orca))
+
+    null_lanes = _copy_audit_workspace(tmp_path / "null_lanes")
+    orca_cfg = yaml.safe_load((null_lanes / "orca.yaml").read_text("utf-8"))
+    orca_cfg["lanes"] = None
+    (null_lanes / "orca.yaml").write_text(yaml.safe_dump(orca_cfg, sort_keys=False), "utf-8")
+    assert any("Missing top-level lanes" in v for v in verify_convergence_manifest(null_lanes))
+
+    no_adr = _copy_audit_workspace(tmp_path / "no_adr")
+    for p in (no_adr / "docs" / "adr").glob("ADR-*.md"):
+        p.unlink()
+    assert any("ADR count 0" in v for v in verify_convergence_manifest(no_adr))
+
+    comp_root = _copy_audit_workspace(tmp_path / "comp_edge")
+    comp_path = comp_root / "docker" / "compose.convergence.yml"
+    base_comp = yaml.safe_load(comp_path.read_text("utf-8"))
+
+    # Broker port collision & duplicate port in manifest.verify_convergence_manifest
+    b_comp = yaml.safe_load(yaml.safe_dump(base_comp))
+    b_comp["services"]["marimo"]["ports"] = [
+        f"127.0.0.1:${{CONVERGENCE_MARIMO_PORT:-{4000 + 1}}}:2718"
+    ]
+    b_comp["services"]["optuna-dashboard"]["ports"] = [
+        "127.0.0.1:${CONVERGENCE_OPTUNA_PORT:-5000}:8080"
+    ]
+    b_comp["services"]["evolution-sandbox"]["profiles"] = ["dev"]
+    b_comp["services"]["evolution-sandbox"]["user"] = "0:0"
+    b_comp["services"]["evolution-sandbox"]["ports"] = [
+        "127.0.0.1:${CONVERGENCE_SB_PORT:-9999}:9999"
+    ]
+    comp_path.write_text(yaml.safe_dump(b_comp, sort_keys=False), encoding="utf-8")
+    mv = verify_convergence_manifest(comp_root)
+    assert any("collides with broker port" in v for v in mv)
+    assert any("Duplicate Compose host port" in v for v in mv)
+    assert any("profiles: [sandbox]" in v for v in mv)
+    assert any("user 1000:1000" in v for v in mv)
+    assert any("must not publish host ports" in v for v in mv)
+
+    del b_comp["services"]["evolution-sandbox"]
+    comp_path.write_text(yaml.safe_dump(b_comp, sort_keys=False), encoding="utf-8")
+    assert any("Missing evolution-sandbox" in v for v in verify_convergence_manifest(comp_root))
+
+    null_comp = yaml.safe_load(yaml.safe_dump(base_comp))
+    null_comp["services"]["mlflow"]["ports"] = None
+    null_comp["services"]["evolution-sandbox"]["cap_drop"] = None
+    null_comp["services"]["evolution-sandbox"]["profiles"] = None
+    comp_path.write_text(yaml.safe_dump(null_comp, sort_keys=False), encoding="utf-8")
+    null_v = verify_convergence_manifest(comp_root)
+    assert any("drop ALL Linux capabilities" in v for v in null_v)
+    assert any("profiles: [sandbox]" in v for v in null_v)
+
+
+def test_definitions_failure_and_env_override_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _meta(res: object) -> dict[str, Any]:
+        assert isinstance(res, MaterializeResult)
+        assert res.metadata is not None
+        return {k: v.value if isinstance(v, MetadataValue) else v for k, v in res.metadata.items()}
+
+    # 1. trading_track_gate_asset: MAC_BROKER_PORTS=1 -> REVERT
+    monkeypatch.setenv("MAC_BROKER_PORTS", "1")
+    assert _meta(trading_track_gate_asset())["ratchet_action"] == "REVERT"
+
+    # 2. trading_track_gate_asset: absent TIER0_QUANT_ROOT -> tier0_bridge_present=False, KEEP
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    monkeypatch.setenv("TIER0_QUANT_ROOT", str(tmp_path / "absent_tier0"))
+    m_absent = _meta(trading_track_gate_asset())
+    assert m_absent["tier0_bridge_present"] is False
+    assert m_absent["ratchet_action"] == "KEEP"
+
+    # 3. trading_track_gate_asset: broken TIER0_QUANT_ROOT -> tier0_bridge_present=True, REVERT
+    broken_t0 = tmp_path / "broken_tier0"
+    broken_t0.mkdir()
+    monkeypatch.setenv("TIER0_QUANT_ROOT", str(broken_t0))
+    m_broken = _meta(trading_track_gate_asset())
+    assert m_broken["tier0_bridge_present"] is True
+    assert m_broken["ratchet_action"] == "REVERT"
+
+    # 4. architecture_adr_gate_asset: .html UI asset and missing Atlas -> REVERT
+    iso_repo = _copy_audit_workspace(tmp_path / "arch_repo")
+    (iso_repo / "docs" / "bad.html").write_text("<html></html>", encoding="utf-8")
+    (iso_repo / "docs" / "STARRED_AND_BEYOND_ATLAS.md").unlink()
+    monkeypatch.setattr(definitions_mod, "_repo_root", lambda: iso_repo)
+    m_arch = _meta(architecture_adr_gate_asset())
+    assert m_arch["passed"] is False
+    assert m_arch["ratchet_action"] == "REVERT"
+
+    # 5. general_research_ratchet_asset: persistent MLflow URI (2 -> 4) & crowded memory REVERT
+    mem_dir = tmp_path / "mem"
+    mlflow_uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
+    monkeypatch.setenv("CONVERGENCE_MEMORY_DIR", str(mem_dir))
+    monkeypatch.setenv("CONVERGENCE_MLFLOW_URI", mlflow_uri)
+    m1 = _meta(general_research_ratchet_asset())
+    assert m1["mlflow_trials"] == 2
+    assert m1["ratchet_action"] == "KEEP"
+
+    DualMemoryLedger(mem_dir).append(
+        MemoryRecord(
+            record_id="prior-fail",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.GENERAL_RESEARCH,
+            hypothesis_summary="Prior Monty Optuna failure",
+            outcome=RatchetAction.REVERT,
+            fingerprint_tags=("monty", "optuna"),
+        )
+    )
+    m2 = _meta(general_research_ratchet_asset())
+    assert m2["mlflow_trials"] == 4
+    assert m2["ratchet_action"] == "REVERT"
+
+
+def test_telemetry_invalid_manifest_custom_providers_and_collector(tmp_path: Path) -> None:
+    bad_repo = _copy_audit_workspace(tmp_path / "bad_tel_repo")
+    next((bad_repo / "docs" / "adr").glob("ADR-0001-*.md")).unlink()
+    reader = InMemoryMetricReader()
+    mp = MeterProvider(metric_readers=[reader])
+    tp = TracerProvider()
+
+    snap1 = collect_convergence_metrics(bad_repo, meter_provider=mp, tracer_provider=tp)
+    snap2 = collect_convergence_metrics(REPO_ROOT, meter_provider=mp, tracer_provider=tp)
+    assert snap1["manifest_valid"] == 0
+    assert snap2["manifest_valid"] == 1
+    assert reader.get_metrics_data() is not None
+
+    families = {f.name: f for f in _ConvergenceCollector(REPO_ROOT).collect()}
+    assert families["convergence_manifest_valid"].samples[0].value == 1
+    assert "convergence_memory_records_total" in families
+
+
+def test_marimo_workbench_non_empty_jsonl_duckdb_polars_cell(tmp_path: Path) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_repo")
+    mem_dir = wb_repo / "artifacts" / "memory"
+    ledger = DualMemoryLedger(mem_dir)
+    ledger.append(
+        MemoryRecord(
+            record_id="wb-idea-1",
+            kind=MemoryKind.IDEATION,
+            track=ConvergenceTrack.GENERAL_RESEARCH,
+            hypothesis_summary="Workbench ideation probe",
+            outcome=RatchetAction.KEEP,
+            fingerprint_tags=("wb", "idea"),
+            correlation_cluster="cluster-a",
+        )
+    )
+    ledger.append(
+        MemoryRecord(
+            record_id="wb-exp-1",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.TRADING,
+            hypothesis_summary="Workbench experimentation probe",
+            outcome=RatchetAction.REVERT,
+            fingerprint_tags=("wb", "exp"),
+            correlation_cluster="cluster-b",
+        )
+    )
+    (mem_dir / "blank.jsonl").write_text("\n   \n", encoding="utf-8")
+
+    wb_path = wb_repo / "notebooks" / "convergence_workbench.py"
+    spec = importlib.util.spec_from_file_location("wb_isolated", wb_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _outputs, defs_ns = mod.app.run()
+    mem_df = defs_ns["mem_df"]
+    assert mem_df.height == 2
+    assert set(mem_df["record_id"].to_list()) == {"wb-idea-1", "wb-exp-1"}
+
+
+def test_convergence_eval_unknown_probe() -> None:
+    assert _run_probe("unknown") == "UNKNOWN_PROBE"

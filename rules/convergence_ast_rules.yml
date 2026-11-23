@@ -3,47 +3,15 @@ language: python
 severity: error
 message: Banned or overlapping library prohibited by upstream-map.toml zero-overlap policy.
 rule:
+  kind: dotted_name
+  regex: "^(aideml|alphaevolve|rdagent|rd_agent|finrl|fingpt|wandb|clearml|neptune|prefect|deepeval|mkdocs|mkdocs_material|streamlit|dash|gradio|fastapi|flask|starlette|yfinance|backtrader|vectorbt|zipline|crewai|autogen|pyautogen|autogen_agentchat|autogen_core|autogen_ext|poetry|pipenv|conda|piptools|pip_tools|claude_squad|archon|black|isort|flake8|bandit|mypy|pyright|mlfinlab|pypfopt)(\\..*)?$"
   any:
-    - pattern: import rdagent
-    - pattern: from rdagent import $$$
-    - pattern: import rd_agent
-    - pattern: from rd_agent import $$$
-    - pattern: import finrl
-    - pattern: from finrl import $$$
-    - pattern: import fingpt
-    - pattern: from fingpt import $$$
-    - pattern: import wandb
-    - pattern: from wandb import $$$
-    - pattern: import clearml
-    - pattern: from clearml import $$$
-    - pattern: import neptune
-    - pattern: from neptune import $$$
-    - pattern: import prefect
-    - pattern: from prefect import $$$
-    - pattern: import deepeval
-    - pattern: from deepeval import $$$
-    - pattern: import mkdocs
-    - pattern: from mkdocs import $$$
-    - pattern: import streamlit
-    - pattern: from streamlit import $$$
-    - pattern: import dash
-    - pattern: from dash import $$$
-    - pattern: import gradio
-    - pattern: from gradio import $$$
-    - pattern: import fastapi
-    - pattern: from fastapi import $$$
-    - pattern: import flask
-    - pattern: from flask import $$$
-    - pattern: import starlette
-    - pattern: from starlette import $$$
-    - pattern: import yfinance
-    - pattern: from yfinance import $$$
-    - pattern: import backtrader
-    - pattern: from backtrader import $$$
-    - pattern: import vectorbt
-    - pattern: from vectorbt import $$$
-    - pattern: import mlfinlab
-    - pattern: from mlfinlab import $$$
+    - inside:
+        kind: import_statement
+        stopBy: end
+    - inside:
+        kind: import_from_statement
+        field: module_name
 ---
 id: no-hardcoded-live-broker-ports
 language: python
@@ -55,7 +23,17 @@ rule:
     - pattern: "7496"
     - pattern: "8798"
     - pattern: "8796"
-    - pattern: '"4001"'
-    - pattern: '"7496"'
-    - pattern: '"8798"'
-    - pattern: '"8796"'
+    - pattern: "4_001"
+    - pattern: "7_496"
+    - pattern: "8_798"
+    - pattern: "8_796"
+    - kind: string
+      regex: '(?:^|[^A-Za-z0-9_])(4001|7496|8796|8798)(?:[^0-9]|$)'
+---
+id: no-live-alpaca-endpoint
+language: python
+severity: error
+message: Hardcoded live Alpaca API endpoint (api.alpaca.markets) is forbidden; paper/Tier-0 only.
+rule:
+  kind: string
+  regex: '(?i)(?:^|["''/@\s,;])api\.alpaca\.markets(?:\.?$|[^A-Za-z0-9._-]|\.[/"'':?#\s])'

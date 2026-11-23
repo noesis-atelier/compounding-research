@@ -37,6 +37,24 @@ def test_all_three_tracks_registered_with_required_invariants() -> None:
     assert "multi_trial_state_based_eval_pass" in general.mandatory_gates
 
 
+def _track_verdicts(
+    track: ConvergenceTrack,
+    *,
+    first_status: GateStatus = GateStatus.PASS,
+    first_immutable: bool = True,
+) -> tuple[GateVerdict, ...]:
+    gates = TRACK_REGISTRY[track].mandatory_gates
+    return tuple(
+        GateVerdict(
+            gate_id=gate_id,
+            status=first_status if idx == 0 else GateStatus.PASS,
+            metric_name=gate_id,
+            immutable_oracle=first_immutable if idx == 0 else True,
+        )
+        for idx, gate_id in enumerate(gates)
+    )
+
+
 @given(
     track=st.sampled_from(list(ConvergenceTrack)),
     trial_number=st.integers(min_value=1, max_value=10_000),
@@ -51,10 +69,8 @@ def test_ratchet_never_keeps_when_any_gate_fails(
     delta: float,
     bad_status: GateStatus,
 ) -> None:
-    verdicts = (
-        GateVerdict(gate_id="g1", status=GateStatus.PASS, metric_name="m1"),
-        GateVerdict(gate_id="g2", status=bad_status, metric_name="m2"),
-    )
+    first_gate = TRACK_REGISTRY[track].mandatory_gates[0]
+    verdicts = _track_verdicts(track, first_status=bad_status)
     outcome = evaluate_ratchet(
         candidate_id="prop-cand",
         track_name=track.value,
@@ -64,7 +80,7 @@ def test_ratchet_never_keeps_when_any_gate_fails(
         verdicts=verdicts,
     )
     assert outcome.action == RatchetAction.REVERT
-    assert any(item.startswith("g2:") for item in outcome.failed_gates)
+    assert any(item.startswith(f"{first_gate}:") for item in outcome.failed_gates)
 
 
 @given(
@@ -77,22 +93,18 @@ def test_ratchet_never_keeps_with_mutable_oracle(
     baseline: float,
     delta: float,
 ) -> None:
-    verdict = GateVerdict(
-        gate_id="g_mut",
-        status=GateStatus.PASS,
-        metric_name="score",
-        immutable_oracle=False,
-    )
+    first_gate = TRACK_REGISTRY[track].mandatory_gates[0]
+    verdicts = _track_verdicts(track, first_immutable=False)
     outcome = evaluate_ratchet(
         candidate_id="prop-mut",
         track_name=track.value,
         trial_number=1,
         baseline_score=baseline,
         candidate_score=baseline + delta,
-        verdicts=(verdict,),
+        verdicts=verdicts,
     )
     assert outcome.action == RatchetAction.REVERT
-    assert "g_mut:mutable_oracle" in outcome.failed_gates
+    assert f"{first_gate}:mutable_oracle" in outcome.failed_gates
 
 
 @given(
@@ -105,14 +117,14 @@ def test_ratchet_never_keeps_non_improving_candidate(
     baseline: float,
     non_gain: float,
 ) -> None:
-    verdict = GateVerdict(gate_id="g_ok", status=GateStatus.PASS, metric_name="score")
+    verdicts = _track_verdicts(track)
     outcome = evaluate_ratchet(
         candidate_id="prop-flat",
         track_name=track.value,
         trial_number=1,
         baseline_score=baseline,
         candidate_score=baseline + non_gain,
-        verdicts=(verdict,),
+        verdicts=verdicts,
     )
     assert outcome.action == RatchetAction.REVERT
     assert "no_strict_improvement" in outcome.failed_gates

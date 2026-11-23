@@ -37,26 +37,84 @@ fi
 export OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-PASSIVE}"
 export GOMP_SPINCOUNT="${GOMP_SPINCOUNT:-0}"
 export MLFLOW_SERVER_ENABLE_JOB_EXECUTION="${MLFLOW_SERVER_ENABLE_JOB_EXECUTION:-false}"
+export MLFLOW_DISABLE_AGENT_HINT="${MLFLOW_DISABLE_AGENT_HINT:-1}"
 export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
 
-STATE_DIR="$REPO_ROOT/artifacts/convergence-hosts"
+CONVERGENCE_PORT_OFFSET="${CONVERGENCE_PORT_OFFSET-0}"
+CONVERGENCE_SHARED_XERJ="${CONVERGENCE_SHARED_XERJ-1}"
+CONVERGENCE_XERJ_PREFIX="${CONVERGENCE_XERJ_PREFIX-convergence}"
+STATE_DIR="${CONVERGENCE_STATE_DIR-$REPO_ROOT/artifacts/convergence-hosts}"
 SERVICES="zensical mlflow dagster optuna inspect marimo xerj"
+
+usage() {
+  echo "Usage: $0 [--state-dir PATH] {start|stop|restart|status|index-xerj [xerj-autoindex-args...]}" >&2
+}
+
+validate_config() {
+  case "$CONVERGENCE_PORT_OFFSET" in
+    ''|*[!0-9]*)
+      echo "[ERROR] CONVERGENCE_PORT_OFFSET must be a non-negative integer (got '$CONVERGENCE_PORT_OFFSET')" >&2
+      exit 2
+      ;;
+  esac
+  case "$CONVERGENCE_PORT_OFFSET" in
+    0?*)
+      echo "[ERROR] CONVERGENCE_PORT_OFFSET must not have leading zeros (got '$CONVERGENCE_PORT_OFFSET')" >&2
+      exit 2
+      ;;
+  esac
+  if [ "$CONVERGENCE_PORT_OFFSET" -gt 56335 ]; then
+    echo "[ERROR] CONVERGENCE_PORT_OFFSET=$CONVERGENCE_PORT_OFFSET exceeds max port range (<= 56335)" >&2
+    exit 2
+  fi
+  case "$CONVERGENCE_SHARED_XERJ" in
+    0|1) ;;
+    *)
+      echo "[ERROR] CONVERGENCE_SHARED_XERJ must be 0 or 1 (got '$CONVERGENCE_SHARED_XERJ')" >&2
+      exit 2
+      ;;
+  esac
+  case "$CONVERGENCE_XERJ_PREFIX" in
+    *[![:space:]]*) ;;
+    *)
+      echo "[ERROR] CONVERGENCE_XERJ_PREFIX must not be empty or whitespace" >&2
+      exit 2
+      ;;
+  esac
+  case "$STATE_DIR" in
+    *[![:space:]]*) ;;
+    *)
+      echo "[ERROR] STATE_DIR must not be empty" >&2
+      exit 2
+      ;;
+  esac
+}
 
 service_port() {
   case "$1" in
-    zensical) echo "8010" ;;
-    mlflow) echo "5050" ;;
-    dagster) echo "3000" ;;
-    optuna) echo "8080" ;;
-    inspect) echo "7575" ;;
-    marimo) echo "2718" ;;
-    xerj) echo "9200" ;;
+    zensical) echo "$((8010 + CONVERGENCE_PORT_OFFSET))" ;;
+    mlflow) echo "$((5050 + CONVERGENCE_PORT_OFFSET))" ;;
+    dagster) echo "$((3000 + CONVERGENCE_PORT_OFFSET))" ;;
+    optuna) echo "$((8080 + CONVERGENCE_PORT_OFFSET))" ;;
+    inspect) echo "$((7575 + CONVERGENCE_PORT_OFFSET))" ;;
+    marimo) echo "$((2718 + CONVERGENCE_PORT_OFFSET))" ;;
+    xerj)
+      if [ "$CONVERGENCE_SHARED_XERJ" = "1" ]; then
+        echo "9200"
+      else
+        echo "$((9200 + CONVERGENCE_PORT_OFFSET))"
+      fi
+      ;;
     *) return 1 ;;
   esac
 }
 
 check_broker_ports() {
   local active rc=0
+  if [ "${MAC_BROKER_PORTS-0}" != "0" ]; then
+    echo "[ERROR] MAC_BROKER_PORTS must be 0 on Mac (got '${MAC_BROKER_PORTS-}')" >&2
+    return 1
+  fi
   if ! command -v lsof >/dev/null 2>&1; then
     echo "[ERROR] lsof missing; refusing unverified MAC_BROKER_PORTS=0" >&2
     return 1
@@ -74,103 +132,258 @@ check_broker_ports() {
   return 0
 }
 
+validate_service_ports() {
+  local svc port seen_ports=""
+  for svc in $SERVICES; do
+    port="$(service_port "$svc")"
+    case "$port" in
+      4001|4002|7496|7497|8796|8798)
+        echo "[ERROR] Refusing to bind $svc on MAC_BROKER_PORTS=0 blocked broker port $port (CONVERGENCE_PORT_OFFSET=$CONVERGENCE_PORT_OFFSET)" >&2
+        return 1
+        ;;
+      5000|7000)
+        echo "[ERROR] Refusing to bind $svc on macOS AirPlay/ControlCenter port $port (CONVERGENCE_PORT_OFFSET=$CONVERGENCE_PORT_OFFSET)" >&2
+        return 1
+        ;;
+    esac
+    if [ "$port" -lt 1024 ] || [ "$port" -gt 65535 ]; then
+      echo "[ERROR] Computed port $port for $svc is outside unprivileged range 1024..65535" >&2
+      return 1
+    fi
+    case " $seen_ports " in
+      *" $port "*)
+        echo "[ERROR] Duplicate service port $port computed for $svc (CONVERGENCE_PORT_OFFSET=$CONVERGENCE_PORT_OFFSET, CONVERGENCE_SHARED_XERJ=$CONVERGENCE_SHARED_XERJ)" >&2
+        return 1
+        ;;
+    esac
+    seen_ports="$seen_ports $port"
+  done
+  return 0
+}
+
 port_pids() {
   local port="$1"
   lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true
 }
 
 http_code() {
-  local port="$1"
-  curl -sL -o /dev/null -w "%{http_code}" --max-time 1 "http://127.0.0.1:${port}/" 2>/dev/null || echo "000"
+  local port="$1" code
+  code="$(curl -sL -o /dev/null -w "%{http_code}" --max-time 1 "http://127.0.0.1:${port}/" 2>/dev/null)" || true
+  printf '%s\n' "${code:-000}"
+}
+
+is_owned_pid() {
+  local pid="$1" svc="$2" cmd_line=""
+  kill -0 "$pid" 2>/dev/null || return 1
+  cmd_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [ -n "$cmd_line" ] || return 1
+  case "$cmd_line" in
+    *"$REPO_ROOT/"*|*"$REPO_ROOT "*|*"$REPO_ROOT") ;;
+    *) return 1 ;;
+  esac
+  case "$svc" in
+    zensical) case "$cmd_line" in *zensical*) return 0 ;; esac ;;
+    mlflow) case "$cmd_line" in *mlflow*|*uvicorn*|*gunicorn*) return 0 ;; esac ;;
+    dagster) case "$cmd_line" in *dagster*) return 0 ;; esac ;;
+    optuna) case "$cmd_line" in *optuna-dashboard*|*gunicorn*) return 0 ;; esac ;;
+    inspect) case "$cmd_line" in *inspect*) return 0 ;; esac ;;
+    marimo) case "$cmd_line" in *marimo*) return 0 ;; esac ;;
+    xerj) case "$cmd_line" in *xerj*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
+descendant_pids() {
+  local root_pid="$1"
+  ps -eo pid=,ppid= 2>/dev/null | awk -v root="$root_pid" '
+    { children[$2] = children[$2] " " $1 }
+    END {
+      q[1] = root; head = 1; tail = 1
+      while (head <= tail) {
+        cur = q[head++]
+        n = split(children[cur], arr, " ")
+        for (i = 1; i <= n; i++) {
+          c = arr[i]
+          if (c != "" && !seen[c]++) {
+            print c
+            q[++tail] = c
+          }
+        }
+      }
+    }'
 }
 
 stop_services() {
-  local svc port pid pids attempt
-  mkdir -p "$STATE_DIR"
+  local svc pid_file pid descendants cpid tracked_pids="" attempt alive tpid
+  [ -d "$STATE_DIR" ] || return 0
   for svc in $SERVICES; do
-    if [ -f "$STATE_DIR/${svc}.pid" ]; then
-      pid="$(cat "$STATE_DIR/${svc}.pid" 2>/dev/null || true)"
-      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null || true
+    pid_file="$STATE_DIR/${svc}.pid"
+    if [ -f "$pid_file" ]; then
+      pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+      case "$pid" in
+        ''|*[!0-9]*) pid="" ;;
+      esac
+      if [ -n "$pid" ] && is_owned_pid "$pid" "$svc"; then
+        descendants="$(descendant_pids "$pid" || true)"
+        kill -TERM "$pid" 2>/dev/null || true
+        tracked_pids="$tracked_pids $pid"
+        if [ -n "$descendants" ]; then
+          while IFS= read -r cpid; do
+            case "$cpid" in
+              ''|*[!0-9]*) continue ;;
+            esac
+            kill -TERM "$cpid" 2>/dev/null || true
+            tracked_pids="$tracked_pids $cpid"
+          done <<EOF
+$descendants
+EOF
+        fi
       fi
-      rm -f "$STATE_DIR/${svc}.pid"
-    fi
-    port="$(service_port "$svc")"
-    pids="$(port_pids "$port")"
-    if [ -n "$pids" ]; then
-      # shellcheck disable=SC2086
-      kill $pids 2>/dev/null || true
+      rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
+    elif [ -f "$STATE_DIR/${svc}.mode" ]; then
+      rm -f "$STATE_DIR/${svc}.mode"
     fi
   done
 
+  [ -n "$tracked_pids" ] || return 0
+
   attempt=0
   while [ "$attempt" -lt 20 ]; do
-    local busy=0
-    for svc in $SERVICES; do
-      port="$(service_port "$svc")"
-      if [ -n "$(port_pids "$port")" ]; then
-        busy=1
+    alive=0
+    for tpid in $tracked_pids; do
+      if kill -0 "$tpid" 2>/dev/null; then
+        alive=1
+        break
       fi
     done
-    if [ "$busy" -eq 0 ]; then
+    if [ "$alive" -eq 0 ]; then
       return 0
     fi
     sleep 0.25
     attempt=$((attempt + 1))
   done
 
-  for svc in $SERVICES; do
-    port="$(service_port "$svc")"
-    pids="$(port_pids "$port")"
-    if [ -n "$pids" ]; then
-      # shellcheck disable=SC2086
-      kill -9 $pids 2>/dev/null || true
+  for tpid in $tracked_pids; do
+    if kill -0 "$tpid" 2>/dev/null; then
+      kill -KILL "$tpid" 2>/dev/null || true
     fi
   done
+  return 0
+}
+
+preflight_ports() {
+  local svc port pid_file pid pids code
+  for svc in $SERVICES; do
+    port="$(service_port "$svc")"
+    pid_file="$STATE_DIR/${svc}.pid"
+    if [ -f "$pid_file" ]; then
+      pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+      case "$pid" in
+        ''|*[!0-9]*) pid="" ;;
+      esac
+      if [ -n "$pid" ] && is_owned_pid "$pid" "$svc"; then
+        continue
+      fi
+    fi
+    pids="$(port_pids "$port")"
+    if [ -n "$pids" ]; then
+      if [ "$svc" = "xerj" ] && [ "$CONVERGENCE_SHARED_XERJ" = "1" ]; then
+        code="$(http_code "$port")"
+        if [ "$code" != "200" ]; then
+          echo "[ERROR] Shared XERJ port $port is occupied (PIDs: $pids) but HTTP health check returned $code (expected 200)" >&2
+          return 1
+        fi
+      else
+        echo "[ERROR] Port $port for service '$svc' is already in use by PID(s): $pids; set CONVERGENCE_PORT_OFFSET=<offset> (e.g. 100) to coexist." >&2
+        return 1
+      fi
+    elif [ "$svc" = "xerj" ] && [ "${XERJ_NO_AUTOSTART:-0}" = "1" ]; then
+      echo "[ERROR] XERJ_NO_AUTOSTART=1 and xerj port $port is not reachable." >&2
+      return 1
+    fi
+  done
+  return 0
 }
 
 launch_service() {
   local svc="$1"
-  local port log_file pid_file
+  local port log_file pid_file existing_pid pids code
   port="$(service_port "$svc")"
-  if [ -n "$(port_pids "$port")" ]; then
-    return 0
-  fi
   log_file="$STATE_DIR/${svc}.log"
   pid_file="$STATE_DIR/${svc}.pid"
-  cd "$REPO_ROOT"
+
+  if [ -f "$pid_file" ]; then
+    existing_pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+    case "$existing_pid" in
+      ''|*[!0-9]*) existing_pid="" ;;
+    esac
+    if [ -n "$existing_pid" ] && is_owned_pid "$existing_pid" "$svc"; then
+      return 0
+    fi
+    rm -f "$pid_file"
+  fi
+
+  pids="$(port_pids "$port")"
+  if [ "$svc" = "xerj" ] && [ "$CONVERGENCE_SHARED_XERJ" = "1" ] && [ -n "$pids" ]; then
+    code="$(http_code "$port")"
+    if [ "$code" != "200" ]; then
+      echo "[ERROR] Shared XERJ port $port is occupied but returned HTTP $code" >&2
+      return 1
+    fi
+    echo "shared" >"$STATE_DIR/xerj.mode"
+    return 0
+  fi
+  if [ -n "$pids" ]; then
+    echo "[ERROR] Port $port for service '$svc' is already occupied by PID(s): $pids" >&2
+    return 1
+  fi
+  if [ "$svc" = "xerj" ] && [ "${XERJ_NO_AUTOSTART:-0}" = "1" ]; then
+    echo "[ERROR] XERJ_NO_AUTOSTART=1 prevents launching xerj on port $port" >&2
+    return 1
+  fi
+
+  cd "$REPO_ROOT" || return 1
   case "$svc" in
     zensical)
-      nohup "$REPO_ROOT/.venv/bin/zensical" serve --dev-addr 127.0.0.1:8010 \
-        </dev/null >>"$log_file" 2>&1 &
+      nohup "$REPO_ROOT/.venv/bin/zensical" serve -f "$REPO_ROOT/zensical.toml" \
+        --dev-addr "127.0.0.1:${port}" </dev/null >>"$log_file" 2>&1 &
       ;;
     mlflow)
-      nohup "$REPO_ROOT/.venv/bin/mlflow" ui --backend-store-uri sqlite:///mlflow.db \
-        --host 127.0.0.1 --port 5050 --workers 2 </dev/null >>"$log_file" 2>&1 &
+      nohup "$REPO_ROOT/.venv/bin/mlflow" server \
+        --backend-store-uri "sqlite:///$REPO_ROOT/mlflow.db" \
+        --default-artifact-root "$REPO_ROOT/mlartifacts" \
+        --host 127.0.0.1 --port "$port" --workers 2 </dev/null >>"$log_file" 2>&1 &
       ;;
     dagster)
       DAGSTER_HOME="$REPO_ROOT/dagster_home" PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT" \
+        MLFLOW_TRACKING_URI="http://127.0.0.1:$(service_port mlflow)" \
+        XERJ_URL="http://127.0.0.1:$(service_port xerj)" \
         nohup "$REPO_ROOT/.venv/bin/dagster-webserver" -m sota_convergence.definitions \
-        -h 127.0.0.1 -p 3000 </dev/null >>"$log_file" 2>&1 &
+        -d "$REPO_ROOT" -h 127.0.0.1 -p "$port" </dev/null >>"$log_file" 2>&1 &
       ;;
     optuna)
-      nohup "$REPO_ROOT/.venv/bin/optuna-dashboard" sqlite:///optuna.db \
-        --host 127.0.0.1 --port 8080 </dev/null >>"$log_file" 2>&1 &
+      "$REPO_ROOT/.venv/bin/python" -c \
+        "import pathlib, sys, optuna; optuna.storages.RDBStorage(f'sqlite:///{pathlib.Path(sys.argv[1]).as_posix()}')" \
+        "$REPO_ROOT/optuna.db" >>"$log_file" 2>&1 || return 1
+      nohup "$REPO_ROOT/.venv/bin/optuna-dashboard" "sqlite:///$REPO_ROOT/optuna.db" \
+        --host 127.0.0.1 --port "$port" </dev/null >>"$log_file" 2>&1 &
       ;;
     inspect)
-      nohup "$REPO_ROOT/.venv/bin/inspect" view start --host 127.0.0.1 --port 7575 \
+      nohup "$REPO_ROOT/.venv/bin/inspect" view start --host 127.0.0.1 --port "$port" \
         --log-dir "$REPO_ROOT/artifacts/inspect-logs" </dev/null >>"$log_file" 2>&1 &
       ;;
     marimo)
       PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT" \
+        MLFLOW_TRACKING_URI="http://127.0.0.1:$(service_port mlflow)" \
+        XERJ_URL="http://127.0.0.1:$(service_port xerj)" \
         nohup "$REPO_ROOT/.venv/bin/marimo" run "$REPO_ROOT/notebooks/convergence_workbench.py" \
-        --host 127.0.0.1 --port 2718 --headless </dev/null >>"$log_file" 2>&1 &
+        --host 127.0.0.1 --port "$port" --headless </dev/null >>"$log_file" 2>&1 &
       ;;
     xerj)
       local xerj_bin
       xerj_bin="$(command -v xerj || echo "$HOME/.local/bin/xerj")"
       XERJ_BIND_ADDRESS=127.0.0.1 XERJ_DISABLE_FEEDBACK=true \
-        nohup "$xerj_bin" --insecure --bind 127.0.0.1 --port 9200 \
+        nohup "$xerj_bin" --insecure --bind 127.0.0.1 --port "$port" \
         --data-dir "$REPO_ROOT/artifacts/xerj-data" </dev/null >>"$log_file" 2>&1 &
       ;;
   esac
@@ -179,15 +392,22 @@ launch_service() {
 
 start_services() {
   local svc port code attempt ready
+  validate_config
   check_broker_ports
-  mkdir -p "$STATE_DIR" "$REPO_ROOT/dagster_home" "$REPO_ROOT/artifacts/inspect-logs" \
-    "$REPO_ROOT/artifacts/xerj-data" "$REPO_ROOT/artifacts/memory"
+  validate_service_ports
+  preflight_ports
+  mkdir -p "$STATE_DIR" "$REPO_ROOT/dagster_home" "$REPO_ROOT/mlartifacts" \
+    "$REPO_ROOT/artifacts/inspect-logs" "$REPO_ROOT/artifacts/xerj-data" \
+    "$REPO_ROOT/artifacts/memory"
   for svc in $SERVICES; do
-    launch_service "$svc"
+    if ! launch_service "$svc"; then
+      stop_services || true
+      return 1
+    fi
   done
 
   attempt=0
-  while [ "$attempt" -lt 30 ]; do
+  while [ "$attempt" -lt 60 ]; do
     ready=1
     for svc in $SERVICES; do
       port="$(service_port "$svc")"
@@ -206,19 +426,28 @@ start_services() {
 
   echo "[ERROR] Timed out waiting for one or more convergence portals to become ready:" >&2
   status_services || true
+  for svc in $SERVICES; do
+    if [ -f "$STATE_DIR/${svc}.log" ]; then
+      echo "--- ${svc}.log tail ---" >&2
+      tail -n 10 "$STATE_DIR/${svc}.log" >&2 || true
+    fi
+  done
+  stop_services || true
   return 1
 }
 
 status_services() {
   local svc port pid code ok=0
+  validate_config
   check_broker_ports
-  printf "%-10s %-22s %-8s %-6s\n" "SERVICE" "URL" "PID" "HTTP"
+  validate_service_ports
+  printf "%-10s %-26s %-8s %-6s\n" "SERVICE" "URL" "PID" "HTTP"
   for svc in $SERVICES; do
     port="$(service_port "$svc")"
     pid="$(port_pids "$port" | head -n 1 || true)"
     [ -n "$pid" ] || pid="NONE"
     code="$(http_code "$port")"
-    printf "%-10s %-22s %-8s %-6s\n" "$svc" "http://127.0.0.1:${port}/" "$pid" "$code"
+    printf "%-10s %-26s %-8s %-6s\n" "$svc" "http://127.0.0.1:${port}/" "$pid" "$code"
     if [ "$code" != "200" ] && [ "$code" != "302" ]; then
       ok=1
     fi
@@ -227,17 +456,89 @@ status_services() {
   return "$ok"
 }
 
+index_xerj() {
+  local xerj_port code xerj_bin
+  validate_config
+  check_broker_ports
+  validate_service_ports
+  xerj_port="$(service_port xerj)"
+  code="$(http_code "$xerj_port")"
+  if [ "$code" != "200" ]; then
+    echo "[ERROR] XERJ at http://127.0.0.1:${xerj_port}/ is not reachable (HTTP $code)" >&2
+    return 1
+  fi
+  xerj_bin="$(command -v xerj || echo "$HOME/.local/bin/xerj")"
+  if [ ! -x "$xerj_bin" ]; then
+    echo "[ERROR] xerj binary not found or not executable: $xerj_bin" >&2
+    return 1
+  fi
+  XERJ_DISABLE_FEEDBACK="${XERJ_DISABLE_FEEDBACK:-true}" \
+    "$xerj_bin" autoindex "$REPO_ROOT" \
+    --url "http://127.0.0.1:${xerj_port}" \
+    --prefix "$CONVERGENCE_XERJ_PREFIX" \
+    "$@"
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --state-dir)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      STATE_DIR="$2"
+      shift 2
+      ;;
+    --state-dir=*)
+      STATE_DIR="${1#*=}"
+      shift
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
 cmd="${1:-status}"
 case "$cmd" in
-  start) start_services ;;
-  stop) stop_services ;;
-  restart)
-    stop_services
-    start_services
+  start|stop|restart|status)
+    [ "$#" -eq 0 ] || shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --state-dir)
+          [ "$#" -ge 2 ] || { usage; exit 2; }
+          STATE_DIR="$2"
+          shift 2
+          ;;
+        --state-dir=*)
+          STATE_DIR="${1#*=}"
+          shift
+          ;;
+        *)
+          usage
+          exit 2
+          ;;
+      esac
+    done
+    case "$cmd" in
+      start) start_services ;;
+      stop)
+        validate_config
+        stop_services
+        ;;
+      restart)
+        validate_config
+        check_broker_ports
+        validate_service_ports
+        stop_services
+        start_services
+        ;;
+      status) status_services ;;
+    esac
     ;;
-  status) status_services ;;
+  index-xerj)
+    shift
+    index_xerj "$@"
+    ;;
   *)
-    echo "Usage: $0 {start|stop|restart|status}" >&2
+    usage
     exit 2
     ;;
 esac

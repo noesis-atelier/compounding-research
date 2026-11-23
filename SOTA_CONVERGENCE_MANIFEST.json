@@ -1,17 +1,19 @@
 {
   "adrs": {
-    "count": 4,
+    "count": 5,
     "files": [
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md",
       "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md",
       "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md",
-      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md"
+      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md",
+      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md"
     ],
     "sha256": {
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "032e751bab5d5f18bc01b509fd6381ddccc98230c2caac39e4f233ddaaf12e63",
       "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md": "9b675e79bc3db347215f83572ea1ddd5d2fa81fdf40a79e2b44e3ad037d0ba04",
       "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md": "4447772a59a25b78226f259d7c321b06882ed09c62cbd9b34ff0aedad7e75c0d",
-      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md": "723e7bec249a6270175c1cdcd1671e2e7ac69791a9be5fae15fafa487807484f"
+      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md": "723e7bec249a6270175c1cdcd1671e2e7ac69791a9be5fae15fafa487807484f",
+      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "b5d684cc8b4a7df2f7b59b8182cf51e2e3fbdd6c1a427e8f5331c936d9059471"
     }
   },
   "budget": {
@@ -20,7 +22,7 @@
     "max_prod_loc": 1200
   },
   "hosting": {
-    "docker_compose_sha256": "5535358f4af6cf3db05a3ee11cad8fb4b34be41485b320bd886a853bb42e74b1",
+    "docker_compose_sha256": "29456c1dc96f1ca7a91d6ee123edf5575ae2a51a0dd4068e3cd54634c72d2b94",
     "docker_services": {
       "dagster-daemon": {
         "cap_drop": [],
@@ -34,7 +36,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:3000:3000"
+          "127.0.0.1:${CONVERGENCE_DAGSTER_PORT:-3000}:3000"
         ],
         "profiles": [],
         "read_only": false,
@@ -56,7 +58,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:3001:3000"
+          "127.0.0.1:${CONVERGENCE_GRAFANA_PORT:-3001}:3000"
         ],
         "profiles": [],
         "read_only": false,
@@ -66,7 +68,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:7575:7575"
+          "127.0.0.1:${CONVERGENCE_INSPECT_PORT:-7575}:7575"
         ],
         "profiles": [],
         "read_only": false,
@@ -76,7 +78,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:2718:2718"
+          "127.0.0.1:${CONVERGENCE_MARIMO_PORT:-2718}:2718"
         ],
         "profiles": [],
         "read_only": false,
@@ -86,7 +88,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:5000:5000"
+          "127.0.0.1:${CONVERGENCE_MLFLOW_PORT:-5000}:5000"
         ],
         "profiles": [],
         "read_only": false,
@@ -96,7 +98,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:8080:8080"
+          "127.0.0.1:${CONVERGENCE_OPTUNA_PORT:-8080}:8080"
         ],
         "profiles": [],
         "read_only": false,
@@ -106,7 +108,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:9090:9090"
+          "127.0.0.1:${CONVERGENCE_PROMETHEUS_PORT:-9090}:9090"
         ],
         "profiles": [],
         "read_only": false,
@@ -116,7 +118,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:9464:9464"
+          "127.0.0.1:${CONVERGENCE_TELEMETRY_PORT:-9464}:9464"
         ],
         "profiles": [],
         "read_only": false,
@@ -126,7 +128,7 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:9200:9200"
+          "127.0.0.1:${CONVERGENCE_XERJ_PORT:-9200}:9200"
         ],
         "profiles": [],
         "read_only": false,
@@ -136,21 +138,23 @@
         "cap_drop": [],
         "network_mode": null,
         "ports": [
-          "127.0.0.1:8010:8000"
+          "127.0.0.1:${CONVERGENCE_ZENSICAL_PORT:-8010}:8000"
         ],
         "profiles": [],
         "read_only": false,
         "user": "1000:1000"
       }
     },
-    "mac_host_script_sha256": "b9a0a45aa6de6aee7ef563e4f7ef444dcb5c66a23aa44fe2f22a1f32347b47e7"
+    "mac_host_script_sha256": "400a8d845c5c7cafaf7c3e43a9576829c1ec2fd7045b0f9d688f8624ba18a309"
   },
   "inputs_sha256": {
-    "orca_yaml": "ccae4d4fc66e5ad826ea6eda9128138733e4d275bfdd654483218c53f7c174db",
-    "pyproject_toml": "ed09dc3b1d0d85cab6d757d8656615cbd90977872972acdbb985bd360e6a5973",
-    "upstream_map_toml": "7a36d2a599e95bb93afa9bc7b6e8f57a57836f1cd5e29079e325a17a259878a2"
+    "atlas_md": "2ff418c8822a7c94586d4570efce9e5a070c2e8dc4f677f74b9924793018cd46",
+    "orca_yaml": "ef82eed287cccdd3d69b051f67d161e2a4974d18b073ed49849d1df2533102f5",
+    "pyproject_toml": "847809335cb381b40e85162036b3811fc5d41b2cb8cb443eb78bfcc4e477c88b",
+    "upstream_map_toml": "e19ad03c78e04c91f2977f5f4ed251c98d6a187d19f2c704aa227c32e6236120",
+    "upstream_md": "431aa43c454ff54e12913dbd6f5e11f0cfc37c4ef502415bddc86bc47ac0a56b"
   },
-  "manifest_sha256": "8d1635149d4924a86e1cddb250866caf31ba9849b88a448040df7fa715b97823",
+  "manifest_sha256": "d0800aa4300b84ccdcd70889849c513ced9025e464b2aea1f66662df3c7758c3",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
@@ -194,7 +198,9 @@
         "mkdocs",
         "mkdocs-material",
         "bespoke-rag-store",
-        "ungrounded-citation-synthesis"
+        "ungrounded-citation-synthesis",
+        "custom-mcp-wrapper",
+        "bespoke-code-graph"
       ],
       "upgrade_triggers": [
         "FutureHouse Kosmos structured world-model loop",
@@ -204,7 +210,9 @@
         "paper-qa",
         "openscholar",
         "xerj",
-        "zensical"
+        "zensical",
+        "codebase-memory-mcp",
+        "mcp"
       ]
     },
     "P4": {
@@ -246,7 +254,9 @@
         "harbor",
         "pydantic-monty",
         "microsandbox",
-        "openhands"
+        "openhands",
+        "promptfoo",
+        "skillevaluator"
       ]
     },
     "P6": {
@@ -261,7 +271,13 @@
         "gradio",
         "fastapi",
         "flask",
-        "starlette"
+        "starlette",
+        "poetry",
+        "pipenv",
+        "conda",
+        "pip-tools",
+        "claude-squad",
+        "archon"
       ],
       "upgrade_triggers": [
         "Temporal or Restate multi-day durable agent workflow replay"
@@ -272,8 +288,12 @@
         "optuna",
         "marimo",
         "prometheus",
+        "prometheus-client",
         "grafana",
-        "opentelemetry-sdk"
+        "opentelemetry-sdk",
+        "uv",
+        "orca",
+        "pydantic"
       ]
     },
     "P7": {
@@ -289,9 +309,9 @@
         "pypfopt"
       ],
       "upgrade_triggers": [
-        "DoubleML causal de-confounding prior to factor promotion",
-        "CrossHair + Z3 formal invariant proofs and mutmut mutation testing",
-        "trivy + osv-scanner + syft + zizmor CI supply-chain gates"
+        "boxed/mutmut mutation testing & quint-co/quint / model-checking/kani protocol proofs",
+        "sigstore/cosign + slsa-framework/slsa-verifier + open-policy-agent/opa signed attestation gates",
+        "py-why/causal-learn + aangelopoulos/conformal-time-series adaptive causal uncertainty"
       ],
       "winners": [
         "skfolio",
@@ -304,7 +324,15 @@
         "ty",
         "ast-grep",
         "gitleaks",
-        "shellcheck"
+        "shellcheck",
+        "doubleml",
+        "mapie",
+        "z3",
+        "crosshair",
+        "trivy",
+        "osv-scanner",
+        "syft",
+        "zizmor"
       ]
     }
   },
@@ -314,12 +342,13 @@
     "modules": {
       "__init__.py": 36,
       "contracts.py": 116,
-      "definitions.py": 112,
-      "manifest.py": 173,
-      "ratchet.py": 201,
-      "telemetry.py": 115,
+      "definitions.py": 218,
+      "lanes.py": 135,
+      "manifest.py": 234,
+      "ratchet.py": 202,
+      "telemetry.py": 125,
       "tracks.py": 120
     },
-    "total": 873
+    "total": 1186
   }
 }

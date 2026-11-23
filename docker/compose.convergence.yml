@@ -20,13 +20,13 @@ services:
       - --port
       - "5000"
       - --allowed-hosts
-      - mlflow:5000,127.0.0.1:5000,localhost:5000
+      - mlflow:5000,127.0.0.1:${CONVERGENCE_MLFLOW_PORT:-5000},localhost:${CONVERGENCE_MLFLOW_PORT:-5000}
       - --cors-allowed-origins
-      - http://127.0.0.1:5000,http://localhost:5000
+      - http://127.0.0.1:${CONVERGENCE_MLFLOW_PORT:-5000},http://localhost:${CONVERGENCE_MLFLOW_PORT:-5000}
       - --workers
       - "2"
     ports:
-      - "127.0.0.1:5000:5000"
+      - "127.0.0.1:${CONVERGENCE_MLFLOW_PORT:-5000}:5000"
     volumes:
       - ..:/workspace
     environment:
@@ -56,7 +56,7 @@ services:
       - --port
       - "8080"
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${CONVERGENCE_OPTUNA_PORT:-8080}:8080"
     volumes:
       - ..:/workspace
     environment:
@@ -88,7 +88,7 @@ services:
       - -p
       - "3000"
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${CONVERGENCE_DAGSTER_PORT:-3000}:3000"
     volumes:
       - ..:/workspace
       - ./dagster.yaml:/workspace/dagster_home/dagster.yaml:ro
@@ -160,8 +160,15 @@ services:
       - "7575"
       - --log-dir
       - /workspace/artifacts/inspect-logs
+      - --unsafe-allow-unauthenticated
+      - --trusted-host
+      - inspect-view:7575
+      - --trusted-origin
+      - http://127.0.0.1:${CONVERGENCE_INSPECT_PORT:-7575}
+      - --trusted-origin
+      - http://localhost:${CONVERGENCE_INSPECT_PORT:-7575}
     ports:
-      - "127.0.0.1:7575:7575"
+      - "127.0.0.1:${CONVERGENCE_INSPECT_PORT:-7575}:7575"
     volumes:
       - ..:/workspace
     environment:
@@ -194,7 +201,7 @@ services:
       - "2718"
       - --headless
     ports:
-      - "127.0.0.1:2718:2718"
+      - "127.0.0.1:${CONVERGENCE_MARIMO_PORT:-2718}:2718"
     volumes:
       - ..:/workspace
     environment:
@@ -224,7 +231,7 @@ services:
       - --dev-addr
       - 0.0.0.0:8000
     ports:
-      - "127.0.0.1:8010:8000"
+      - "127.0.0.1:${CONVERGENCE_ZENSICAL_PORT:-8010}:8000"
     volumes:
       - ..:/workspace
     environment:
@@ -252,7 +259,7 @@ services:
       - -m
       - sota_convergence.telemetry
     ports:
-      - "127.0.0.1:9464:9464"
+      - "127.0.0.1:${CONVERGENCE_TELEMETRY_PORT:-9464}:9464"
     volumes:
       - ..:/workspace
     environment:
@@ -276,7 +283,7 @@ services:
     cpus: "1.0"
     mem_limit: 1g
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${CONVERGENCE_PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -299,7 +306,7 @@ services:
     cpus: "2.0"
     mem_limit: 1g
     ports:
-      - "127.0.0.1:3001:3000"
+      - "127.0.0.1:${CONVERGENCE_GRAFANA_PORT:-3001}:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
     environment:
@@ -327,7 +334,7 @@ services:
     mem_limit: 2g
     user: "1000:1000"
     ports:
-      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:${CONVERGENCE_XERJ_PORT:-9200}:9200"
     volumes:
       - ../artifacts/xerj-data:/data
     environment:

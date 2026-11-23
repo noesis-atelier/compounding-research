@@ -11,7 +11,11 @@ from typing import Any
 
 import yaml
 
+from sota_convergence.lanes import load_and_validate_orca
+
 ADR_FILENAME_RE = re.compile(r"^ADR-(\d{4})-[a-z0-9-]+\.md$")
+_PARAM_PORT_RE = re.compile(r"^127\.0\.0\.1:\$\{CONVERGENCE_[A-Z0-9_]+_PORT:-(\d+)\}:(\d+)$")
+_BROKER_PORTS = {4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8}
 
 
 def count_src_lines(src_dir: Path) -> dict[str, int]:
@@ -35,18 +39,40 @@ def _sha256_file(path: Path) -> str:
 
 def _parse_compose_services(compose_path: Path) -> dict[str, Any]:
     raw = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
-    services = raw.get("services", {})
+    services = raw.get("services", {}) if isinstance(raw, dict) else {}
     summary: dict[str, Any] = {}
+    if not isinstance(services, dict):
+        return summary
     for name, cfg in sorted(services.items()):
+        if not isinstance(cfg, dict):
+            continue
         summary[name] = {
-            "ports": cfg.get("ports", []),
-            "profiles": cfg.get("profiles", []),
+            "ports": p if isinstance(p := cfg.get("ports"), list) else [],
+            "profiles": pr if isinstance(pr := cfg.get("profiles"), list) else [],
             "network_mode": cfg.get("network_mode"),
             "read_only": bool(cfg.get("read_only", False)),
-            "cap_drop": cfg.get("cap_drop", []),
+            "cap_drop": cd if isinstance(cd := cfg.get("cap_drop"), list) else [],
             "user": cfg.get("user"),
         }
     return summary
+
+
+def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[str]:
+    cfg = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    proj = cfg.get("project", {})
+    specs = list(proj.get("dependencies", []))
+    for grp in proj.get("optional-dependencies", {}).values():
+        specs.extend(grp)
+    for grp in cfg.get("dependency-groups", {}).values():
+        specs.extend(item for item in grp if isinstance(item, str))
+    direct = {
+        re.split(r"[<>=!~;\[\s@]", s.strip(), maxsplit=1)[0].lower().replace("_", "-")
+        for s in specs
+        if s.strip()
+    }
+    rej_norm = {r.lower().replace("_", "-") for r in rejected}
+    bad = sorted(direct & rej_norm)
+    return [f"Direct pyproject.toml dependencies overlap rejected_overlaps: {bad}"] if bad else []
 
 
 def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
@@ -58,7 +84,12 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
     compose_path = repo_root / "docker" / "compose.convergence.yml"
     mac_host_path = repo_root / "scripts" / "convergence_host.sh"
     orca_path = repo_root / "orca.yaml"
-    orca_cfg = yaml.safe_load(orca_path.read_text(encoding="utf-8"))
+    raw_orca = yaml.safe_load(orca_path.read_text(encoding="utf-8"))
+    orca_cfg = raw_orca if isinstance(raw_orca, dict) else {}
+    raw_lanes = orca_cfg.get("lanes", [])
+    lanes_list = raw_lanes if isinstance(raw_lanes, list) else []
+    upstream_md_path = repo_root / "UPSTREAM.md"
+    atlas_path = repo_root / "docs" / "STARRED_AND_BEYOND_ATLAS.md"
 
     planes_raw = upstream_map.get("planes", {})
     planes: dict[str, Any] = {}
@@ -75,17 +106,16 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "repo_name": "sota-research-convergence",
         "budget": upstream_map.get("budget", {}),
-        "src_loc": {
-            "total": sum(src_counts.values()),
-            "modules": src_counts,
-        },
+        "src_loc": {"total": sum(src_counts.values()), "modules": src_counts},
         "adrs": {
             "count": len(adr_paths),
             "files": [p.name for p in adr_paths],
             "sha256": {p.name: _sha256_file(p) for p in adr_paths},
         },
         "planes": planes,
-        "orca_lanes": [lane["id"] for lane in orca_cfg.get("lanes", [])],
+        "orca_lanes": [
+            lane["id"] for lane in lanes_list if isinstance(lane, dict) and "id" in lane
+        ],
         "hosting": {
             "docker_compose_sha256": _sha256_file(compose_path),
             "docker_services": _parse_compose_services(compose_path),
@@ -93,6 +123,8 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
         },
         "inputs_sha256": {
             "upstream_map_toml": _sha256_file(upstream_map_path),
+            "upstream_md": _sha256_file(upstream_md_path),
+            "atlas_md": _sha256_file(atlas_path),
             "orca_yaml": _sha256_file(orca_path),
             "pyproject_toml": _sha256_file(repo_root / "pyproject.toml"),
         },
@@ -104,13 +136,22 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
 
 def verify_convergence_manifest(repo_root: Path) -> list[str]:
     """Return a list of structural, LOC, ADR, hosting, or SHA-256 drift violations."""
-    violations: list[str] = []
-    manifest_path = repo_root / "SOTA_CONVERGENCE_MANIFEST.json"
-    if not manifest_path.exists():
-        return ["Missing SOTA_CONVERGENCE_MANIFEST.json; run scripts/seal_manifest.py --write"]
+    req = (
+        "SOTA_CONVERGENCE_MANIFEST.json",
+        "UPSTREAM.md",
+        "docs/STARRED_AND_BEYOND_ATLAS.md",
+        "orca.yaml",
+        "upstream-map.toml",
+        "pyproject.toml",
+        "docker/compose.convergence.yml",
+        "scripts/convergence_host.sh",
+    )
+    if missing := [rel for rel in req if not (repo_root / rel).is_file()]:
+        return [f"Missing required governance file(s): {missing}"]
 
+    violations: list[str] = []
     expected = build_convergence_manifest(repo_root)
-    recorded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    recorded = json.loads((repo_root / "SOTA_CONVERGENCE_MANIFEST.json").read_text("utf-8"))
     if recorded != expected:
         violations.append("SOTA_CONVERGENCE_MANIFEST.json drifted from current repository state.")
 
@@ -145,26 +186,46 @@ def verify_convergence_manifest(repo_root: Path) -> list[str]:
                     f"Duplicate winner '{winner}' across {seen_winners[winner]} and {plane_id}"
                 )
             seen_winners[winner] = plane_id
-    overlap = sorted(set(seen_winners) & all_rejected)
-    if overlap:
+    if overlap := sorted(set(seen_winners) & all_rejected):
         violations.append(f"Winners overlap rejected_overlaps: {overlap}")
 
+    violations.extend(_check_pyproject_overlaps(repo_root / "pyproject.toml", all_rejected))
+    _, orca_v = load_and_validate_orca(repo_root)
+    violations.extend(orca_v)
+
     services = expected["hosting"]["docker_services"]
+    seen_ports: dict[int, str] = {}
     for svc_name, svc in services.items():
         for port_spec in svc.get("ports", []):
-            if not str(port_spec).startswith("127.0.0.1:"):
-                violations.append(f"Service {svc_name} port {port_spec} is not loopback-only")
+            match = _PARAM_PORT_RE.fullmatch(str(port_spec))
+            if not match:
+                violations.append(
+                    f"Service {svc_name} port {port_spec!r} must use 127.0.0.1 param binding"
+                )
+                continue
+            host_port = int(match.group(1))
+            if host_port in _BROKER_PORTS:
+                violations.append(f"Service {svc_name} port {host_port} collides with broker port")
+            if host_port in seen_ports:
+                violations.append(f"Duplicate Compose host port {host_port} on {svc_name}")
+            seen_ports[host_port] = svc_name
 
     sandbox = services.get("evolution-sandbox")
     if not sandbox:
         violations.append("Missing evolution-sandbox service in docker/compose.convergence.yml")
     else:
+        if sandbox.get("profiles") != ["sandbox"]:
+            violations.append("evolution-sandbox must declare profiles: [sandbox]")
         if sandbox.get("network_mode") != "none":
             violations.append("evolution-sandbox must enforce network_mode: none")
         if not sandbox.get("read_only"):
             violations.append("evolution-sandbox must enforce read_only: true")
         if "ALL" not in sandbox.get("cap_drop", []):
             violations.append("evolution-sandbox must drop ALL Linux capabilities")
+        if sandbox.get("user") != "1000:1000":
+            violations.append("evolution-sandbox must run as non-root user 1000:1000")
+        if sandbox.get("ports"):
+            violations.append("evolution-sandbox must not publish host ports")
 
     mac_host_text = (repo_root / "scripts" / "convergence_host.sh").read_text(encoding="utf-8")
     if "MAC_BROKER_PORTS=0" not in mac_host_text:

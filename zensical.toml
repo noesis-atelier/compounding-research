@@ -7,6 +7,7 @@ site_dir = "site"
 nav = [
   { "Overview" = "index.md" },
   { "7-Plane Convergence Workflow" = "CONVERGENCE_WORKFLOW.md" },
+  { "Starred & Beyond SOTA Atlas" = "STARRED_AND_BEYOND_ATLAS.md" },
   { "Dual-Machine Hosting Topology" = "HOSTING_TOPOLOGY.md" },
   { "Practice Tracks" = [
     { "Track A: Trading & Pre-Wall Falsification" = "tracks/TRADING_CONVERGENCE.md" },
@@ -19,6 +20,7 @@ nav = [
     { "ADR-0002: Dual-Machine Self-Hosted Stack" = "adr/ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md" },
     { "ADR-0003: Three-Track Practice Architecture" = "adr/ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md" },
     { "ADR-0004: Dual Memory & Fail-Closed Ratchet" = "adr/ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md" },
+    { "ADR-0005: Multi-Model Lanes & Supply-Chain Gates" = "adr/ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md" },
   ] },
 ]
 

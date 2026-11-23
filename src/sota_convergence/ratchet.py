@@ -45,7 +45,7 @@ def evaluate_ratchet(
     track = ConvergenceTrack(track_name)
     contract = TRACK_REGISTRY[track]
 
-    if trial_number < 1:
+    def _revert(gate: str, reason: str) -> RatchetOutcome:
         return RatchetOutcome(
             candidate_id=candidate_id,
             track=track,
@@ -53,35 +53,33 @@ def evaluate_ratchet(
             trial_number=trial_number,
             baseline_score=baseline_score,
             candidate_score=candidate_score,
-            failed_gates=("invalid_trial_number",),
-            reason="trial_number must be >= 1 for MLflow cumulative accounting.",
+            failed_gates=(gate,),
+            reason=reason,
         )
 
-    if not (math.isfinite(baseline_score) and math.isfinite(candidate_score)):
-        return RatchetOutcome(
-            candidate_id=candidate_id,
-            track=track,
-            action=RatchetAction.REVERT,
-            trial_number=trial_number,
-            baseline_score=baseline_score,
-            candidate_score=candidate_score,
-            failed_gates=("non_finite_score",),
-            reason="Scores must be finite real numbers.",
+    if trial_number < 1:
+        return _revert(
+            "invalid_trial_number", "trial_number must be >= 1 for MLflow cumulative accounting."
+        )
+
+    vals = (baseline_score, candidate_score, min_improvement, escalate_hitl_above)
+    if not all(math.isfinite(v) for v in vals if v is not None):
+        return _revert("non_finite_score", "Scores must be finite real numbers.")
+
+    if min_improvement < 0:
+        return _revert(
+            "invalid_min_improvement", "min_improvement must be >= 0 for fail-closed ratchet."
         )
 
     if not verdicts:
-        return RatchetOutcome(
-            candidate_id=candidate_id,
-            track=track,
-            action=RatchetAction.REVERT,
-            trial_number=trial_number,
-            baseline_score=baseline_score,
-            candidate_score=candidate_score,
-            failed_gates=("empty_verdicts",),
-            reason=f"Track {contract.track.value} requires at least one immutable oracle verdict.",
+        return _revert(
+            "empty_verdicts",
+            f"Track {contract.track.value} requires at least one immutable oracle verdict.",
         )
 
-    failed_gates: list[str] = []
+    seen_gates = {verdict.gate_id for verdict in verdicts}
+    missing_gates = sorted(set(contract.mandatory_gates) - seen_gates)
+    failed_gates: list[str] = [f"missing_mandatory_gates:{gate}" for gate in missing_gates]
     for verdict in verdicts:
         if not verdict.immutable_oracle:
             failed_gates.append(f"{verdict.gate_id}:mutable_oracle")
@@ -89,6 +87,11 @@ def evaluate_ratchet(
             failed_gates.append(f"{verdict.gate_id}:{verdict.status.value}")
 
     if failed_gates:
+        reason = (
+            f"missing_mandatory_gates: {', '.join(missing_gates)}"
+            if missing_gates
+            else "One or more immutable oracle gates failed or lacked evidence."
+        )
         return RatchetOutcome(
             candidate_id=candidate_id,
             track=track,
@@ -97,7 +100,7 @@ def evaluate_ratchet(
             baseline_score=baseline_score,
             candidate_score=candidate_score,
             failed_gates=tuple(failed_gates),
-            reason="One or more immutable oracle gates failed or lacked evidence.",
+            reason=reason,
         )
 
     if candidate_score <= baseline_score + min_improvement:
@@ -194,8 +197,6 @@ def run_monty_sandbox(
     limits: pydantic_monty.ResourceLimits | None = None,
 ) -> Any:
     """Execute untrusted Python expressions inside pydantic-monty's isolated Rust sandbox."""
-    effective_limits: pydantic_monty.ResourceLimits = (
-        DEFAULT_MONTY_LIMITS if limits is None else {**DEFAULT_MONTY_LIMITS, **limits}
-    )
-    with pydantic_monty.Monty() as monty, monty.checkout(limits=effective_limits) as session:
+    cfg = DEFAULT_MONTY_LIMITS if limits is None else {**DEFAULT_MONTY_LIMITS, **limits}
+    with pydantic_monty.Monty() as monty, monty.checkout(limits=cfg) as session:
         return session.feed_run(code, inputs=inputs)

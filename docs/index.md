@@ -3,7 +3,7 @@
 A standalone, ultra-lean, self-hosted **research convergence workbench** uniting the late-2026 frontier across three distinct practice domains without duplicating live trading execution or inventing bespoke servers:
 
 1. **[Track A: Trading & Pre-Wall Falsification](tracks/TRADING_CONVERGENCE.md)** — Connects cleanly to `tier0-quant` (`<= 2026-10-15` causal PIT wall, `NautilusTrader v2` + Rust `hftbacktest`, 6-gate CPCV/DSR/PBO/SPA/HAC falsification, `Decimal` Rule-612 risk, `MAC_BROKER_PORTS=0`).
-2. **[Track B: Architecture, Repositories & Bounded ADRs](tracks/ARCHITECTURE_ADR_CONVERGENCE.md)** — Zero-overlap single-winner governance (`upstream-map.toml`), delete-to-add LOC ratchets, bounded `1..12` MADR 4.0 ADRs, deterministic SHA-256 manifests, and AST/static/secret gates.
+2. **[Track B: Architecture, Repositories & Bounded ADRs](tracks/ARCHITECTURE_ADR_CONVERGENCE.md)** — Zero-overlap single-winner governance (`upstream-map.toml` & [Starred & Beyond SOTA Atlas](STARRED_AND_BEYOND_ATLAS.md)), delete-to-add LOC ratchets, bounded `1..12` MADR 4.0 ADRs, deterministic SHA-256 manifests, and AST/static/secret gates.
 3. **[Track C: General-Purpose Autonomous Research](tracks/GENERAL_RESEARCH_CONVERGENCE.md)** — Citation-verified literature grounding (`PaperQA2` / `OpenScholar`), sample-efficient evolutionary coding (`SkyDiscover` / `ShinkaEvolve`), reflective Pareto optimization (`DSPy` + `GEPA`), hardware/Rust sandboxes (`pydantic-monty` / `microsandbox` / Docker `network_mode: none`), multi-trial grading (`Harbor` + `Inspect AI`), and reactive `Marimo` workbenches.
 
 ---

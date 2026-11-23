@@ -41,6 +41,20 @@ trading = [
     "skfolio>=1.12.7",
     "statsmodels>=0.15.0",
 ]
+mcp = [
+    "mcp>=2.3.0",
+]
+formal = [
+    "crosshair-tool>=0.0.114",
+    "z3-solver>=5.4.0",
+]
+causal = [
+    "doubleml>=0.11.0",
+    "mapie>=1.6.0",
+]
+skills = [
+    "skillevaluator>=1.0.1",
+]
 
 [dependency-groups]
 dev = [

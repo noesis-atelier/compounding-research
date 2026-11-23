@@ -24,12 +24,14 @@ upgrade_triggers = [
 
 [planes.P3]
 name = "World Model, Literature Grounding & Dual Memory"
-winners = ["paper-qa", "openscholar", "xerj", "zensical"]
+winners = ["paper-qa", "openscholar", "xerj", "zensical", "codebase-memory-mcp", "mcp"]
 rejected_overlaps = [
   "mkdocs",
   "mkdocs-material",
   "bespoke-rag-store",
   "ungrounded-citation-synthesis",
+  "custom-mcp-wrapper",
+  "bespoke-code-graph",
 ]
 upgrade_triggers = [
   "FutureHouse Kosmos structured world-model loop",
@@ -56,13 +58,16 @@ upgrade_triggers = [
 
 [planes.P5]
 name = "State-Based Eval Harnesses & Zero-Trust Sandboxes"
-winners = ["inspect-ai", "harbor", "pydantic-monty", "microsandbox", "openhands"]
-rejected_overlaps = [
-  "deepeval",
-  "unsandboxed-host-execution",
-  "crewai",
-  "autogen-chat-loop",
+winners = [
+  "inspect-ai",
+  "harbor",
+  "pydantic-monty",
+  "microsandbox",
+  "openhands",
+  "promptfoo",
+  "skillevaluator",
 ]
+rejected_overlaps = ["deepeval", "unsandboxed-host-execution", "crewai", "autogen-chat-loop"]
 upgrade_triggers = [
   "Firecracker or gVisor remote E2B microVM execution bursts",
 ]
@@ -75,8 +80,12 @@ winners = [
   "optuna",
   "marimo",
   "prometheus",
+  "prometheus-client",
   "grafana",
   "opentelemetry-sdk",
+  "uv",
+  "orca",
+  "pydantic",
 ]
 rejected_overlaps = [
   "wandb",
@@ -89,6 +98,12 @@ rejected_overlaps = [
   "fastapi",
   "flask",
   "starlette",
+  "poetry",
+  "pipenv",
+  "conda",
+  "pip-tools",
+  "claude-squad",
+  "archon",
 ]
 upgrade_triggers = [
   "Temporal or Restate multi-day durable agent workflow replay",
@@ -108,6 +123,14 @@ winners = [
   "ast-grep",
   "gitleaks",
   "shellcheck",
+  "doubleml",
+  "mapie",
+  "z3",
+  "crosshair",
+  "trivy",
+  "osv-scanner",
+  "syft",
+  "zizmor",
 ]
 rejected_overlaps = [
   "black",
@@ -120,9 +143,9 @@ rejected_overlaps = [
   "pypfopt",
 ]
 upgrade_triggers = [
-  "DoubleML causal de-confounding prior to factor promotion",
-  "CrossHair + Z3 formal invariant proofs and mutmut mutation testing",
-  "trivy + osv-scanner + syft + zizmor CI supply-chain gates",
+  "boxed/mutmut mutation testing & quint-co/quint / model-checking/kani protocol proofs",
+  "sigstore/cosign + slsa-framework/slsa-verifier + open-policy-agent/opa signed attestation gates",
+  "py-why/causal-learn + aangelopoulos/conformal-time-series adaptive causal uncertainty",
 ]
 
 [files."src/sota_convergence/__init__.py"]
@@ -144,6 +167,13 @@ secondary_upstreams = ["skfolio", "ml4t-diagnostic", "paper-qa", "harbor", "zens
 feature = "Declarative contracts across Trading, Architecture/ADR, and General Research tracks"
 max_loc = 350
 
+[files."src/sota_convergence/lanes.py"]
+how = "integrate"
+upstream = "orca"
+secondary_upstreams = ["pydantic", "zensical"]
+feature = "Automated orca.yaml DAG, multi-model chain, skills lock & compose host resolver"
+max_loc = 135
+
 [files."src/sota_convergence/ratchet.py"]
 how = "build-on"
 upstream = "pydantic-monty"
@@ -154,9 +184,9 @@ max_loc = 350
 [files."src/sota_convergence/manifest.py"]
 how = "integrate"
 upstream = "ast-grep"
-secondary_upstreams = ["zensical", "ruff"]
+secondary_upstreams = ["zensical", "ruff", "pydantic"]
 feature = "Deterministic SHA-256 manifest builder and zero-overlap / LOC / ADR / host verifier"
-max_loc = 350
+max_loc = 235
 
 [files."src/sota_convergence/definitions.py"]
 how = "build-on"
@@ -166,7 +196,35 @@ max_loc = 350
 
 [files."src/sota_convergence/telemetry.py"]
 how = "build-on"
-upstream = "prometheus"
-secondary_upstreams = ["opentelemetry-sdk"]
+upstream = "prometheus-client"
+secondary_upstreams = ["prometheus", "opentelemetry-sdk"]
 feature = "Official prometheus_client metrics collector and loopback HTTP exporter"
 max_loc = 350
+
+[files."scripts/convergence_audit.py"]
+how = "integrate"
+upstream = "ruff"
+secondary_upstreams = ["ast-grep", "orca", "pydantic"]
+feature = "Fail-closed repository governance audit across planes, ADRs, LOC, tracks, Atlas & lanes"
+max_loc = 720
+
+[files."scripts/seal_manifest.py"]
+how = "integrate"
+upstream = "pydantic"
+secondary_upstreams = ["zensical"]
+feature = "Deterministic SHA-256 SOTA_CONVERGENCE_MANIFEST.json sealer & verifier"
+max_loc = 100
+
+[files."evals/convergence_eval.py"]
+how = "build-on"
+upstream = "inspect-ai"
+secondary_upstreams = ["pydantic-monty"]
+feature = "Deterministic Inspect AI governance probe suite"
+max_loc = 300
+
+[files."notebooks/convergence_workbench.py"]
+how = "build-on"
+upstream = "marimo"
+secondary_upstreams = ["polars", "duckdb", "pydantic-monty"]
+feature = "Reactive Marimo convergence workbench"
+max_loc = 250

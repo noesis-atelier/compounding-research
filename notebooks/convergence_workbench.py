@@ -6,26 +6,33 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import re
     from pathlib import Path
 
+    import duckdb
     import marimo as mo
     import polars as pl
+    import yaml
 
     from sota_convergence.contracts import MemoryKind
+    from sota_convergence.lanes import load_and_validate_orca
     from sota_convergence.manifest import build_convergence_manifest, verify_convergence_manifest
-    from sota_convergence.ratchet import DualMemoryLedger, run_monty_sandbox
+    from sota_convergence.ratchet import run_monty_sandbox
     from sota_convergence.tracks import TRACK_REGISTRY
 
     return (
-        DualMemoryLedger,
         MemoryKind,
         Path,
         TRACK_REGISTRY,
         build_convergence_manifest,
+        duckdb,
+        load_and_validate_orca,
         mo,
         pl,
+        re,
         run_monty_sandbox,
         verify_convergence_manifest,
+        yaml,
     )
 
 
@@ -58,7 +65,7 @@ def _(Path, build_convergence_manifest, mo, pl, verify_convergence_manifest):
             mo.ui.table(planes_df),
         ]
     )
-    return (repo_root,)
+    return manifest, planes_df, repo_root, violations
 
 
 @app.cell
@@ -74,40 +81,78 @@ def _(TRACK_REGISTRY, mo, pl):
         for contract in TRACK_REGISTRY.values()
     ]
     mo.vstack([mo.md("## Practice Track Contracts"), mo.ui.table(pl.DataFrame(track_rows))])
-    return
+    return (track_rows,)
 
 
 @app.cell
-def _(DualMemoryLedger, MemoryKind, mo, pl, repo_root, run_monty_sandbox):
-    ledger = DualMemoryLedger(repo_root / "artifacts" / "memory")
-    records = ledger.load()
-    mem_rows = [
+def _(load_and_validate_orca, mo, pl, re, repo_root, yaml):
+    lane_summary, lane_violations = load_and_validate_orca(repo_root)
+    orca_cfg = yaml.safe_load((repo_root / "orca.yaml").read_text(encoding="utf-8")) or {}
+    lane_rows = [
         {
-            "record_id": rec.record_id,
-            "kind": rec.kind.value,
-            "track": rec.track.value,
-            "outcome": rec.outcome.value,
-            "cluster": rec.correlation_cluster,
-            "summary": rec.hypothesis_summary,
+            "id": ln["id"],
+            "track": ln["track"],
+            "agent": ln["agent"],
+            "review_agent": ln["review_agent"],
+            "handoff_gate": ln["handoff_gate"],
+            "produces_for": ", ".join(ln.get("produces_for", [])),
+            "research_hosts": ", ".join(ln.get("research_hosts", [])),
         }
-        for rec in records
+        for ln in orca_cfg.get("lanes", [])
     ]
-    if not mem_rows:
-        mem_rows = [
-            {
-                "record_id": "none",
-                "kind": MemoryKind.IDEATION.value,
-                "track": "GENERAL_RESEARCH",
-                "outcome": "KEEP",
-                "cluster": "empty",
-                "summary": "No dual-memory records materialized yet.",
-            }
+    lanes_df = pl.DataFrame(lane_rows)
+
+    atlas_text = (repo_root / "docs" / "STARRED_AND_BEYOND_ATLAS.md").read_text(encoding="utf-8")
+    census_rows = [
+        {"bucket": m.group(1), "count": int(m.group(2))}
+        for line in atlas_text.splitlines()
+        if (m := re.match(r"^\|\s*\*\*`([A-Z0-9_]+)`\*\*\s*\|\s*`(\d+)`\s*\|", line.strip()))
+    ]
+    atlas_census_df = pl.DataFrame(census_rows)
+    topo = ", ".join(lane_summary["topological_order"])
+    mo.vstack(
+        [
+            mo.md(
+                f"## Multi-Model Orca Lanes & Atlas Census "
+                f"(DAG: `{topo}` | violations: `{len(lane_violations)}`)"
+            ),
+            mo.ui.table(lanes_df),
+            mo.ui.table(atlas_census_df),
         ]
+    )
+    return atlas_census_df, lane_summary, lane_violations, lanes_df
+
+
+@app.cell
+def _(MemoryKind, duckdb, mo, pl, repo_root, run_monty_sandbox):
+    schema = ["record_id", "kind", "track", "outcome", "cluster", "summary"]
+    memory_files = sorted(
+        p
+        for p in (repo_root / "artifacts" / "memory").glob("*.jsonl")
+        if p.is_file() and any(line.strip() for line in p.read_text(encoding="utf-8").splitlines())
+    )
+    if memory_files:
+        rows = duckdb.execute(
+            "SELECT record_id, kind, track, outcome, "
+            "correlation_cluster AS cluster, hypothesis_summary AS summary "
+            "FROM read_json_auto(?, union_by_name=true)",
+            [[p.as_posix() for p in memory_files]],
+        ).fetchall()
+    else:
+        rows = duckdb.execute(
+            "SELECT 'none' AS record_id, ? AS kind, 'GENERAL_RESEARCH' AS track, "
+            "'KEEP' AS outcome, 'empty' AS cluster, "
+            "'No dual-memory records materialized yet.' AS summary",
+            [MemoryKind.IDEATION.value],
+        ).fetchall()
+    mem_df = pl.DataFrame(rows, schema=schema, orient="row")
 
     sandbox_probe = run_monty_sandbox("sum(v * v for v in xs)", inputs={"xs": [2, 3, 4]})
-    heading = f"## Dual Persistent Memory & Monty Probe (`sum(xs^2) = {sandbox_probe}`)"
-    mo.vstack([mo.md(heading), mo.ui.table(pl.DataFrame(mem_rows))])
-    return
+    heading = (
+        f"## Dual Persistent Memory (DuckDB/Polars) & Monty Probe (`sum(xs^2) = {sandbox_probe}`)"
+    )
+    mo.vstack([mo.md(heading), mo.ui.table(mem_df)])
+    return mem_df, sandbox_probe
 
 
 if __name__ == "__main__":
