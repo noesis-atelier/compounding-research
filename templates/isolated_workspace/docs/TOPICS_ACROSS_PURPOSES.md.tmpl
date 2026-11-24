@@ -1,0 +1,22 @@
+# Topics Across Purposes (`{{WORKSPACE_SLUG}}`)
+
+This isolated convergence studio supports structured, falsifiable inquiry across every domain — from **Architecture & ADR Finalization** to **AI Multi-Runtime Lead**, **Personal**, **Curious**, **Film**, **Historical**, and **Beyond** topics.
+
+## Directory Layout (`topics/`)
+
+Each topic lives under `topics/<slug>/` with two artifacts:
+- `README.md` — Question framing, primary sources, convergence criteria, and decision notes.
+- `topic.toml` — Machine-readable hypothesis, bounded evaluation probe, baseline score, and anti-crowding tags tracked across `Optuna :{{OPTUNA_PORT}}`, `MLflow :{{MLFLOW_PORT}}`, `Marimo :{{MARIMO_PORT}}`, and `DualMemoryLedger`.
+
+## Convergence Loop for Any Topic
+
+```bash
+make up
+make topic TOPIC=my-new-topic
+# Edit topics/my-new-topic/topic.toml and README.md
+make campaign TOPIC=my-new-topic
+make eval
+make materialize
+make index
+make check
+```

@@ -1,0 +1,35 @@
+# Multi-Runtime Single-Lead Workflow (`{{WORKSPACE_SLUG}}`)
+
+Run **Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, and **OpenCode (`opencode`)** independently or simultaneously under **one Lead** while locking every runtime strictly to `{{WORKSPACE_ROOT}}`.
+
+## Native Per-Runtime MCP Isolation
+
+Every runtime picks up its project-scoped configuration inside this lab automatically:
+
+| Runtime | Local Config File | Private Knowledge Index (`CBM` + `XERJ`) |
+| :--- | :--- | :--- |
+| **Claude Code** | `.mcp.json` | `cbm_mcp.sh` (`CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`) + `xerj :{{XERJ_PORT}}` |
+| **Codex CLI** | `.codex/config.toml` | `cbm_mcp.sh` + `xerj :{{XERJ_PORT}}` (`nautilus-engine`/`edgartools` disabled) |
+| **OpenCode** | `opencode.json` | `cbm_mcp.sh` + `xerj :{{XERJ_PORT}}` + deny permissions on sibling repos & `:9200` |
+| **Antigravity / Gemini** | `.gemini/settings.json` | `cbm_mcp.sh` + `xerj :{{XERJ_PORT}}` |
+
+## One-Lead Multi-Lane Launch (`make launch-lanes`)
+
+```bash
+# Open 3 pre-configured isolated Orca terminal tabs (zero token burn until you run the CLI):
+make launch-lanes TOPIC={{INITIAL_TOPIC}}
+
+# Or launch interactive agent terminals directly:
+make launch-lanes TOPIC={{INITIAL_TOPIC}} MODE=agents
+
+# Or run all 3 lanes concurrently as supervised Orca workers under one Lead:
+make launch-lanes TOPIC={{INITIAL_TOPIC}} MODE=workers
+```
+
+## Isolated Shell Helpers (`scripts/env.sh`)
+
+```bash
+source scripts/env.sh
+lab_cbm list_projects
+lab_xerj search --url "$XERJ_URL" --prefix "$WORKSPACE_SLUG" "architecture"
+```

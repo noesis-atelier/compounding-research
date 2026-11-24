@@ -4,6 +4,7 @@
 
 - **Focus:** {{WORKSPACE_TITLE}} — {{WORKSPACE_FOCUS}}
 - **Isolation Profile:** `OFFSET={{PORT_OFFSET}}`, `CONVERGENCE_SHARED_XERJ=0` (`http://127.0.0.1:{{XERJ_PORT}}/`), `MAC_BROKER_PORTS=0`, `0` Git remotes, `chmod 700`.
+- **Multi-Runtime MCP Isolation:** Native local overrides wired for Claude Code (`.mcp.json`), Codex (`.codex/config.toml`), OpenCode (`opencode.json`), Antigravity/Gemini (`.gemini/settings.json`), and interactive shells (`scripts/env.sh`).
 - **Planes & Lanes:** `P1`–`P7` (`workspace.toml`) across `3` non-trading Orca lanes (`lane-1-literature-memory`, `lane-2-evolution-sandbox`, `lane-4-architecture-adr-gates`) and `14` general-research SOTA skills (`UPSTREAM_SKILLS_LOCK.json`).
 - **Isolated Portals (`OFFSET={{PORT_OFFSET}}`):**
   - Zensical Docs: `http://127.0.0.1:{{ZENSICAL_PORT}}/`
@@ -13,4 +14,4 @@
   - Inspect View: `http://127.0.0.1:{{INSPECT_PORT}}/`
   - Marimo Workbench: `http://127.0.0.1:{{MARIMO_PORT}}/`
   - Private XERJ: `http://127.0.0.1:{{XERJ_PORT}}/`
-- **Core Commands:** `make up`, `make status`, `make index`, `make eval`, `make topic TOPIC=<slug>`, `make campaign TOPIC=<slug>`, `make materialize`, `make check`, `make down`.
+- **Core Commands:** `make up`, `make status`, `make index`, `make eval`, `make topic TOPIC=<slug>`, `make campaign TOPIC=<slug>`, `make materialize`, `make launch-lanes TOPIC=<slug>`, `make check`, `make down`.

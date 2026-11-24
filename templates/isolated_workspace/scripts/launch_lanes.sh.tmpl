@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=/dev/null
+. "$REPO_ROOT/scripts/env.sh"
+
+TOPIC="{{INITIAL_TOPIC}}"
+MODE="terminals"
+DRY_RUN=0
+
+usage() {
+  echo "Usage: $0 [--topic SLUG] [--mode terminals|agents|workers] [--dry-run]" >&2
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --topic)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      TOPIC="$2"
+      shift 2
+      ;;
+    --mode)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      MODE="$2"
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+done
+
+case "$MODE" in
+  terminals|agents|workers) ;;
+  *)
+    echo "[ERROR] Unsupported --mode '$MODE' (expected terminals, agents, or workers)" >&2
+    exit 2
+    ;;
+esac
+
+LANE1_SPEC="Read AGENTS.md, CLAUDE.md, and rules/lane-1-literature-memory.md for topic '$TOPIC'. Query ONLY private XERJ ($XERJ_URL) and artifacts/memory/*.jsonl, update topics/$TOPIC/README.md, and run make index."
+LANE2_SPEC="Read AGENTS.md and rules/lane-2-evolution-sandbox.md for topic '$TOPIC'. Stress-test topics/$TOPIC/topic.toml inside pydantic-monty, run make campaign TOPIC=$TOPIC && make eval, and report adversarial findings."
+LANE4_SPEC="Read AGENTS.md and rules/lane-4-architecture-adr-gates.md for topic '$TOPIC'. Run make materialize && make check and verify zero privacy, AST, or ADR violations."
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  printf 'DRY_RUN workspace=%s topic=%s mode=%s xerj=%s\n' "$REPO_ROOT" "$TOPIC" "$MODE" "$XERJ_URL"
+  printf '  lane-1: claude -> %s\n' "$LANE1_SPEC"
+  printf '  lane-2: codex  -> %s\n' "$LANE2_SPEC"
+  printf '  lane-4: opencode -> %s\n' "$LANE4_SPEC"
+  exit 0
+fi
+
+ORCA_BIN="$(command -v orca || true)"
+if [ -z "$ORCA_BIN" ]; then
+  echo "[ERROR] orca CLI not found on PATH" >&2
+  exit 1
+fi
+
+if [ "$MODE" = "terminals" ]; then
+  for pair in \
+    "L1 Lit+Memory ($TOPIC)|claude|rules/lane-1-literature-memory.md" \
+    "L2 Evo+Eval ($TOPIC)|codex|rules/lane-2-evolution-sandbox.md" \
+    "L4 ADR+Gates ($TOPIC)|opencode|rules/lane-4-architecture-adr-gates.md"; do
+    IFS='|' read -r title rt rule_path <<EOF
+$pair
+EOF
+    cmd="source \"$REPO_ROOT/scripts/env.sh\" && echo '[$WORKSPACE_SLUG :: $title] Ready isolated env (XERJ=$XERJ_URL CBM=$CBM_ALLOWED_ROOT). Run: $rt (rule: $rule_path) or agy --mode plan .'"
+    "$ORCA_BIN" terminal create --worktree "path:$REPO_ROOT" --title "$title" --command "$cmd" --json
+  done
+elif [ "$MODE" = "agents" ]; then
+  for rt in claude codex opencode; do
+    "$ORCA_BIN" agent launch --agent "$rt" --worktree "path:$REPO_ROOT" --surface terminal --json
+  done
+else
+  run_json="$("$ORCA_BIN" orchestration run-create --environment local --title "$WORKSPACE_SLUG :: $TOPIC" --json)"
+  run_id="$("$REPO_ROOT/.venv/bin/python" -c 'import json,sys; d=json.load(sys.stdin); print(d.get("result",{}).get("id") or d.get("id",""))' <<<"$run_json")"
+  [ -n "$run_id" ] || { echo "[ERROR] Could not resolve orchestration run id: $run_json" >&2; exit 1; }
+  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent claude --task-title "Lane 1: Lit+Memory ($TOPIC)" --spec "$LANE1_SPEC" --json
+  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent codex --task-title "Lane 2: Evo+Eval ($TOPIC)" --spec "$LANE2_SPEC" --json
+  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent opencode --task-title "Lane 4: ADR+Gates ($TOPIC)" --spec "$LANE4_SPEC" --json
+fi

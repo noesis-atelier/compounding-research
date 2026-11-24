@@ -125,6 +125,15 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         assert xerj_env["XERJ_NO_AUTOSTART"] == "1"
         assert xerj_env["XERJ_DISABLE_FEEDBACK"] == "true"
 
+        for rel in (
+            ".codex/config.toml",
+            "opencode.json",
+            ".gemini/settings.json",
+            "scripts/env.sh",
+            "scripts/launch_lanes.sh",
+        ):
+            assert (dest / rel).is_file(), f"Missing {rel}"
+
         cfg = tomllib.loads((dest / "workspace.toml").read_text("utf-8"))
         audit_spec = importlib.util.spec_from_file_location(
             "isolated_audit", dest / "scripts" / "workspace_audit.py"

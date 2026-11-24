@@ -1,4 +1,4 @@
-.PHONY: up down status index index-xerj index-cbm check eval materialize topic campaign
+.PHONY: up down status index index-xerj index-cbm check eval materialize topic campaign launch-lanes
 
 export DO_NOT_TRACK := 1
 export XERJ_DISABLE_FEEDBACK := true
@@ -14,6 +14,8 @@ CODE ?=
 BASELINE ?=
 TRIALS ?=
 TAGS ?=
+MODE ?= terminals
+DRY_RUN ?= 0
 
 up:
 	bash scripts/workspace_host.sh start
@@ -62,3 +64,6 @@ campaign:
 		$(if $(BASELINE),--baseline "$(BASELINE)",) \
 		$(if $(TRIALS),--trials "$(TRIALS)",) \
 		$(if $(TAGS),--tags "$(TAGS)",)
+
+launch-lanes:
+	bash scripts/launch_lanes.sh --topic "$(TOPIC)" --mode "$(MODE)" $(if $(filter 1 true yes,$(DRY_RUN)),--dry-run,)

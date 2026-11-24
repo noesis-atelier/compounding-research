@@ -30,6 +30,9 @@ _REQUIRED_FILES = (
     "orca.yaml",
     "UPSTREAM_SKILLS_LOCK.json",
     ".mcp.json",
+    ".codex/config.toml",
+    "opencode.json",
+    ".gemini/settings.json",
     ".gitleaks.toml",
     ".gitignore",
     "zensical.toml",
@@ -38,6 +41,8 @@ _REQUIRED_FILES = (
     "workspace_defs.py",
     "scripts/workspace_host.sh",
     "scripts/cbm_mcp.sh",
+    "scripts/env.sh",
+    "scripts/launch_lanes.sh",
     "scripts/run_campaign.py",
     "scripts/check.sh",
     "evals/workspace_eval.py",
@@ -97,37 +102,97 @@ def _check_privacy_fs_and_git(root: Path) -> list[str]:
     return errors
 
 
-def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
+def _check_cbm_env(label: str, cbm_env: dict[str, Any], root: Path) -> list[str]:
     errors: list[str] = []
-    mcp_cfg = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
-    servers = mcp_cfg.get("mcpServers", {})
     root_real = str(root.resolve())
     tmp_root = str(Path("/", "tmp"))
-
-    cbm = servers.get("codebase-memory", {})
-    cbm_env = cbm.get("env", {})
-    if Path(str(cbm_env.get("CBM_ALLOWED_ROOT", ""))).resolve() != root.resolve():
-        errors.append(".mcp.json CBM_ALLOWED_ROOT must equal workspace root")
+    allowed = str(cbm_env.get("CBM_ALLOWED_ROOT", ""))
+    if not allowed or Path(allowed).resolve() != root.resolve():
+        errors.append(f"{label} CBM_ALLOWED_ROOT must equal workspace root")
     if not str(cbm_env.get("CBM_CACHE_DIR", "")).startswith(root_real):
-        errors.append(".mcp.json CBM_CACHE_DIR must stay inside workspace")
+        errors.append(f"{label} CBM_CACHE_DIR must stay inside workspace")
     cbm_rt = str(cbm_env.get("CBM_RUNTIME_DIR", ""))
     if not cbm_rt.startswith(f"{tmp_root}/cbm-") or len(cbm_rt) > 64:
-        errors.append(f".mcp.json CBM_RUNTIME_DIR invalid: {cbm_rt}")
+        errors.append(f"{label} CBM_RUNTIME_DIR invalid: {cbm_rt}")
+    return errors
 
-    xerj = servers.get("xerj", {})
-    xerj_env = xerj.get("env", {})
+
+def _check_xerj_entry(
+    label: str, args: list[str], xerj_env: dict[str, Any], root: Path, cfg: dict[str, Any]
+) -> list[str]:
+    errors: list[str] = []
+    root_real = str(root.resolve())
     xerj_port = int(cfg["ports"]["xerj"])
     shared_port = 9000 + 200
     expected_url = f"http://127.0.0.1:{xerj_port}"
     if xerj_port == shared_port or xerj_env.get("XERJ_URL") != expected_url:
-        errors.append(".mcp.json xerj XERJ_URL must match dedicated private XERJ port")
+        errors.append(f"{label} xerj XERJ_URL must match dedicated private XERJ port")
     if xerj_env.get("XERJ_NO_AUTOSTART") != "1" or xerj_env.get("XERJ_DISABLE_FEEDBACK") != "true":
-        errors.append(".mcp.json xerj must disable autostart and feedback")
+        errors.append(f"{label} xerj must disable autostart and feedback")
     if not str(xerj_env.get("HOME", "")).startswith(root_real):
-        errors.append(".mcp.json xerj HOME must stay inside workspace artifacts/")
-    args = [str(a) for a in xerj.get("args", [])]
+        errors.append(f"{label} xerj HOME must stay inside workspace artifacts/")
     if "--no-autostart" not in args or "--disable-feedback" not in args or expected_url not in args:
-        errors.append(".mcp.json xerj args must enforce isolated loopback URL and flags")
+        errors.append(f"{label} xerj args must enforce isolated loopback URL and flags")
+    return errors
+
+
+def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for rel in (".mcp.json", ".gemini/settings.json"):
+        servers = json.loads((root / rel).read_text(encoding="utf-8")).get("mcpServers", {})
+        for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
+            errors.extend(
+                _check_cbm_env(f"{rel}[{cbm_key}]", servers.get(cbm_key, {}).get("env", {}), root)
+            )
+        xerj = servers.get("xerj", {})
+        errors.extend(
+            _check_xerj_entry(
+                rel, [str(a) for a in xerj.get("args", [])], xerj.get("env", {}), root, cfg
+            )
+        )
+
+    codex = tomllib.loads((root / ".codex" / "config.toml").read_text(encoding="utf-8"))
+    c_servers = codex.get("mcp_servers", {})
+    for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
+        errors.extend(
+            _check_cbm_env(
+                f".codex/config.toml[{cbm_key}]", c_servers.get(cbm_key, {}).get("env", {}), root
+            )
+        )
+    cxerj = c_servers.get("xerj", {})
+    errors.extend(
+        _check_xerj_entry(
+            ".codex/config.toml",
+            [str(a) for a in cxerj.get("args", [])],
+            cxerj.get("env", {}),
+            root,
+            cfg,
+        )
+    )
+    for trading_srv in ("nautilus-engine", "edgartools"):
+        if c_servers.get(trading_srv, {}).get("enabled") is not False:
+            errors.append(f".codex/config.toml must disable {trading_srv}")
+
+    oc_mcp = json.loads((root / "opencode.json").read_text(encoding="utf-8")).get("mcp", {})
+    for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
+        errors.extend(
+            _check_cbm_env(
+                f"opencode.json[{cbm_key}]", oc_mcp.get(cbm_key, {}).get("environment", {}), root
+            )
+        )
+    oxerj = oc_mcp.get("xerj", {})
+    errors.extend(
+        _check_xerj_entry(
+            "opencode.json",
+            [str(a) for a in oxerj.get("command", [])],
+            oxerj.get("environment", {}),
+            root,
+            cfg,
+        )
+    )
+    for trading_srv in ("nautilus-engine", "edgartools"):
+        if oc_mcp.get(trading_srv, {}).get("enabled") is not False:
+            errors.append(f"opencode.json must disable {trading_srv}")
     return errors
 
 
