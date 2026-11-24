@@ -1,0 +1,33 @@
+[project]
+site_name = "{{WORKSPACE_TITLE}} — Isolated Research Portal"
+site_description = "{{WORKSPACE_FOCUS}}"
+docs_dir = "docs"
+site_dir = "site"
+
+nav = [
+  { "Overview" = "index.md" },
+  { "Privacy & Isolation Boundary" = "PRIVACY_ISOLATION.md" },
+  { "Bounded MADR 4.0 ADRs (1..12)" = [
+    { "ADR Catalog" = "adr/CATALOG.md" },
+    { "ADR-0001: Isolated Private Research Boundary" = "adr/ADR-0001-isolated-private-research-convergence-boundary.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.code.select",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.top",
+  "search.highlight",
+]
+
+[project.markdown_extensions]
+admonition = {}
+footnotes = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tasklist.custom_checkbox = true

@@ -27,6 +27,11 @@ make check
   make topic TOPIC=my-topic
   make campaign TOPIC=sota-general-baseline CLUSTER=general-algorithm-search
   ```
+- **Provision a Privacy-Isolated General Research Lab (`chmod 700`, `0` Git remotes, private CBM & XERJ):**
+  ```bash
+  make isolate-workspace SLUG=ai-systems-lab OFFSET=400 \
+    TITLE="AI & Agentic Systems Lab" INITIAL_TOPIC=agentic-harness-baseline CLUSTER=ai-agentic-systems
+  ```
 - **Linux / Noesis (Docker Compose + Air-Gapped Evolution Sandbox):**
   ```bash
   docker compose -f docker/compose.convergence.yml up -d

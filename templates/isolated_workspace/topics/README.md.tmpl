@@ -1,0 +1,9 @@
+# Private Research Topics (`topics/`)
+
+Each subdirectory under `topics/` holds one self-contained private convergence campaign specification (`README.md` + `topic.toml`) executed through `Optuna`, `pydantic-monty`, `MLflow 3`, `Inspect AI`, `Dagster`, and private `DualMemoryLedger`.
+
+## Workflow
+
+1. `make topic TOPIC=<slug>` — Scaffold `topics/<slug>/` from `topics/_template/`.
+2. Define hypothesis, bounded candidate expression, baseline, and anti-crowding tags in `topics/<slug>/topic.toml`.
+3. Run `make up && make campaign TOPIC=<slug> && make eval && make materialize && make index && make check`.

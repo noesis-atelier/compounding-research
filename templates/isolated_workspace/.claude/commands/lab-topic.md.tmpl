@@ -1,0 +1,7 @@
+Advance a private research convergence topic inside `{{WORKSPACE_SLUG}}`:
+
+1. **Check Private Memory (`P3`):** Search private `xerj` (`http://127.0.0.1:{{XERJ_PORT}}`, `prefix: "{{WORKSPACE_SLUG}}"`) and inspect `artifacts/memory/ideation.jsonl` + `artifacts/memory/experimentation.jsonl`.
+2. **Scaffold Topic Workspace:** Run `make topic TOPIC=<slug>` if `topics/<slug>/` does not exist yet, and customize `topics/<slug>/README.md` and `topics/<slug>/topic.toml`.
+3. **Ensure Isolated Portals Are Live:** Run `make status` (or `make up`, `OFFSET={{PORT_OFFSET}}`, `CONVERGENCE_SHARED_XERJ=0`, `MAC_BROKER_PORTS=0`).
+4. **Execute Fail-Closed Campaign (`P1`–`P7`):** Run `make campaign TOPIC=<slug>`.
+5. **Inspect, Materialize & Seal (`P6`):** Inspect `MLflow` (`http://127.0.0.1:{{MLFLOW_PORT}}/`), `Optuna` (`http://127.0.0.1:{{OPTUNA_PORT}}/`), `Marimo` (`http://127.0.0.1:{{MARIMO_PORT}}/`), `Dagster` (`make materialize`), re-index via `make index`, and verify via `make check`. Never push outside local git.

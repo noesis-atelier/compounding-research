@@ -1,0 +1,63 @@
+.PHONY: up down status index index-xerj index-cbm check eval materialize topic campaign
+
+export DO_NOT_TRACK := 1
+export XERJ_DISABLE_FEEDBACK := true
+export WORKSPACE_PORT_OFFSET ?= {{PORT_OFFSET}}
+export CONVERGENCE_SHARED_XERJ := 0
+
+TOPIC ?= {{INITIAL_TOPIC}}
+CLUSTER ?=
+TRACK ?=
+HYPOTHESIS ?=
+CODE ?=
+BASELINE ?=
+TRIALS ?=
+TAGS ?=
+
+up:
+	bash scripts/workspace_host.sh start
+
+down:
+	bash scripts/workspace_host.sh stop
+
+status:
+	bash scripts/workspace_host.sh status
+
+index-xerj:
+	bash scripts/workspace_host.sh index-xerj
+
+index-cbm:
+	bash scripts/workspace_host.sh index-cbm
+
+index:
+	bash scripts/workspace_host.sh index
+
+check:
+	bash scripts/check.sh
+
+eval:
+	uv run inspect eval evals/workspace_eval.py --model mockllm/model --log-dir artifacts/inspect-logs --display plain
+
+materialize:
+	@mkdir -p dagster_home artifacts/memory
+	@DAGSTER_HOME="$(CURDIR)/dagster_home" PYTHONPATH="$(CURDIR)" \
+	uv run python -c "import os; from dagster import DagsterInstance, materialize; from workspace_defs import defs; r = materialize(list(defs.assets or []), instance=DagsterInstance.get()); raise SystemExit(0 if r.success else 1)"
+
+topic:
+	@test -n "$(TOPIC)" || (echo "Usage: make topic TOPIC=<slug>" >&2; exit 2)
+	@test ! -e "topics/$(TOPIC)" || (echo "topics/$(TOPIC) already exists" >&2; exit 2)
+	mkdir -p "topics/$(TOPIC)"
+	cp -R topics/_template/. "topics/$(TOPIC)/"
+	@echo "Scaffolded topics/$(TOPIC)/ from topics/_template/"
+
+campaign:
+	@test -n "$(TOPIC)" || (echo "Usage: make campaign TOPIC=<slug>" >&2; exit 2)
+	uv run python scripts/run_campaign.py \
+		--topic "$(TOPIC)" \
+		$(if $(CLUSTER),--cluster "$(CLUSTER)",) \
+		$(if $(TRACK),--track "$(TRACK)",) \
+		$(if $(HYPOTHESIS),--hypothesis "$(HYPOTHESIS)",) \
+		$(if $(CODE),--code "$(CODE)",) \
+		$(if $(BASELINE),--baseline "$(BASELINE)",) \
+		$(if $(TRIALS),--trials "$(TRIALS)",) \
+		$(if $(TAGS),--tags "$(TAGS)",)

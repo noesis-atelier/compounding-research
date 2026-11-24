@@ -1,0 +1,6 @@
+Manage the dedicated privacy-isolated loopback portals for `{{WORKSPACE_SLUG}}` (`OFFSET={{PORT_OFFSET}}`):
+
+- `make up` — Start all 7 isolated services (`Zensical :{{ZENSICAL_PORT}}`, `MLflow :{{MLFLOW_PORT}}`, `Dagster :{{DAGSTER_PORT}}`, `Optuna :{{OPTUNA_PORT}}`, `Inspect :{{INSPECT_PORT}}`, `Marimo :{{MARIMO_PORT}}`, `Private XERJ :{{XERJ_PORT}}`).
+- `make status` — Check `HTTP 200` across all 7 portals + `MAC_BROKER_PORTS=0`.
+- `make index` — Refresh private `XERJ` (`:{{XERJ_PORT}}`) and private `codebase-memory-mcp` indices strictly within `{{WORKSPACE_ROOT}}`.
+- `make down` — Stop all 7 isolated background daemons cleanly when ending a private session.

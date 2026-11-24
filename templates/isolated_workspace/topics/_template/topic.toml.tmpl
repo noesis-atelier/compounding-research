@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+topic = "replace-with-topic-slug"
+cluster = "replace-with-cluster-name"
+track = "GENERAL_RESEARCH"
+hypothesis = "State your grounded, falsifiable hypothesis within this isolated lab."
+code = "alpha * alpha + 1.0"
+baseline = 4.0
+trials = 3
+tags = ["monty", "optuna", "replace-with-tag"]
+
+[evidence_portals]
+mlflow = "http://127.0.0.1:{{MLFLOW_PORT}}/"
+optuna = "http://127.0.0.1:{{OPTUNA_PORT}}/"
+dagster = "http://127.0.0.1:{{DAGSTER_PORT}}/"
+inspect = "http://127.0.0.1:{{INSPECT_PORT}}/"
+marimo = "http://127.0.0.1:{{MARIMO_PORT}}/"
+zensical = "http://127.0.0.1:{{ZENSICAL_PORT}}/"
+xerj = "http://127.0.0.1:{{XERJ_PORT}}/"

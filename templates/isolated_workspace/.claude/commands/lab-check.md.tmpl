@@ -1,0 +1,5 @@
+Run every fail-closed governance, privacy isolation, static analysis, and evaluation gate in `{{WORKSPACE_SLUG}}`:
+
+1. Ensure `MAC_BROKER_PORTS=0` and `CONVERGENCE_SHARED_XERJ=0`.
+2. Run `make check` (`ruff`, `ty`, `ast-grep`, `shellcheck`, `workspace_audit.py`, `marimo check --strict`, `zensical build --clean --strict`, `pytest -v`, `gitleaks`).
+3. Confirm `0` Git remotes and zero violations across all `9` gates.

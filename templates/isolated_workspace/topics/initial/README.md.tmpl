@@ -1,0 +1,14 @@
+# {{INITIAL_TOPIC}}
+
+> **Workspace:** `{{WORKSPACE_SLUG}}` (`{{WORKSPACE_TITLE}}`)
+> **Cluster:** `{{CLUSTER}}`
+> **Focus:** {{WORKSPACE_FOCUS}}
+
+Run this baseline convergence probe inside the isolated `pydantic-monty` sandbox and private `MLflow`/`Optuna`/`DualMemoryLedger`:
+
+```bash
+make up
+make campaign TOPIC={{INITIAL_TOPIC}}
+make materialize
+make check
+```

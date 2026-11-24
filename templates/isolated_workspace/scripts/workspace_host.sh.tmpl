@@ -1,0 +1,478 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REAL_HOME="$HOME"
+export PATH="$REAL_HOME/.local/bin:$PATH"
+export DO_NOT_TRACK=1
+export XERJ_DISABLE_FEEDBACK=true
+
+if [ "${WORKSPACE_UNBOUNDED_THREADS:-0}" != "1" ]; then
+  _ws_clamp_int() {
+    case "${1:-}" in
+      ''|*[!0-9]*) printf '%s' "$2" ;;
+      *)
+        if [ "$1" -le 0 ] || [ "$1" -gt "$3" ]; then
+          printf '%s' "$2"
+        else
+          printf '%s' "$1"
+        fi
+        ;;
+    esac
+  }
+
+  OMP_NUM_THREADS="$(_ws_clamp_int "${OMP_NUM_THREADS:-}" 4 8)"
+  OPENBLAS_NUM_THREADS="$(_ws_clamp_int "${OPENBLAS_NUM_THREADS:-}" 4 8)"
+  MKL_NUM_THREADS="$(_ws_clamp_int "${MKL_NUM_THREADS:-}" 4 8)"
+  NUMEXPR_NUM_THREADS="$(_ws_clamp_int "${NUMEXPR_NUM_THREADS:-}" 4 8)"
+  TOKIO_WORKER_THREADS="$(_ws_clamp_int "${TOKIO_WORKER_THREADS:-}" 4 8)"
+  GOMAXPROCS="$(_ws_clamp_int "${GOMAXPROCS:-}" 4 8)"
+  UV_THREADPOOL_SIZE="$(_ws_clamp_int "${UV_THREADPOOL_SIZE:-}" 4 8)"
+  NUMBA_NUM_THREADS="$(_ws_clamp_int "${NUMBA_NUM_THREADS:-}" 4 8)"
+  POLARS_MAX_THREADS="$(_ws_clamp_int "${POLARS_MAX_THREADS:-}" 8 12)"
+  RAYON_NUM_THREADS="$(_ws_clamp_int "${RAYON_NUM_THREADS:-}" 8 12)"
+  export OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS \
+    TOKIO_WORKER_THREADS GOMAXPROCS UV_THREADPOOL_SIZE NUMBA_NUM_THREADS \
+    POLARS_MAX_THREADS RAYON_NUM_THREADS
+  unset -f _ws_clamp_int
+fi
+
+export OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-PASSIVE}"
+export GOMP_SPINCOUNT="${GOMP_SPINCOUNT:-0}"
+export MLFLOW_SERVER_ENABLE_JOB_EXECUTION="${MLFLOW_SERVER_ENABLE_JOB_EXECUTION:-false}"
+export MLFLOW_DISABLE_AGENT_HINT="${MLFLOW_DISABLE_AGENT_HINT:-1}"
+export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
+
+WORKSPACE_PORT_OFFSET="${WORKSPACE_PORT_OFFSET-{{PORT_OFFSET}}}"
+CONVERGENCE_SHARED_XERJ="${CONVERGENCE_SHARED_XERJ-0}"
+WORKSPACE_XERJ_PREFIX="${WORKSPACE_XERJ_PREFIX-{{WORKSPACE_SLUG}}}"
+STATE_DIR="${WORKSPACE_STATE_DIR-$REPO_ROOT/artifacts/hosts}"
+SERVICES="zensical mlflow dagster optuna inspect marimo xerj"
+
+usage() {
+  echo "Usage: $0 [--state-dir PATH] {start|stop|restart|status|index|index-xerj [args...]|index-cbm}" >&2
+}
+
+validate_config() {
+  case "$WORKSPACE_PORT_OFFSET" in
+    ''|*[!0-9]*)
+      echo "[ERROR] WORKSPACE_PORT_OFFSET must be a positive integer (got '$WORKSPACE_PORT_OFFSET')" >&2
+      exit 2
+      ;;
+  esac
+  if [ "$WORKSPACE_PORT_OFFSET" -lt 1 ] || [ "$WORKSPACE_PORT_OFFSET" -gt 56335 ]; then
+    echo "[ERROR] WORKSPACE_PORT_OFFSET=$WORKSPACE_PORT_OFFSET must be in 1..56335 for isolated hosting" >&2
+    exit 2
+  fi
+  if [ "$CONVERGENCE_SHARED_XERJ" != "0" ]; then
+    echo "[ERROR] Isolated workspaces forbid CONVERGENCE_SHARED_XERJ!=0 (got '$CONVERGENCE_SHARED_XERJ')" >&2
+    exit 2
+  fi
+  case "$WORKSPACE_XERJ_PREFIX" in
+    *[![:space:]]*) ;;
+    *)
+      echo "[ERROR] WORKSPACE_XERJ_PREFIX must not be empty" >&2
+      exit 2
+      ;;
+  esac
+}
+
+service_port() {
+  case "$1" in
+    zensical) echo "$((8010 + WORKSPACE_PORT_OFFSET))" ;;
+    mlflow) echo "$((5050 + WORKSPACE_PORT_OFFSET))" ;;
+    dagster) echo "$((3000 + WORKSPACE_PORT_OFFSET))" ;;
+    optuna) echo "$((8080 + WORKSPACE_PORT_OFFSET))" ;;
+    inspect) echo "$((7575 + WORKSPACE_PORT_OFFSET))" ;;
+    marimo) echo "$((2718 + WORKSPACE_PORT_OFFSET))" ;;
+    xerj) echo "$((9200 + WORKSPACE_PORT_OFFSET))" ;;
+    *) return 1 ;;
+  esac
+}
+
+check_broker_ports() {
+  local active rc=0
+  if [ "${MAC_BROKER_PORTS-0}" != "0" ]; then
+    echo "[ERROR] MAC_BROKER_PORTS must be 0 on Mac (got '${MAC_BROKER_PORTS-}')" >&2
+    return 1
+  fi
+  if ! command -v lsof >/dev/null 2>&1; then
+    echo "[ERROR] lsof missing; refusing unverified MAC_BROKER_PORTS=0" >&2
+    return 1
+  fi
+  active="$(lsof -nP -iTCP:4001 -iTCP:4002 -iTCP:7496 -iTCP:7497 -iTCP:8798 -iTCP:8796 -sTCP:LISTEN 2>/dev/null)" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "[ERROR] lsof failed (rc=$rc)" >&2
+    return 1
+  fi
+  if [ -n "$active" ]; then
+    echo "[ERROR] MAC_BROKER_PORTS != 0:" >&2
+    echo "$active" >&2
+    return 1
+  fi
+  return 0
+}
+
+validate_service_ports() {
+  local svc port seen_ports=""
+  for svc in $SERVICES; do
+    port="$(service_port "$svc")"
+    case "$port" in
+      4001|4002|7496|7497|8796|8798|5000|7000|9200|9749)
+        echo "[ERROR] Port $port for $svc is reserved or disallowed in isolated workspaces" >&2
+        return 1
+        ;;
+    esac
+    if [ "$port" -lt 1024 ] || [ "$port" -gt 65535 ]; then
+      echo "[ERROR] Computed port $port for $svc outside 1024..65535" >&2
+      return 1
+    fi
+    case " $seen_ports " in
+      *" $port "*)
+        echo "[ERROR] Duplicate port $port for $svc" >&2
+        return 1
+        ;;
+    esac
+    seen_ports="$seen_ports $port"
+  done
+  return 0
+}
+
+port_pids() {
+  lsof -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null || true
+}
+
+http_code() {
+  local port="$1" code
+  code="$(curl -sL -o /dev/null -w "%{http_code}" --max-time 1 "http://127.0.0.1:${port}/" 2>/dev/null)" || true
+  printf '%s\n' "${code:-000}"
+}
+
+is_owned_pid() {
+  local pid="$1" svc="$2" cmd_line=""
+  kill -0 "$pid" 2>/dev/null || return 1
+  cmd_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [ -n "$cmd_line" ] || return 1
+  case "$cmd_line" in
+    *"$REPO_ROOT/"*|*"$REPO_ROOT "*|*"$REPO_ROOT") ;;
+    *) return 1 ;;
+  esac
+  case "$svc" in
+    zensical) case "$cmd_line" in *zensical*) return 0 ;; esac ;;
+    mlflow) case "$cmd_line" in *mlflow*|*uvicorn*|*gunicorn*) return 0 ;; esac ;;
+    dagster) case "$cmd_line" in *dagster*) return 0 ;; esac ;;
+    optuna) case "$cmd_line" in *optuna-dashboard*|*gunicorn*) return 0 ;; esac ;;
+    inspect) case "$cmd_line" in *inspect*) return 0 ;; esac ;;
+    marimo) case "$cmd_line" in *marimo*) return 0 ;; esac ;;
+    xerj) case "$cmd_line" in *xerj*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
+descendant_pids() {
+  local root_pid="$1"
+  ps -eo pid=,ppid= 2>/dev/null | awk -v root="$root_pid" '
+    { children[$2] = children[$2] " " $1 }
+    END {
+      q[1] = root; head = 1; tail = 1
+      while (head <= tail) {
+        cur = q[head++]
+        n = split(children[cur], arr, " ")
+        for (i = 1; i <= n; i++) {
+          c = arr[i]
+          if (c != "" && !seen[c]++) {
+            print c
+            q[++tail] = c
+          }
+        }
+      }
+    }'
+}
+
+stop_services() {
+  local svc pid_file pid descendants cpid tracked_pids="" attempt alive tpid
+  [ -d "$STATE_DIR" ] || return 0
+  for svc in $SERVICES; do
+    pid_file="$STATE_DIR/${svc}.pid"
+    if [ -f "$pid_file" ]; then
+      pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+      case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+      if [ -n "$pid" ] && is_owned_pid "$pid" "$svc"; then
+        descendants="$(descendant_pids "$pid" || true)"
+        kill -TERM "$pid" 2>/dev/null || true
+        tracked_pids="$tracked_pids $pid"
+        if [ -n "$descendants" ]; then
+          while IFS= read -r cpid; do
+            case "$cpid" in ''|*[!0-9]*) continue ;; esac
+            kill -TERM "$cpid" 2>/dev/null || true
+            tracked_pids="$tracked_pids $cpid"
+          done <<EOF
+$descendants
+EOF
+        fi
+      fi
+      rm -f "$pid_file"
+    fi
+  done
+
+  [ -n "$tracked_pids" ] || return 0
+  attempt=0
+  while [ "$attempt" -lt 20 ]; do
+    alive=0
+    for tpid in $tracked_pids; do
+      if kill -0 "$tpid" 2>/dev/null; then
+        alive=1
+        break
+      fi
+    done
+    [ "$alive" -eq 0 ] && return 0
+    sleep 0.25
+    attempt=$((attempt + 1))
+  done
+  for tpid in $tracked_pids; do
+    kill -KILL "$tpid" 2>/dev/null || true
+  done
+  return 0
+}
+
+preflight_ports() {
+  local svc port pid_file pid pids
+  for svc in $SERVICES; do
+    port="$(service_port "$svc")"
+    pid_file="$STATE_DIR/${svc}.pid"
+    if [ -f "$pid_file" ]; then
+      pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+      case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+      if [ -n "$pid" ] && is_owned_pid "$pid" "$svc"; then
+        continue
+      fi
+    fi
+    pids="$(port_pids "$port")"
+    if [ -n "$pids" ]; then
+      echo "[ERROR] Port $port for '$svc' already in use by PID(s): $pids" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
+ensure_private_dirs() {
+  mkdir -p -m 700 "$STATE_DIR" "$REPO_ROOT/dagster_home" "$REPO_ROOT/mlartifacts" \
+    "$REPO_ROOT/artifacts/inspect-logs" "$REPO_ROOT/artifacts/xerj-data" \
+    "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state" \
+    "$REPO_ROOT/artifacts/cbm-cache" "$REPO_ROOT/artifacts/memory"
+  if [ ! -f "$REPO_ROOT/dagster_home/dagster.yaml" ]; then
+    printf 'telemetry:\n  enabled: false\n' >"$REPO_ROOT/dagster_home/dagster.yaml"
+  fi
+}
+
+launch_service() {
+  local svc="$1" port log_file pid_file existing_pid pids xerj_bin
+  port="$(service_port "$svc")"
+  log_file="$STATE_DIR/${svc}.log"
+  pid_file="$STATE_DIR/${svc}.pid"
+
+  if [ -f "$pid_file" ]; then
+    existing_pid="$(tr -d '[:space:]' <"$pid_file" 2>/dev/null || true)"
+    case "$existing_pid" in ''|*[!0-9]*) existing_pid="" ;; esac
+    if [ -n "$existing_pid" ] && is_owned_pid "$existing_pid" "$svc"; then
+      return 0
+    fi
+    rm -f "$pid_file"
+  fi
+
+  pids="$(port_pids "$port")"
+  if [ -n "$pids" ]; then
+    echo "[ERROR] Port $port for '$svc' occupied by PID(s): $pids" >&2
+    return 1
+  fi
+
+  cd "$REPO_ROOT" || return 1
+  case "$svc" in
+    zensical)
+      nohup "$REPO_ROOT/.venv/bin/zensical" serve -f "$REPO_ROOT/zensical.toml" \
+        --dev-addr "127.0.0.1:${port}" </dev/null >>"$log_file" 2>&1 &
+      ;;
+    mlflow)
+      nohup "$REPO_ROOT/.venv/bin/mlflow" server \
+        --backend-store-uri "sqlite:///$REPO_ROOT/mlflow.db" \
+        --default-artifact-root "$REPO_ROOT/mlartifacts" \
+        --host 127.0.0.1 --port "$port" --workers 2 </dev/null >>"$log_file" 2>&1 &
+      ;;
+    dagster)
+      DAGSTER_HOME="$REPO_ROOT/dagster_home" PYTHONPATH="$REPO_ROOT" \
+        MLFLOW_TRACKING_URI="http://127.0.0.1:$(service_port mlflow)" \
+        XERJ_URL="http://127.0.0.1:$(service_port xerj)" \
+        nohup "$REPO_ROOT/.venv/bin/dagster-webserver" -m workspace_defs \
+        -d "$REPO_ROOT" -h 127.0.0.1 -p "$port" </dev/null >>"$log_file" 2>&1 &
+      ;;
+    optuna)
+      "$REPO_ROOT/.venv/bin/python" -c \
+        "import pathlib, sys, optuna; optuna.storages.RDBStorage(f'sqlite:///{pathlib.Path(sys.argv[1]).as_posix()}')" \
+        "$REPO_ROOT/optuna.db" >>"$log_file" 2>&1 || return 1
+      nohup "$REPO_ROOT/.venv/bin/optuna-dashboard" "sqlite:///$REPO_ROOT/optuna.db" \
+        --host 127.0.0.1 --port "$port" </dev/null >>"$log_file" 2>&1 &
+      ;;
+    inspect)
+      nohup "$REPO_ROOT/.venv/bin/inspect" view start --host 127.0.0.1 --port "$port" \
+        --log-dir "$REPO_ROOT/artifacts/inspect-logs" </dev/null >>"$log_file" 2>&1 &
+      ;;
+    marimo)
+      PYTHONPATH="$REPO_ROOT" \
+        MLFLOW_TRACKING_URI="http://127.0.0.1:$(service_port mlflow)" \
+        XERJ_URL="http://127.0.0.1:$(service_port xerj)" \
+        nohup "$REPO_ROOT/.venv/bin/marimo" run "$REPO_ROOT/notebooks/workbench.py" \
+        --host 127.0.0.1 --port "$port" --headless </dev/null >>"$log_file" 2>&1 &
+      ;;
+    xerj)
+      xerj_bin="$(command -v xerj || echo '{{XERJ_BIN}}')"
+      if [ ! -x "$xerj_bin" ]; then
+        echo "[ERROR] xerj binary not found: $xerj_bin" >&2
+        return 1
+      fi
+      HOME="$REPO_ROOT/artifacts/xerj-home" XERJ_BIND_ADDRESS=127.0.0.1 XERJ_DISABLE_FEEDBACK=true \
+        nohup "$xerj_bin" --insecure --bind 127.0.0.1 --port "$port" \
+        --data-dir "$REPO_ROOT/artifacts/xerj-data" </dev/null >>"$log_file" 2>&1 &
+      ;;
+  esac
+  echo "$!" >"$pid_file"
+}
+
+start_services() {
+  local svc port code attempt ready
+  validate_config
+  check_broker_ports
+  validate_service_ports
+  preflight_ports
+  ensure_private_dirs
+  for svc in $SERVICES; do
+    if ! launch_service "$svc"; then
+      stop_services || true
+      return 1
+    fi
+  done
+
+  attempt=0
+  while [ "$attempt" -lt 60 ]; do
+    ready=1
+    for svc in $SERVICES; do
+      port="$(service_port "$svc")"
+      code="$(http_code "$port")"
+      if [ "$code" != "200" ] && [ "$code" != "302" ]; then
+        ready=0
+      fi
+    done
+    if [ "$ready" -eq 1 ]; then
+      status_services
+      return 0
+    fi
+    sleep 0.5
+    attempt=$((attempt + 1))
+  done
+
+  echo "[ERROR] Timed out waiting for isolated portals:" >&2
+  status_services || true
+  for svc in $SERVICES; do
+    if [ -f "$STATE_DIR/${svc}.log" ]; then
+      echo "--- ${svc}.log tail ---" >&2
+      tail -n 10 "$STATE_DIR/${svc}.log" >&2 || true
+    fi
+  done
+  stop_services || true
+  return 1
+}
+
+status_services() {
+  local svc port pid code ok=0
+  validate_config
+  check_broker_ports
+  validate_service_ports
+  printf "%-10s %-26s %-8s %-6s\n" "SERVICE" "URL" "PID" "HTTP"
+  for svc in $SERVICES; do
+    port="$(service_port "$svc")"
+    pid="$(port_pids "$port" | head -n 1 || true)"
+    [ -n "$pid" ] || pid="NONE"
+    code="$(http_code "$port")"
+    printf "%-10s %-26s %-8s %-6s\n" "$svc" "http://127.0.0.1:${port}/" "$pid" "$code"
+    if [ "$code" != "200" ] && [ "$code" != "302" ]; then
+      ok=1
+    fi
+  done
+  echo "CONVERGENCE_SHARED_XERJ=0 MAC_BROKER_PORTS=0"
+  return "$ok"
+}
+
+index_xerj() {
+  local xerj_port code xerj_bin
+  validate_config
+  check_broker_ports
+  validate_service_ports
+  xerj_port="$(service_port xerj)"
+  code="$(http_code "$xerj_port")"
+  if [ "$code" != "200" ]; then
+    echo "[ERROR] Private XERJ at http://127.0.0.1:${xerj_port}/ is not reachable (HTTP $code)" >&2
+    return 1
+  fi
+  xerj_bin="$(command -v xerj || echo '{{XERJ_BIN}}')"
+  if [ ! -x "$xerj_bin" ]; then
+    echo "[ERROR] xerj binary not found: $xerj_bin" >&2
+    return 1
+  fi
+  mkdir -p -m 700 "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state"
+  HOME="$REPO_ROOT/artifacts/xerj-home" \
+    XERJ_DISABLE_FEEDBACK=true \
+    XERJ_NO_AUTOSTART=1 \
+    "$xerj_bin" autoindex "$REPO_ROOT" \
+    --url "http://127.0.0.1:${xerj_port}" \
+    --prefix "$WORKSPACE_XERJ_PREFIX" \
+    --state-dir "$REPO_ROOT/artifacts/xerj-autoindex-state" \
+    "$@"
+}
+
+index_cbm() {
+  local payload
+  validate_config
+  check_broker_ports
+  "$REPO_ROOT/scripts/cbm_mcp.sh" config set ui_enabled false >/dev/null
+  payload="$("$REPO_ROOT/.venv/bin/python" -c 'import json, sys; print(json.dumps({"repo_path": sys.argv[1]}))' "$REPO_ROOT")"
+  "$REPO_ROOT/scripts/cbm_mcp.sh" cli --quiet --json index_repository "$payload"
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --state-dir)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      STATE_DIR="$2"
+      shift 2
+      ;;
+    --state-dir=*)
+      STATE_DIR="${1#*=}"
+      shift
+      ;;
+    *) break ;;
+  esac
+done
+
+cmd="${1:-status}"
+case "$cmd" in
+  start|stop|restart|status|index-cbm|index)
+    [ "$#" -eq 0 ] || shift
+    [ "$#" -eq 0 ] || { usage; exit 2; }
+    case "$cmd" in
+      start) start_services ;;
+      stop) validate_config; stop_services ;;
+      restart) validate_config; check_broker_ports; validate_service_ports; stop_services; start_services ;;
+      status) status_services ;;
+      index-cbm) index_cbm ;;
+      index) index_xerj; index_cbm ;;
+    esac
+    ;;
+  index-xerj)
+    shift
+    index_xerj "$@"
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

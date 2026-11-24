@@ -1,0 +1,13 @@
+# Privacy & Isolation Boundary (`{{WORKSPACE_SLUG}}`)
+
+This workspace enforces strict mutual isolation across filesystem, version control, knowledge indices, orchestration, evaluation, and loopback networking while inheriting the upstream `sota-research-convergence` engine (`P1`–`P7`).
+
+## Isolation Controls
+
+1. **Filesystem (`0700`):** Workspace root, `artifacts/`, and short `CBM_RUNTIME_DIR` (`{{CBM_RUNTIME_DIR}}`) restrict permissions strictly to the local owner (`chmod 700`).
+2. **Version Control (`0` Remotes):** Local `git` repository only (`git remote -v` empty), guarded by an executable fail-closed `.git/hooks/pre-push` hook that refuses any outbound push.
+3. **Private Knowledge Indices:**
+   - **Private XERJ (`CONVERGENCE_SHARED_XERJ=0`):** Dedicated loopback server on `127.0.0.1:{{XERJ_PORT}}` using `HOME={{WORKSPACE_ROOT}}/artifacts/xerj-home`, `--data-dir {{WORKSPACE_ROOT}}/artifacts/xerj-data`, `--state-dir {{WORKSPACE_ROOT}}/artifacts/xerj-autoindex-state`, and `XERJ_DISABLE_FEEDBACK=true`.
+   - **Private `codebase-memory-mcp`:** Isolated `CBM_CACHE_DIR={{WORKSPACE_ROOT}}/artifacts/cbm-cache`, dedicated socket runtime `{{CBM_RUNTIME_DIR}}`, strict `CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`, and `ui_enabled=false`.
+4. **Zero Telemetry & Zero Broker Surface:** Exports `DO_NOT_TRACK=1`, configures `dagster_home/dagster.yaml` with `telemetry.enabled: false`, excludes `lane-3-trading-falsification` and all trading skills, and enforces `MAC_BROKER_PORTS=0`.
+5. **Untrusted Execution Isolation:** Executes candidate expressions strictly inside `pydantic-monty` with bounded memory, recursion, and execution duration.

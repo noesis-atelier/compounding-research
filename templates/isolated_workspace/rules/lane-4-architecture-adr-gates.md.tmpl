@@ -1,0 +1,14 @@
+---
+paths:
+  - workspace.toml
+  - orca.yaml
+  - docs/adr/**
+  - rules/**
+  - scripts/workspace_audit.py
+---
+
+# Lane 4 Rule: Privacy Isolation, Bounded ADRs & Security Gates (`{{WORKSPACE_SLUG}}`)
+
+1. Maintain `chmod 700`, `0` Git remotes, `.git/hooks/pre-push` fail-closed push block, and zero telemetry.
+2. Keep `docs/adr/ADR-*.md` strictly sequential in `1..12` with zero custom `.html`/`.js`/`.css` assets.
+3. Pass all `9` verification gates (`make check`) after every modification.

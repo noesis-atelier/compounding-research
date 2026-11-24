@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export PATH="$HOME/.local/bin:$PATH"
+export DO_NOT_TRACK=1
+export CBM_CACHE_DIR="${CBM_CACHE_DIR:-$REPO_ROOT/artifacts/cbm-cache}"
+export CBM_RUNTIME_DIR="${CBM_RUNTIME_DIR:-{{CBM_RUNTIME_DIR}}}"
+export CBM_ALLOWED_ROOT="${CBM_ALLOWED_ROOT:-$REPO_ROOT}"
+
+mkdir -p -m 700 "$CBM_CACHE_DIR" "$CBM_RUNTIME_DIR"
+
+CBM_BIN="${CBM_BIN:-{{CBM_BIN}}}"
+if [ ! -x "$CBM_BIN" ]; then
+  CBM_BIN="$(command -v codebase-memory-mcp || true)"
+fi
+if [ -z "$CBM_BIN" ] || [ ! -x "$CBM_BIN" ]; then
+  echo "[ERROR] codebase-memory-mcp binary not found in PATH or {{CBM_BIN}}" >&2
+  exit 1
+fi
+
+exec "$CBM_BIN" "$@"

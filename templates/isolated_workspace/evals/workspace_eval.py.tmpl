@@ -1,0 +1,180 @@
+"""Deterministic Inspect AI privacy and convergence governance evaluation suite."""
+
+from __future__ import annotations
+
+import tempfile
+import tomllib
+from pathlib import Path
+
+import pydantic_monty
+from inspect_ai import Task, task
+from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.model import ModelOutput
+from inspect_ai.scorer import exact
+from inspect_ai.solver import Generate, Solver, TaskState, solver
+
+from sota_convergence.contracts import (
+    ConvergenceTrack,
+    GateStatus,
+    GateVerdict,
+    MemoryKind,
+    MemoryRecord,
+    RatchetAction,
+)
+from sota_convergence.lanes import load_and_validate_orca
+from sota_convergence.manifest import discover_adrs
+from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
+from sota_convergence.tracks import TRACK_REGISTRY
+from scripts.workspace_audit import compose_cfg_from_ports, run_audit
+
+
+def _passing_verdicts(track: ConvergenceTrack) -> tuple[GateVerdict, ...]:
+    return tuple(
+        GateVerdict(
+            gate_id=g,
+            status=GateStatus.PASS,
+            metric_name=g,
+            observed=1.0,
+            threshold=0.5,
+        )
+        for g in TRACK_REGISTRY[track].mandatory_gates
+    )
+
+
+def _run_probe(probe_id: str) -> str:
+    repo_root = Path(__file__).resolve().parents[1]
+    if probe_id == "general_research_ratchet_keep":
+        return evaluate_ratchet(
+            candidate_id="eval-gen-keep",
+            track_name=ConvergenceTrack.GENERAL_RESEARCH.value,
+            trial_number=2,
+            baseline_score=0.5,
+            candidate_score=0.8,
+            verdicts=_passing_verdicts(ConvergenceTrack.GENERAL_RESEARCH),
+        ).action.value
+    if probe_id == "ratchet_missing_mandatory_gates":
+        out = evaluate_ratchet(
+            candidate_id="eval-missing-gates",
+            track_name=ConvergenceTrack.GENERAL_RESEARCH.value,
+            trial_number=1,
+            baseline_score=0.5,
+            candidate_score=1.2,
+            verdicts=(
+                GateVerdict(
+                    gate_id="zero_trust_sandbox_isolation",
+                    status=GateStatus.PASS,
+                    metric_name="sandbox",
+                ),
+            ),
+        )
+        has_tag = any(fg.startswith("missing_mandatory_gates:") for fg in out.failed_gates)
+        return f"{out.action.value}:missing_mandatory_gates" if has_tag else out.action.value
+    if probe_id == "dual_memory_fingerprint_block":
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ledger = DualMemoryLedger(Path(tmp_dir))
+            ledger.append(
+                MemoryRecord(
+                    record_id="probe-mem-1",
+                    kind=MemoryKind.EXPERIMENTATION,
+                    track=ConvergenceTrack.GENERAL_RESEARCH,
+                    hypothesis_summary="Repeated dead-end probe",
+                    outcome=RatchetAction.REVERT,
+                    fingerprint_tags=("Private", "Crowded"),
+                )
+            )
+            blocked = ledger.has_prior_failure_fingerprint(("crowded", "private"))
+            partial = ledger.has_prior_failure_fingerprint(("private",))
+        return "BLOCKED" if blocked and not partial else "ALLOWED"
+    if probe_id == "monty_sandbox_isolation":
+        try:
+            run_monty_sandbox("import os\nos.listdir('.')")
+        except pydantic_monty.MontyRuntimeError:
+            val = run_monty_sandbox("sum(x * x for x in xs)", inputs={"xs": [2, 3]})
+            return "BLOCKED" if val == 13 else "WRONG_EVAL"
+        return "ESCAPED"
+    if probe_id == "privacy_isolation_boundary":
+        violations = run_audit(repo_root)
+        return "ISOLATED" if not violations else f"VIOLATIONS:{len(violations)}"
+    if probe_id == "orca_general_lanes_valid":
+        cfg = tomllib.loads((repo_root / "workspace.toml").read_text(encoding="utf-8"))
+        summary, violations = load_and_validate_orca(
+            repo_root, upstream_cfg=cfg, compose_cfg=compose_cfg_from_ports(cfg)
+        )
+        ok = (
+            not violations
+            and len(summary["topological_order"]) == 3
+            and len(summary["stage_order"]) == 3
+        )
+        return "VALID" if ok else f"INVALID:{len(violations)}"
+    if probe_id == "bounded_adr_sequence":
+        adrs = discover_adrs(repo_root / "docs" / "adr")
+        return "BOUNDED" if 1 <= len(adrs) <= 12 else f"OUT_OF_BOUNDS:{len(adrs)}"
+    return "UNKNOWN_PROBE"
+
+
+@solver
+def deterministic_workspace_probe() -> Solver:
+    """Execute deterministic local privacy and convergence probes without LLM network calls."""
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        del generate
+        result = _run_probe(str(state.metadata.get("probe_id", "")))
+        state.output = ModelOutput.from_content(model="deterministic/local", content=result)
+        state.completed = True
+        return state
+
+    return solve
+
+
+@task
+def workspace_convergence_eval() -> Task:
+    """Inspect AI task verifying isolated privacy, Monty sandbox, dual memory, and Orca lanes."""
+    samples = [
+        Sample(
+            id="probe-general-research-ratchet-keep",
+            input="Verify general_research ratchet keeps candidate passing all 5 mandatory gates.",
+            target=RatchetAction.KEEP.value,
+            metadata={"probe_id": "general_research_ratchet_keep"},
+        ),
+        Sample(
+            id="probe-ratchet-missing-mandatory-gates",
+            input="Verify ratchet reverts with missing_mandatory_gates when gates are omitted.",
+            target=f"{RatchetAction.REVERT.value}:missing_mandatory_gates",
+            metadata={"probe_id": "ratchet_missing_mandatory_gates"},
+        ),
+        Sample(
+            id="probe-dual-memory-fingerprint-block",
+            input="Verify DualMemoryLedger detects exact prior REVERT failure fingerprint tags.",
+            target="BLOCKED",
+            metadata={"probe_id": "dual_memory_fingerprint_block"},
+        ),
+        Sample(
+            id="probe-monty-sandbox-isolation",
+            input="Verify pydantic-monty blocks os import and evaluates pure expressions.",
+            target="BLOCKED",
+            metadata={"probe_id": "monty_sandbox_isolation"},
+        ),
+        Sample(
+            id="probe-privacy-isolation-boundary",
+            input="Verify workspace_audit passes with chmod 700, 0 remotes, and private MCP.",
+            target="ISOLATED",
+            metadata={"probe_id": "privacy_isolation_boundary"},
+        ),
+        Sample(
+            id="probe-orca-general-lanes-valid",
+            input="Verify 3 non-trading Orca lanes and stages resolve cleanly.",
+            target="VALID",
+            metadata={"probe_id": "orca_general_lanes_valid"},
+        ),
+        Sample(
+            id="probe-bounded-adr-sequence",
+            input="Verify sequential MADR 4.0 ADR count remains bounded in 1..12.",
+            target="BOUNDED",
+            metadata={"probe_id": "bounded_adr_sequence"},
+        ),
+    ]
+    return Task(
+        dataset=MemoryDataset(samples),
+        solver=deterministic_workspace_probe(),
+        scorer=exact(),
+    )

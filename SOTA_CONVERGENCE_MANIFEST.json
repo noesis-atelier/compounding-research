@@ -151,10 +151,10 @@
     "atlas_md": "2ff418c8822a7c94586d4570efce9e5a070c2e8dc4f677f74b9924793018cd46",
     "orca_yaml": "ef82eed287cccdd3d69b051f67d161e2a4974d18b073ed49849d1df2533102f5",
     "pyproject_toml": "847809335cb381b40e85162036b3811fc5d41b2cb8cb443eb78bfcc4e477c88b",
-    "upstream_map_toml": "91d666fd927c8d2c8ae355bb99c3a80831c43e42c4333ab513082a3cfc7427b6",
+    "upstream_map_toml": "029243dbe3c63588141bc3687617f625b17845ceecaa0e375f52fbe9bb97dd4f",
     "upstream_md": "431aa43c454ff54e12913dbd6f5e11f0cfc37c4ef502415bddc86bc47ac0a56b"
   },
-  "manifest_sha256": "4658775fbc773a8e8ca30a101df0840bdd33724b0869ff6ec3b741f8beac6e95",
+  "manifest_sha256": "95f3f6fb58eb0374bb9b15eb951de63f7c8f85a0f6f5f8bfe89b516e6f5f09e2",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

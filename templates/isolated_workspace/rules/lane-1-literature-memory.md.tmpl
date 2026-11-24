@@ -1,0 +1,12 @@
+---
+paths:
+  - artifacts/memory/**
+  - docs/**
+  - notebooks/**
+---
+
+# Lane 1 Rule: Private Literature Grounding & Dual Memory (`{{WORKSPACE_SLUG}}`)
+
+1. Persist ideation and failure fingerprints strictly inside local `artifacts/memory/{ideation,experimentation}.jsonl`.
+2. Index docs and memory exclusively into private `XERJ` (`http://127.0.0.1:{{XERJ_PORT}}`, `--prefix {{WORKSPACE_SLUG}}`, private `HOME`).
+3. Keep `codebase-memory-mcp` scoped strictly to `CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`.

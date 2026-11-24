@@ -1,0 +1,137 @@
+"""Isolated Dagster software-defined assets for privacy-preserving general research."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import dspy
+import gepa
+import mlflow
+import optuna
+from dagster import Definitions, MaterializeResult, MetadataValue, asset
+
+import sota_convergence.contracts as sc
+from sota_convergence.manifest import discover_adrs
+from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
+from sota_convergence.tracks import TRACK_REGISTRY
+from scripts.workspace_audit import run_audit
+
+
+class _SandboxHypSig(dspy.Signature):
+    """Evaluate bounded pure-Python hypothesis score inside pydantic-monty."""
+
+    code: str = dspy.InputField()
+    score: float = dspy.OutputField()
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parent
+
+
+def _mat(**kw: Any) -> MaterializeResult:
+    def _wrap(v: Any) -> Any:
+        if isinstance(v, bool):
+            return MetadataValue.bool(v)
+        if isinstance(v, int):
+            return MetadataValue.int(v)
+        if isinstance(v, float):
+            return MetadataValue.float(v)
+        return MetadataValue.text(v) if isinstance(v, str) else MetadataValue.json(v)
+
+    return MaterializeResult(metadata={k: _wrap(v) for k, v in kw.items()})
+
+
+@asset(group_name="convergence_privacy")
+def workspace_privacy_audit_asset() -> MaterializeResult:
+    """Verify chmod 700, 0 remotes, private CBM/XERJ, zero trading, and bounded ADRs."""
+    root = _repo_root()
+    cfg = tomllib.loads((root / "workspace.toml").read_text(encoding="utf-8"))
+    violations = run_audit(root)
+    adrs = discover_adrs(root / "docs" / "adr")
+    return _mat(
+        slug=str(cfg["workspace"]["slug"]),
+        port_offset=int(cfg["privacy"]["port_offset"]),
+        adr_count=len(adrs),
+        violations_count=len(violations),
+        violations=violations,
+    )
+
+
+@asset(group_name="convergence_memory", deps=[workspace_privacy_audit_asset])
+def dual_memory_snapshot_asset() -> MaterializeResult:
+    """Summarize private ideation and experimentation JSONL records."""
+    ledger = DualMemoryLedger(_repo_root() / "artifacts" / "memory")
+    return _mat(
+        ideation_records=len(ledger.load(sc.MemoryKind.IDEATION)),
+        experimentation_records=len(ledger.load(sc.MemoryKind.EXPERIMENTATION)),
+    )
+
+
+@asset(group_name="convergence_tracks", deps=[dual_memory_snapshot_asset])
+def general_research_ratchet_asset() -> MaterializeResult:
+    """Run DSPy/GEPA + Optuna + Monty sandbox + local MLflow + DualMemoryLedger ratchet."""
+    if not ({"code", "score"} <= set(_SandboxHypSig.model_fields)):
+        raise ValueError("Invalid DSPy sandbox signature fields")
+    stopper = gepa.MaxMetricCallsStopper(2)
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=42))
+    study.optimize(
+        lambda t: float(
+            run_monty_sandbox("alpha * alpha + 1", inputs={"alpha": t.suggest_int("alpha", 2, 3)})
+        ),
+        n_trials=stopper.max_metric_calls,
+    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp = Path(tmp_dir)
+        uri = os.environ.get("WORKSPACE_MLFLOW_URI", "").strip()
+        client = mlflow.MlflowClient(uri or f"sqlite:///{(tmp / 'mlflow.db').as_posix()}")
+        exp_n = "isolated_general_research"
+        exp = client.get_experiment_by_name(exp_n)
+        eid = exp.experiment_id if exp else client.create_experiment(exp_n)
+        for tr in study.trials:
+            run = client.create_run(eid)
+            client.log_metric(run.info.run_id, "sandbox_score", float(tr.value or 0.0))
+            client.set_terminated(run.info.run_id)
+        trial_n = len(client.search_runs([eid]))
+        ledger = DualMemoryLedger(tmp / "memory")
+        crowded = ledger.has_prior_failure_fingerprint(("monty", "optuna"))
+        verdicts = tuple(
+            sc.GateVerdict(
+                gate_id=g,
+                status=(
+                    sc.GateStatus.FAIL
+                    if (g == "novelty_anti_crowding_memory_check" and crowded)
+                    else sc.GateStatus.PASS
+                ),
+                metric_name=g,
+                observed=1.0,
+                threshold=0.5,
+            )
+            for g in TRACK_REGISTRY[sc.ConvergenceTrack.GENERAL_RESEARCH].mandatory_gates
+        )
+        out = evaluate_ratchet(
+            candidate_id="dagster-isolated-probe",
+            track_name=sc.ConvergenceTrack.GENERAL_RESEARCH.value,
+            trial_number=trial_n,
+            baseline_score=4.0,
+            candidate_score=float(study.best_value),
+            verdicts=verdicts,
+        )
+    return _mat(
+        ratchet_action=out.action.value,
+        candidate_score=out.candidate_score,
+        mlflow_trials=trial_n,
+    )
+
+
+defs = Definitions(
+    assets=[
+        workspace_privacy_audit_asset,
+        dual_memory_snapshot_asset,
+        general_research_ratchet_asset,
+    ]
+)

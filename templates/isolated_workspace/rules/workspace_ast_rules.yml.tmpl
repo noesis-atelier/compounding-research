@@ -1,0 +1,47 @@
+id: no-banned-overlap-library-import
+language: python
+severity: error
+message: Banned or overlapping library prohibited by upstream zero-overlap policy.
+rule:
+  kind: dotted_name
+  regex: "^(aideml|alphaevolve|rdagent|rd_agent|finrl|fingpt|wandb|clearml|neptune|prefect|deepeval|mkdocs|mkdocs_material|streamlit|dash|gradio|fastapi|flask|starlette|yfinance|backtrader|vectorbt|zipline|crewai|autogen|pyautogen|autogen_agentchat|autogen_core|autogen_ext|poetry|pipenv|conda|piptools|pip_tools|claude_squad|archon|black|isort|flake8|bandit|mypy|pyright|mlfinlab|pypfopt)(\\..*)?$"
+  any:
+    - inside:
+        kind: import_statement
+        stopBy: end
+    - inside:
+        kind: import_from_statement
+        field: module_name
+---
+id: no-hardcoded-live-broker-ports
+language: python
+severity: error
+message: Broker endpoints are strictly forbidden in isolated general-research workspaces.
+rule:
+  any:
+    - pattern: "4001"
+    - pattern: "7496"
+    - pattern: "8798"
+    - pattern: "8796"
+    - pattern: "4_001"
+    - pattern: "7_496"
+    - pattern: "8_798"
+    - pattern: "8_796"
+    - kind: string
+      regex: '(?:^|[^A-Za-z0-9_])(4001|7496|8796|8798)(?:[^0-9]|$)'
+---
+id: no-live-alpaca-endpoint
+language: python
+severity: error
+message: Trading broker endpoints are forbidden in isolated general-research workspaces.
+rule:
+  kind: string
+  regex: '(?i)(?:^|["''/@\s,;])api\.alpaca\.markets(?:\.?$|[^A-Za-z0-9._-]|\.[/"'':?#\s])'
+---
+id: no-cross-project-leak-path
+language: python
+severity: error
+message: Cross-project paths and shared :9200 XERJ references are forbidden in isolated Python code.
+rule:
+  kind: string
+  regex: '(?i)(tier0-quant|dot-github|market-data|127\.0\.0\.1:9200|localhost:9200)'

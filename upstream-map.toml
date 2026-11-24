@@ -222,6 +222,13 @@ secondary_upstreams = ["mlflow", "pydantic-monty"]
 feature = "Reusable multi-track convergence campaign CLI with Optuna, MLflow 3, Monty & Dual Memory"
 max_loc = 250
 
+[files."scripts/isolate_workspace.py"]
+how = "build-on"
+upstream = "uv"
+secondary_upstreams = ["orca", "pydantic", "zensical"]
+feature = "Provision privacy-isolated general-research convergence workspaces with dedicated CBM/XERJ"
+max_loc = 320
+
 [files."evals/convergence_eval.py"]
 how = "build-on"
 upstream = "inspect-ai"

@@ -1,0 +1,220 @@
+name: {{WORKSPACE_SLUG}}
+topology:
+  single_active_broker_host: None
+  mac_broker_ports: 0
+  isolated_host_script: scripts/workspace_host.sh
+privacy:
+  isolated: true
+  shared_xerj: false
+  local_only_git: true
+  telemetry: false
+  broker_surface: false
+  filesystem_mode: "0700"
+  port_offset: {{PORT_OFFSET}}
+  xerj_prefix: {{WORKSPACE_SLUG}}
+upstream_skills_lock: UPSTREAM_SKILLS_LOCK.json
+scripts:
+  host: bash scripts/workspace_host.sh
+  check: bash scripts/check.sh
+  audit: uv run python scripts/workspace_audit.py
+  campaign: uv run python scripts/run_campaign.py
+agents:
+  claude:
+    model: claude-fable-5-2
+    effort: xhigh
+    role: primary-author
+  codex:
+    model: gpt-6.2-astra
+    reasoning_effort: xhigh
+    role: adversarial-critic
+  opencode:
+    model: anthropic/claude-sonnet-5-5
+    role: evolution-auditor
+  antigravity:
+    harness: antigravity
+    role: architecture-ui-reviewer
+runtime_resilience:
+  cross_vendor_failover: true
+  circuit_breaker:
+    trigger_on:
+      - rate_limit_429
+      - quota_exhaustion
+      - stall_timeout_s_300
+    fallback_order:
+      claude: [opencode, codex, antigravity]
+      codex: [antigravity, opencode, claude]
+      antigravity: [claude, opencode, codex]
+      opencode: [claude, antigravity, codex]
+    never_downgrade_fail_closed_gates: true
+orchestration:
+  coordinator: claude:isolated-convergence-coordinator
+  coordination_protocol:
+    intra_team_bus: claude-code-agent-teams
+    cross_worktree_bus: stablyai/orca isolated worktrees
+    shared_knowledge_plane: private-cbm + xerj:{{XERJ_PORT}} (--prefix {{WORKSPACE_SLUG}}) + mlflow:{{MLFLOW_PORT}} + dagster:{{DAGSTER_PORT}}
+  veto_lanes:
+    - lane-4-architecture-adr-gates
+  dag:
+    - stage: literature-and-world-model
+      lanes: [lane-1-literature-memory]
+      needs: []
+      gates: [grounded_literature_zero_phantom_citations]
+    - stage: evolution-and-reflective-eval
+      lanes: [lane-2-evolution-sandbox]
+      needs: [literature-and-world-model]
+      gates: [multi_trial_state_based_eval_pass, zero_trust_sandbox_isolation]
+    - stage: architecture-adr-and-gates
+      lanes: [lane-4-architecture-adr-gates]
+      needs: [evolution-and-reflective-eval]
+      gates: [zero_overlap_plane_bijection, bounded_1_to_12_madr4_adrs]
+lanes:
+  - id: lane-1-literature-memory
+    title: Private Literature Grounding, World Model & Dual Persistent Memory
+    track: GENERAL_RESEARCH
+    engine: paper-qa+openscholar+xerj+zensical+codebase-memory-mcp+mcp
+    consumes_from: []
+    produces_for:
+      - lane-2-evolution-sandbox
+    agent: claude
+    secondary_agent: opencode
+    review_agent: opencode
+    author_chain: [claude, opencode, antigravity]
+    review_chain: [opencode, antigravity, codex]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: opencode:anthropic/claude-sonnet-5-5
+      reviewer: opencode:anthropic/claude-sonnet-5-5
+      fallback: antigravity:antigravity
+    skills:
+      - ml4t-agent-state-memory
+      - ml4t-polars-patterns
+      - ml4t-causal-identification
+      - tier0-upstream-convergence
+      - verification-before-completion
+    lane_rule: rules/lane-1-literature-memory.md
+    active_sota_frameworks:
+      - paper-qa
+      - openscholar
+      - xerj
+      - zensical
+      - marimo
+      - codebase-memory-mcp
+      - mcp
+      - pydantic
+      - polars
+      - duckdb
+      - doubleml
+    conditional_sota_frameworks:
+      - framework: Future-House/kosmos
+        plane: P3
+        trigger: Activate structured world-model loop inside isolated workspace
+      - framework: EvoScientist/EvoScientist
+        plane: P3
+        trigger: Activate local ideation and experimentation distillation inside artifacts/memory
+    research_hosts:
+      - xerj:{{XERJ_PORT}}
+      - zensical:{{ZENSICAL_PORT}}
+      - marimo:{{MARIMO_PORT}}
+    handoff_artifacts:
+      - artifacts/memory/ideation.jsonl
+      - artifacts/memory/experimentation.jsonl
+    handoff_gate: grounded_literature_zero_phantom_citations
+
+  - id: lane-2-evolution-sandbox
+    title: Sample-Efficient Evolution, Zero-Trust Monty Sandbox & Reflective Eval
+    track: GENERAL_RESEARCH
+    engine: skydiscover+shinka-evolve+dspy+gepa+pydantic-monty+inspect-ai+optuna+mlflow
+    consumes_from:
+      - lane-1-literature-memory
+    produces_for:
+      - lane-4-architecture-adr-gates
+    agent: claude
+    secondary_agent: codex
+    review_agent: codex
+    author_chain: [claude, codex, opencode]
+    review_chain: [codex, opencode, antigravity]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: codex:gpt-6.2-astra
+      reviewer: codex:gpt-6.2-astra
+      fallback: opencode:anthropic/claude-sonnet-5-5
+    skills:
+      - skillevaluator
+      - ml4t-research-operator
+      - orchestration
+      - orca-cli
+      - orca-per-workspace-env
+    lane_rule: rules/lane-2-evolution-sandbox.md
+    active_sota_frameworks:
+      - skydiscover
+      - shinka-evolve
+      - autoresearch-ratchet
+      - dspy
+      - gepa
+      - pydantic-monty
+      - inspect-ai
+      - skillevaluator
+      - mlflow
+      - optuna
+    conditional_sota_frameworks:
+      - framework: algorithmicsuperintelligence/openevolve
+        plane: P1
+        trigger: Activate for multi-language kernel search strictly inside local sandbox
+    research_hosts:
+      - mlflow:{{MLFLOW_PORT}}
+      - optuna-dashboard:{{OPTUNA_PORT}}
+      - inspect-view:{{INSPECT_PORT}}
+    handoff_artifacts:
+      - artifacts/inspect-logs
+      - mlflow.db
+    handoff_gate: multi_trial_state_based_eval_pass
+
+  - id: lane-4-architecture-adr-gates
+    title: Bounded MADR 4.0 ADRs, Privacy Boundary Audit & Security Gates
+    track: ARCHITECTURE_ADR
+    engine: uv+orca+ast-grep+ruff+ty+zensical+gitleaks+shellcheck+pytest+dagster
+    consumes_from:
+      - lane-2-evolution-sandbox
+    produces_for: []
+    agent: claude
+    secondary_agent: antigravity
+    review_agent: antigravity
+    author_chain: [claude, antigravity, opencode]
+    review_chain: [antigravity, codex, opencode]
+    models:
+      primary: claude:claude-fable-5-2
+      secondary: antigravity:antigravity
+      reviewer: antigravity:antigravity
+      fallback: codex:gpt-6.2-astra
+    skills:
+      - tier0-code-intel-and-gates
+      - tier0-upstream-dashboards-and-observability
+      - tier0-upstream-convergence
+      - dagster-docs-skill
+      - security-audit
+      - skillevaluator
+      - verification-before-completion
+    lane_rule: rules/lane-4-architecture-adr-gates.md
+    active_sota_frameworks:
+      - uv
+      - orca
+      - dagster
+      - zensical
+      - hypothesis
+      - pytest
+      - ruff
+      - ty
+      - ast-grep
+      - gitleaks
+      - shellcheck
+    conditional_sota_frameworks:
+      - framework: boxed/mutmut
+        plane: P7
+        trigger: Activate mutation testing on workspace verification oracles
+    research_hosts:
+      - zensical:{{ZENSICAL_PORT}}
+      - dagster-webserver:{{DAGSTER_PORT}}
+    handoff_artifacts:
+      - docs/adr/CATALOG.md
+      - workspace.toml
+    handoff_gate: zero_overlap_plane_bijection

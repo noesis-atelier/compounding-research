@@ -1,0 +1,31 @@
+# {{WORKSPACE_TITLE}} (`{{WORKSPACE_SLUG}}`)
+
+> **Focus:** {{WORKSPACE_FOCUS}}
+>
+> **Privacy & Isolation Boundary:** Air-gapped from sibling projects, local-only `git` (`0` remotes + fail-closed `pre-push` hook), `chmod 700` filesystem boundary, dedicated private `XERJ` (`http://127.0.0.1:{{XERJ_PORT}}`), isolated `codebase-memory-mcp` (`CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`), zero telemetry, and `MAC_BROKER_PORTS=0` (zero trading/broker surface).
+
+## Dedicated Self-Hosted Portals (`OFFSET={{PORT_OFFSET}}`)
+
+| Service | Loopback URL | State Isolation |
+| :--- | :--- | :--- |
+| **Zensical Docs** | `http://127.0.0.1:{{ZENSICAL_PORT}}/` | Builds strictly from local `docs/` |
+| **MLflow 3** | `http://127.0.0.1:{{MLFLOW_PORT}}/` | Local `mlflow.db` + `mlartifacts/` |
+| **Dagster** | `http://127.0.0.1:{{DAGSTER_PORT}}/` | Local `dagster_home/` (`telemetry.enabled: false`) |
+| **Optuna Dashboard** | `http://127.0.0.1:{{OPTUNA_PORT}}/` | Local `optuna.db` |
+| **Inspect View** | `http://127.0.0.1:{{INSPECT_PORT}}/` | Local `artifacts/inspect-logs/` |
+| **Marimo Workbench** | `http://127.0.0.1:{{MARIMO_PORT}}/` | Local `notebooks/workbench.py` |
+| **Private XERJ** | `http://127.0.0.1:{{XERJ_PORT}}/` | Private `HOME=artifacts/xerj-home` & `artifacts/xerj-data/` |
+
+## Daily Convergence Workflow
+
+```bash
+make up                                  # Start all 7 isolated loopback portals
+make status                              # Verify 7/7 HTTP 200 and MAC_BROKER_PORTS=0
+make index                               # Index only this lab into private XERJ & private CBM
+make eval                                # Run 7 Inspect AI deterministic governance probes
+make campaign                            # Run initial topic campaign (topics/{{INITIAL_TOPIC}}/)
+make materialize                         # Materialize all 3 Dagster convergence assets
+make check                               # Run all 9 static, AST, security, docs & test gates
+make topic TOPIC=<slug>                  # Scaffold a new private topic workspace
+make down                                # Stop all 7 isolated daemons cleanly
+```

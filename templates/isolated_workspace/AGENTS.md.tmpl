@@ -1,0 +1,6 @@
+# Isolated SOTA Convergence Governance Rules (`{{WORKSPACE_SLUG}}`)
+
+1. **Strict Privacy & Local-Only Git Boundary:** Operate strictly inside `{{WORKSPACE_ROOT}}` (`chmod 700`). Zero remote repositories, zero pushes (enforced by `.git/hooks/pre-push`), zero external telemetry (`DO_NOT_TRACK=1`, `XERJ_DISABLE_FEEDBACK=true`, Dagster telemetry disabled), and zero cross-project reads.
+2. **Private Knowledge Indices Only:** Query only this lab's private `codebase-memory` server (`CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`) and dedicated private `xerj` (`http://127.0.0.1:{{XERJ_PORT}}`, `--prefix {{WORKSPACE_SLUG}}`). Never touch the shared hub (`:9200`) or sibling project directories.
+3. **Zero Overlap, Zero Trading Surface & Zero Custom UI:** Pin `sota-research-convergence` via `uv`; declare topics in `topics/` (Markdown + TOML) with zero banned overlap imports, zero trading/broker endpoints (`MAC_BROKER_PORTS=0`), zero `.html`/`.js`/`.css` files, and sequential bounded MADR 4.0 ADRs (`1..12`).
+4. **Fail-Closed Verification:** After any edit, run `make check` (all 9 gates: `ruff`, `ty`, `ast-grep`, `shellcheck`, `workspace_audit.py`, `marimo check --strict`, `zensical build --clean --strict`, `pytest`, `gitleaks`).

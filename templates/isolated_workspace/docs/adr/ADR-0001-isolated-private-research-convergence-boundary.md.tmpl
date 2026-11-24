@@ -1,0 +1,22 @@
+# ADR-0001: Isolated Private Research Convergence Boundary
+
+- **Status:** Accepted
+- **Date:** 2026-11-23
+- **Track:** `ARCHITECTURE_ADR` & `GENERAL_RESEARCH`
+
+## Context
+
+`{{WORKSPACE_TITLE}}` (`{{WORKSPACE_SLUG}}`) requires full late-2026 SOTA research convergence capabilities (`Optuna`, `pydantic-monty`, `MLflow 3`, `Dagster`, `Inspect AI`, `Marimo`, `Zensical`, `XERJ`, `codebase-memory-mcp`, `orca.yaml`, `ast-grep`, `ruff`, `ty`, `gitleaks`, `shellcheck`) while maintaining strict privacy and fault isolation from other repositories on the same host.
+
+## Decision
+
+1. Pin `sota-research-convergence` via `uv` as the shared engine (zero duplicated core ratchet/contract/lane validation logic).
+2. Isolate every state store (`mlflow.db`, `optuna.db`, `dagster_home/`, `artifacts/memory/`, `artifacts/xerj-home/`, `artifacts/xerj-data/`, `artifacts/cbm-cache/`, `{{CBM_RUNTIME_DIR}}`) inside this workspace with `chmod 700` permissions.
+3. Allocate disjoint loopback ports (`OFFSET={{PORT_OFFSET}}`) with `CONVERGENCE_SHARED_XERJ=0` (`XERJ :{{XERJ_PORT}}`) and `MAC_BROKER_PORTS=0`.
+4. Enforce `0` Git remotes with a blocking `.git/hooks/pre-push` hook and disable all framework telemetry.
+
+## Consequences
+
+- Cross-project code indexing is hard-refused by `CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`.
+- Knowledge indexing stays private inside `artifacts/xerj-data/` without writing to `~/.xerj/` or `:9200`.
+- All 7 isolated portals can run standalone or alongside sibling labs with zero port collisions.

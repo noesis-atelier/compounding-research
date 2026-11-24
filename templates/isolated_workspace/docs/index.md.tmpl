@@ -1,0 +1,21 @@
+# {{WORKSPACE_TITLE}} (`{{WORKSPACE_SLUG}}`)
+
+> **Topic Focus:** {{WORKSPACE_FOCUS}}
+>
+> **Isolation Guarantees:** `chmod 700`, `0` Git remotes (`pre-push` blocked), dedicated loopback `XERJ` (`http://127.0.0.1:{{XERJ_PORT}}/`), isolated `codebase-memory-mcp` (`CBM_ALLOWED_ROOT`), zero external telemetry, and `MAC_BROKER_PORTS=0`.
+
+## Dedicated Localhost Portals (`OFFSET={{PORT_OFFSET}}`)
+
+- **Docs Portal (Zensical):** `http://127.0.0.1:{{ZENSICAL_PORT}}/`
+- **Trial Lineage (MLflow 3):** `http://127.0.0.1:{{MLFLOW_PORT}}/`
+- **Pipeline Orchestrator (Dagster):** `http://127.0.0.1:{{DAGSTER_PORT}}/`
+- **Parameter Frontiers (Optuna):** `http://127.0.0.1:{{OPTUNA_PORT}}/`
+- **Deterministic Evals (Inspect View):** `http://127.0.0.1:{{INSPECT_PORT}}/`
+- **Reactive Workbench (Marimo):** `http://127.0.0.1:{{MARIMO_PORT}}/`
+- **Private Knowledge Index (XERJ):** `http://127.0.0.1:{{XERJ_PORT}}/`
+
+## Navigation
+
+- [Privacy & Isolation Boundary](PRIVACY_ISOLATION.md)
+- [Bounded MADR 4.0 ADR Catalog](adr/CATALOG.md)
+- [ADR-0001: Isolated Private Research Boundary](adr/ADR-0001-isolated-private-research-convergence-boundary.md)

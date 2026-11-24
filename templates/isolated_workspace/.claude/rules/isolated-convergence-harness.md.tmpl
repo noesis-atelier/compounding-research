@@ -1,0 +1,7 @@
+# Isolated Convergence Harness Rules (`{{WORKSPACE_SLUG}}`)
+
+1. **Private Search-SOTA-First:** Query only this workspace's private `codebase-memory` MCP server (`CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`) and dedicated private `xerj` (`http://127.0.0.1:{{XERJ_PORT}}`, `--prefix {{WORKSPACE_SLUG}}`). Never reference sibling workspaces or the shared `:9200` XERJ hub.
+2. **Respect 3-Lane General DAG:** Follow `rules/lane-1-literature-memory.md`, `rules/lane-2-evolution-sandbox.md`, and `rules/lane-4-architecture-adr-gates.md` (`agent != review_agent` in `orca.yaml`). Trading lanes and broker endpoints are strictly excluded (`MAC_BROKER_PORTS=0`).
+3. **Zero Overlap & Zero Custom UI:** Pin `sota-research-convergence` via `uv`. Never introduce banned overlap libraries (`wandb`, `clearml`, `streamlit`, `dash`, `fastapi`, `flask`, `yfinance`, `backtrader`, `black`, `mypy`) or `.html`/`.js`/`.css` assets.
+4. **Zero-Trust Execution:** Execute untrusted candidate code strictly inside `pydantic-monty` (sub-ms Rust sandbox) and log every trial against private `MLflow` (`:{{MLFLOW_PORT}}`) + `DualMemoryLedger` (`artifacts/memory/`).
+5. **Local-Only Privacy & Fail-Closed Gates:** Never add Git remotes or external telemetry. Run `make check` before completing any change.

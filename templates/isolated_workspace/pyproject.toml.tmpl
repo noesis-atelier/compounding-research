@@ -1,0 +1,39 @@
+[project]
+name = "{{PY_PACKAGE_NAME}}"
+version = "0.1.0"
+description = "Privacy-isolated SOTA general-research convergence workspace: {{WORKSPACE_TITLE}}"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "sota-research-convergence",
+]
+
+[dependency-groups]
+dev = [
+    "ast-grep-cli>=0.51.3",
+    "hypothesis>=6.120.0",
+    "pytest>=9.0.0",
+    "ruff>=0.17.0",
+    "ty>=0.0.100",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[tool.uv.sources]
+sota-research-convergence = { path = "{{CONVERGENCE_REPO}}", editable = false }
+
+[tool.ruff]
+line-length = 100
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "UP", "B", "SIM", "I", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S603"]
+"evals/*" = ["S101", "S603"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

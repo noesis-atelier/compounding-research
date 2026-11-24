@@ -1,0 +1,134 @@
+import marimo
+
+__generated_with = "0.25.2"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+    import tomllib
+    from pathlib import Path
+
+    import duckdb
+    import marimo as mo
+    import polars as pl
+    import yaml
+
+    from sota_convergence.contracts import MemoryKind
+    from sota_convergence.lanes import load_and_validate_orca
+    from sota_convergence.ratchet import run_monty_sandbox
+    from scripts.workspace_audit import compose_cfg_from_ports, run_audit
+
+    return (
+        MemoryKind,
+        Path,
+        compose_cfg_from_ports,
+        duckdb,
+        load_and_validate_orca,
+        mo,
+        pl,
+        run_audit,
+        run_monty_sandbox,
+        tomllib,
+        yaml,
+    )
+
+
+@app.cell
+def _(Path, mo, pl, run_audit, tomllib):
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = tomllib.loads((repo_root / "workspace.toml").read_text(encoding="utf-8"))
+    violations = run_audit(repo_root)
+    ws = cfg["workspace"]
+    port_rows = [{"service": k, "port": int(v)} for k, v in cfg["ports"].items()]
+    ports_df = pl.DataFrame(port_rows)
+    mo.vstack(
+        [
+            mo.md(f"# {ws['title']} (`{ws['slug']}`)"),
+            mo.md(
+                f"**Focus:** {ws['focus']} | **Offset:** `{cfg['privacy']['port_offset']}` | "
+                f"**Shared XERJ:** `False` | **Audit Violations:** `{len(violations)}`"
+            ),
+            mo.ui.table(ports_df),
+        ]
+    )
+    return cfg, ports_df, repo_root, violations
+
+
+@app.cell
+def _(cfg, compose_cfg_from_ports, load_and_validate_orca, mo, pl, repo_root, tomllib, yaml):
+    summary, lane_violations = load_and_validate_orca(
+        repo_root, upstream_cfg=cfg, compose_cfg=compose_cfg_from_ports(cfg)
+    )
+    orca_cfg = yaml.safe_load((repo_root / "orca.yaml").read_text(encoding="utf-8")) or {}
+    lane_rows = [
+        {
+            "id": ln["id"],
+            "track": ln["track"],
+            "agent": ln["agent"],
+            "review_agent": ln["review_agent"],
+            "handoff_gate": ln["handoff_gate"],
+        }
+        for ln in orca_cfg.get("lanes", [])
+    ]
+    topic_rows = []
+    for tf in sorted((repo_root / "topics").glob("*/topic.toml")):
+        if tf.parent.name == "_template":
+            continue
+        td = tomllib.loads(tf.read_text(encoding="utf-8"))
+        topic_rows.append(
+            {
+                "topic": str(td.get("topic", tf.parent.name)),
+                "cluster": str(td.get("cluster", "")),
+                "track": str(td.get("track", "GENERAL_RESEARCH")),
+                "baseline": float(td.get("baseline", 0.0)),
+                "trials": int(td.get("trials", 0)),
+            }
+        )
+    topo = ", ".join(summary["topological_order"])
+    mo.vstack(
+        [
+            mo.md(f"## Isolated 3-Lane Orca DAG (`{topo}` | violations: `{len(lane_violations)}`)"),
+            mo.ui.table(pl.DataFrame(lane_rows)),
+            mo.md("## Configured Research Topics"),
+            mo.ui.table(pl.DataFrame(topic_rows)),
+        ]
+    )
+    return lane_rows, lane_violations, summary, topic_rows
+
+
+@app.cell
+def _(MemoryKind, duckdb, mo, pl, repo_root, run_monty_sandbox):
+    schema = ["record_id", "kind", "track", "outcome", "cluster", "summary"]
+    memory_files = sorted(
+        p
+        for p in (repo_root / "artifacts" / "memory").glob("*.jsonl")
+        if p.is_file() and any(line.strip() for line in p.read_text(encoding="utf-8").splitlines())
+    )
+    if memory_files:
+        rows = duckdb.execute(
+            "SELECT record_id, kind, track, outcome, "
+            "correlation_cluster AS cluster, hypothesis_summary AS summary "
+            "FROM read_json_auto(?, union_by_name=true)",
+            [[p.as_posix() for p in memory_files]],
+        ).fetchall()
+    else:
+        rows = duckdb.execute(
+            "SELECT 'none' AS record_id, ? AS kind, 'GENERAL_RESEARCH' AS track, "
+            "'KEEP' AS outcome, 'empty' AS cluster, "
+            "'No private dual-memory records materialized yet.' AS summary",
+            [MemoryKind.IDEATION.value],
+        ).fetchall()
+    mem_df = pl.DataFrame(rows, schema=schema, orient="row")
+    sandbox_probe = run_monty_sandbox("sum(v * v for v in xs)", inputs={"xs": [2, 3, 4]})
+    mo.vstack(
+        [
+            mo.md(f"## Private Dual Memory & Monty Sandbox Probe (`sum(xs^2) = {sandbox_probe}`)"),
+            mo.ui.table(mem_df),
+        ]
+    )
+    return mem_df, sandbox_probe
+
+
+if __name__ == "__main__":
+    app.run()

@@ -1,0 +1,144 @@
+"""Tests for the privacy-isolated SOTA general-research convergence workspace."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from dagster import DagsterInstance, materialize
+from inspect_ai import eval as inspect_eval
+from pydantic_monty import MontyRuntimeError
+
+from evals.workspace_eval import workspace_convergence_eval
+from scripts.run_campaign import main as campaign_main
+from scripts.run_campaign import run_campaign
+from scripts.workspace_audit import run_audit
+from sota_convergence.contracts import ConvergenceTrack, MemoryKind, MemoryRecord, RatchetAction
+from sota_convergence.ratchet import DualMemoryLedger, run_monty_sandbox
+from workspace_defs import defs
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_workspace_privacy_and_governance_audit_passes() -> None:
+    assert run_audit(ROOT) == []
+
+
+def test_monty_sandbox_blocks_imports_and_runs_pure_math() -> None:
+    try:
+        run_monty_sandbox("import os\nos.listdir('.')")
+    except MontyRuntimeError:
+        pass
+    else:
+        raise AssertionError("Monty allowed os import")
+    assert run_monty_sandbox("sum(v * v for v in xs)", inputs={"xs": [3, 4]}) == 25
+
+
+def test_dual_memory_blocks_prior_revert_fingerprint(tmp_path: Path) -> None:
+    ledger = DualMemoryLedger(tmp_path / "memory")
+    ledger.append(
+        MemoryRecord(
+            record_id="exp-test-1",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.GENERAL_RESEARCH,
+            hypothesis_summary="Crowded test probe",
+            outcome=RatchetAction.REVERT,
+            fingerprint_tags=("Private", "Crowded"),
+        )
+    )
+    assert ledger.has_prior_failure_fingerprint(("crowded", "private")) is True
+    assert ledger.has_prior_failure_fingerprint(("private",)) is False
+
+
+def test_campaign_runner_keep_and_trading_refusal(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del capsys
+    mlflow_db = tmp_path / "mlflow.db"
+    optuna_db = tmp_path / "optuna.db"
+    memory_dir = tmp_path / "memory"
+    rc = campaign_main(
+        [
+            "--topic",
+            "pytest-isolated-probe",
+            "--cluster",
+            "isolated-test-cluster",
+            "--track",
+            "GENERAL_RESEARCH",
+            "--hypothesis",
+            "Bounded quadratic score inside isolated Monty sandbox",
+            "--code",
+            "alpha * alpha + 1.0",
+            "--baseline",
+            "4.0",
+            "--trials",
+            "2",
+            "--tags",
+            "monty,optuna,isolated",
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            optuna_db.as_posix(),
+            "--memory-dir",
+            memory_dir.as_posix(),
+        ]
+    )
+    assert rc == 0
+    ledger = DualMemoryLedger(memory_dir)
+    assert len(ledger.load(MemoryKind.IDEATION)) == 1
+    assert len(ledger.load(MemoryKind.EXPERIMENTATION)) == 1
+
+    try:
+        run_campaign(
+            [
+                "--topic",
+                "bad-track",
+                "--cluster",
+                "bad",
+                "--track",
+                "TRADING",
+                "--hypothesis",
+                "Should fail",
+                "--code",
+                "1.0",
+                "--baseline",
+                "0.0",
+            ]
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("TRADING track must be rejected in isolated workspace")
+
+
+def test_dagster_assets_and_inspect_eval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DAGSTER_HOME", str(tmp_path / "dagster_home"))
+    result = materialize(list(defs.assets or []), instance=DagsterInstance.ephemeral())
+    assert result.success
+
+    logs = inspect_eval(
+        workspace_convergence_eval(),
+        model="mockllm/model",
+        log_dir=str(tmp_path / "inspect-logs"),
+        display="none",
+    )
+    assert logs[0].status == "success"
+    results = logs[0].results
+    assert results is not None
+    assert results.scores[0].metrics["accuracy"].value == 1.0
+
+
+def test_pre_push_hook_and_cbm_env_isolation() -> None:
+    mcp_cfg = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
+    assert os.access(ROOT / ".git" / "hooks" / "pre-push", os.X_OK)
+    proc = subprocess.run([str(ROOT / ".git" / "hooks" / "pre-push")], capture_output=True)
+    assert proc.returncode != 0
+    allowed_root = Path(mcp_cfg["mcpServers"]["codebase-memory"]["env"]["CBM_ALLOWED_ROOT"])
+    assert allowed_root.resolve() == ROOT.resolve()
