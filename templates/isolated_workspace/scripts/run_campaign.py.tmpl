@@ -7,6 +7,7 @@ import http.client
 import json
 import math
 import os
+import sys
 import tomllib
 import uuid
 from pathlib import Path
@@ -14,7 +15,6 @@ from typing import Any
 
 import mlflow
 import optuna
-
 from sota_convergence.contracts import (
     ConvergenceTrack,
     GateStatus,
@@ -24,7 +24,14 @@ from sota_convergence.contracts import (
 )
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
-from scripts.workspace_audit import run_audit
+
+
+def _run_workspace_audit(repo_root: Path) -> list[str]:
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from scripts.workspace_audit import run_audit
+
+    return run_audit(repo_root)
 
 
 def _repo_root() -> Path:
@@ -95,7 +102,7 @@ def _build_verdicts(
             for g in contract.mandatory_gates
         )
 
-    ok = not run_audit(repo_root) and not sandbox_failed
+    ok = not _run_workspace_audit(repo_root) and not sandbox_failed
     status = GateStatus.PASS if ok else GateStatus.FAIL
     return tuple(
         GateVerdict(gate_id=g, status=status, metric_name=g, observed=1.0 if ok else 0.0)
@@ -198,9 +205,8 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
         )
         client.log_param(run.info.run_id, "alpha", alpha)
         try:
-            score = float(
-                run_monty_sandbox(params["code"], inputs={"alpha": alpha, "trial_idx": trial.number})
-            )
+            inputs = {"alpha": alpha, "trial_idx": trial.number}
+            score = float(run_monty_sandbox(params["code"], inputs=inputs))
             if not math.isfinite(score):
                 raise ValueError("Non-finite sandbox result")
             scores.append(score)

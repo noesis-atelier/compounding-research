@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from sota_convergence.lanes import load_and_validate_orca
 from sota_convergence.manifest import ADR_FILENAME_RE, discover_adrs
 
@@ -113,7 +112,7 @@ def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
         errors.append(".mcp.json CBM_CACHE_DIR must stay inside workspace")
     cbm_rt = str(cbm_env.get("CBM_RUNTIME_DIR", ""))
     if not cbm_rt.startswith(f"{tmp_root}/cbm-") or len(cbm_rt) > 64:
-        errors.append(f".mcp.json CBM_RUNTIME_DIR must use short private socket path (got {cbm_rt})")
+        errors.append(f".mcp.json CBM_RUNTIME_DIR invalid: {cbm_rt}")
 
     xerj = servers.get("xerj", {})
     xerj_env = xerj.get("env", {})
@@ -141,7 +140,7 @@ def _check_skills_and_orca(root: Path, cfg: dict[str, Any]) -> list[str]:
         errors.append("UPSTREAM_SKILLS_LOCK.json checksum or count mismatch")
     skill_names = {str(s["skill"]) for s in skills if isinstance(s, dict) and "skill" in s}
     if len(skill_names) != 14 or (skill_names & _TRADING_SKILLS):
-        errors.append(f"Isolated skill lock must contain 14 general skills only (got {skill_names})")
+        errors.append(f"Isolated skills must be 14 general skills (got {skill_names})")
 
     orca = yaml.safe_load((root / "orca.yaml").read_text(encoding="utf-8")) or {}
     for ln in orca.get("lanes", []):

@@ -257,7 +257,11 @@ preflight_ports() {
 }
 
 ensure_private_dirs() {
-  mkdir -p -m 700 "$STATE_DIR" "$REPO_ROOT/dagster_home" "$REPO_ROOT/mlartifacts" \
+  mkdir -p "$STATE_DIR" "$REPO_ROOT/dagster_home" "$REPO_ROOT/mlartifacts" \
+    "$REPO_ROOT/artifacts/inspect-logs" "$REPO_ROOT/artifacts/xerj-data" \
+    "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state" \
+    "$REPO_ROOT/artifacts/cbm-cache" "$REPO_ROOT/artifacts/memory"
+  chmod 700 "$REPO_ROOT" "$REPO_ROOT/artifacts" "$STATE_DIR" "$REPO_ROOT/dagster_home" \
     "$REPO_ROOT/artifacts/inspect-logs" "$REPO_ROOT/artifacts/xerj-data" \
     "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state" \
     "$REPO_ROOT/artifacts/cbm-cache" "$REPO_ROOT/artifacts/memory"
@@ -418,7 +422,8 @@ index_xerj() {
     echo "[ERROR] xerj binary not found: $xerj_bin" >&2
     return 1
   fi
-  mkdir -p -m 700 "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state"
+  mkdir -p "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state"
+  chmod 700 "$REPO_ROOT/artifacts" "$REPO_ROOT/artifacts/xerj-home" "$REPO_ROOT/artifacts/xerj-autoindex-state"
   HOME="$REPO_ROOT/artifacts/xerj-home" \
     XERJ_DISABLE_FEEDBACK=true \
     XERJ_NO_AUTOSTART=1 \

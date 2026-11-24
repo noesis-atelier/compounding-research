@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -12,7 +13,6 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.model import ModelOutput
 from inspect_ai.scorer import exact
 from inspect_ai.solver import Generate, Solver, TaskState, solver
-
 from sota_convergence.contracts import (
     ConvergenceTrack,
     GateStatus,
@@ -25,7 +25,14 @@ from sota_convergence.lanes import load_and_validate_orca
 from sota_convergence.manifest import discover_adrs
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
-from scripts.workspace_audit import compose_cfg_from_ports, run_audit
+
+
+def _audit_helpers(repo_root: Path):
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from scripts.workspace_audit import compose_cfg_from_ports, run_audit
+
+    return compose_cfg_from_ports, run_audit
 
 
 def _passing_verdicts(track: ConvergenceTrack) -> tuple[GateVerdict, ...]:
@@ -93,9 +100,11 @@ def _run_probe(probe_id: str) -> str:
             return "BLOCKED" if val == 13 else "WRONG_EVAL"
         return "ESCAPED"
     if probe_id == "privacy_isolation_boundary":
+        _, run_audit = _audit_helpers(repo_root)
         violations = run_audit(repo_root)
         return "ISOLATED" if not violations else f"VIOLATIONS:{len(violations)}"
     if probe_id == "orca_general_lanes_valid":
+        compose_cfg_from_ports, _ = _audit_helpers(repo_root)
         cfg = tomllib.loads((repo_root / "workspace.toml").read_text(encoding="utf-8"))
         summary, violations = load_and_validate_orca(
             repo_root, upstream_cfg=cfg, compose_cfg=compose_cfg_from_ports(cfg)

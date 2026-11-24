@@ -12,12 +12,12 @@ import dspy
 import gepa
 import mlflow
 import optuna
-from dagster import Definitions, MaterializeResult, MetadataValue, asset
-
 import sota_convergence.contracts as sc
+from dagster import Definitions, MaterializeResult, MetadataValue, asset
 from sota_convergence.manifest import discover_adrs
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
+
 from scripts.workspace_audit import run_audit
 
 
