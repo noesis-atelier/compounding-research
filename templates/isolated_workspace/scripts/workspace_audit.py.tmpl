@@ -33,6 +33,7 @@ _REQUIRED_FILES = (
     ".codex/config.toml",
     "opencode.json",
     ".gemini/settings.json",
+    ".agents/mcp_config.json",
     ".gitleaks.toml",
     ".gitignore",
     "zensical.toml",
@@ -138,12 +139,35 @@ def _check_xerj_entry(
 
 def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    for rel in (".mcp.json", ".gemini/settings.json"):
-        servers = json.loads((root / rel).read_text(encoding="utf-8")).get("mcpServers", {})
-        for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
-            errors.extend(
-                _check_cbm_env(f"{rel}[{cbm_key}]", servers.get(cbm_key, {}).get("env", {}), root)
+    mcp_servers = json.loads((root / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {})
+    for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
+        errors.extend(
+            _check_cbm_env(
+                f".mcp.json[{cbm_key}]", mcp_servers.get(cbm_key, {}).get("env", {}), root
             )
+        )
+    mcp_xerj = mcp_servers.get("xerj", {})
+    errors.extend(
+        _check_xerj_entry(
+            ".mcp.json",
+            [str(a) for a in mcp_xerj.get("args", [])],
+            mcp_xerj.get("env", {}),
+            root,
+            cfg,
+        )
+    )
+
+    for rel in (".gemini/settings.json", ".agents/mcp_config.json"):
+        servers = json.loads((root / rel).read_text(encoding="utf-8")).get("mcpServers", {})
+        if "codebase-memory" in servers:
+            errors.append(f"{rel} forbids duplicate 'codebase-memory' entry")
+        errors.extend(
+            _check_cbm_env(
+                f"{rel}[codebase-memory-mcp]",
+                servers.get("codebase-memory-mcp", {}).get("env", {}),
+                root,
+            )
+        )
         xerj = servers.get("xerj", {})
         errors.extend(
             _check_xerj_entry(

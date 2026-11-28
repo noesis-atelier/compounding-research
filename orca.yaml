@@ -5,7 +5,10 @@ topology:
   docker_compose: docker/compose.convergence.yml
   mac_host_script: scripts/convergence_host.sh
 upstream_skills_lock: UPSTREAM_SKILLS_LOCK.json
+setupAgentStartupPolicy: wait-for-setup
 scripts:
+  setup: uv sync --locked && uv run python scripts/seal_manifest.py --check && uv run python scripts/convergence_audit.py
+  archive: test -f .git && rm -rf .venv .ruff_cache .pytest_cache .hypothesis site || true
   host: bash scripts/convergence_host.sh
   check: bash scripts/check.sh
   seal: uv run python scripts/seal_manifest.py --check
@@ -30,12 +33,6 @@ agents:
   antigravity:
     harness: antigravity
     role: architecture-ui-reviewer
-  dsh:
-    harness: deepseek-harness
-    role: long-context-audit
-  omp:
-    harness: oh-my-pi
-    role: effort-scaled-worker
 runtime_resilience:
   cross_vendor_failover: true
   circuit_breaker:

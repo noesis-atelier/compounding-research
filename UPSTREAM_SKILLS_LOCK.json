@@ -1,6 +1,6 @@
 {
   "schema": "tier0.upstream-skills-lock.v1",
-  "generated_at_utc": "2026-11-21T15:13:03.185592Z",
+  "generated_at_utc": "2026-11-26T20:05:00Z",
   "policy": "UPSTREAM_FIRST_ZERO_OVERLAP_SKILLS",
   "skills_count": 19,
   "skills": [
@@ -8,7 +8,7 @@
       "skill": "backtest-expert",
       "origin": "UPSTREAM_VERBATIM",
       "upstream_repo": "https://github.com/tradermonty/claude-trading-skills",
-      "commit_sha": "901985468f4dd4a9c45f460345b7df1991302b24",
+      "commit_sha": "4080042a7863f5eeb48aabeaf60bd547efb99949",
       "license": "MIT",
       "source_rel_path": "skills/backtest-expert/SKILL.md",
       "keywords": [
@@ -315,7 +315,7 @@
         "tearsheet",
         "duckdb"
       ],
-      "skill_sha256": "8837f51e0a0e268ae85c04cfd1f69675db0352fe6af95b18b3b37715b8ce3f28"
+      "skill_sha256": "bd06ce1103ef542431a9ce3c84ee49cbf561514abc09471e49168b4c7ed61b46"
     },
     {
       "skill": "verification-before-completion",
@@ -335,5 +335,5 @@
       "skill_sha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
     }
   ],
-  "lock_sha256": "211a268c9a4515ba56e63381eea4d7991c086e2e15067b29cd40725dad660049"
+  "lock_sha256": "56be9f60d77d2786490703b3d6e8c6b61513007a599d276ca7e2504614255b31"
 }

@@ -11,7 +11,8 @@ Every runtime picks up its project-scoped configuration inside this lab automati
 | **Claude Code** | `.mcp.json` | `cbm_mcp.sh` (`CBM_ALLOWED_ROOT={{WORKSPACE_ROOT}}`) + `xerj :{{XERJ_PORT}}` |
 | **Codex CLI** | `.codex/config.toml` | `cbm_mcp.sh` + `xerj :{{XERJ_PORT}}` (`nautilus-engine`/`edgartools` disabled) |
 | **OpenCode** | `opencode.json` | `cbm_mcp.sh` + `xerj :{{XERJ_PORT}}` + deny permissions on sibling repos & `:9200` |
-| **Antigravity / Gemini** | `.gemini/settings.json` | `cbm_mcp.sh` + `xerj :{{XERJ_PORT}}` |
+| **Antigravity (`agy`)** | `.agents/mcp_config.json` | `cbm_mcp.sh` (`codebase-memory-mcp`) + `xerj :{{XERJ_PORT}}` |
+| **Gemini CLI** | `.gemini/settings.json` | `cbm_mcp.sh` (`codebase-memory-mcp`) + `xerj :{{XERJ_PORT}}` |
 
 ## One-Lead Multi-Lane Launch (`make launch-lanes`)
 

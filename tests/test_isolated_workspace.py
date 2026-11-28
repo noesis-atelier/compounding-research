@@ -129,10 +129,18 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
             ".codex/config.toml",
             "opencode.json",
             ".gemini/settings.json",
+            ".agents/mcp_config.json",
             "scripts/env.sh",
             "scripts/launch_lanes.sh",
         ):
             assert (dest / rel).is_file(), f"Missing {rel}"
+
+        for rel in (".gemini/settings.json", ".agents/mcp_config.json"):
+            servers = json.loads((dest / rel).read_text("utf-8"))["mcpServers"]
+            assert "codebase-memory" not in servers
+            assert Path(servers["codebase-memory-mcp"]["env"]["CBM_ALLOWED_ROOT"]).resolve() == (
+                dest.resolve()
+            )
 
         cfg = tomllib.loads((dest / "workspace.toml").read_text("utf-8"))
         audit_spec = importlib.util.spec_from_file_location(

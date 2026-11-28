@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "codebase-memory-mcp": {
+      "command": "{{WORKSPACE_ROOT}}/scripts/cbm_mcp.sh",
+      "args": [],
+      "env": {
+        "CBM_CACHE_DIR": "{{WORKSPACE_ROOT}}/artifacts/cbm-cache",
+        "CBM_RUNTIME_DIR": "{{CBM_RUNTIME_DIR}}",
+        "CBM_ALLOWED_ROOT": "{{WORKSPACE_ROOT}}"
+      }
+    },
+    "xerj": {
+      "command": "{{XERJ_BIN}}",
+      "args": [
+        "mcp",
+        "--url",
+        "http://127.0.0.1:{{XERJ_PORT}}",
+        "--no-autostart",
+        "--disable-feedback"
+      ],
+      "env": {
+        "HOME": "{{WORKSPACE_ROOT}}/artifacts/xerj-home",
+        "XERJ_URL": "http://127.0.0.1:{{XERJ_PORT}}",
+        "XERJ_NO_AUTOSTART": "1",
+        "XERJ_DISABLE_FEEDBACK": "true"
+      }
+    }
+  }
+}

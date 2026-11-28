@@ -152,14 +152,20 @@ def test_dagster_assets_and_inspect_eval(
 def test_pre_push_hook_and_multi_runtime_isolation() -> None:
     mcp_cfg = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
     gem_cfg = json.loads((ROOT / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    agy_cfg = json.loads((ROOT / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
     oc_cfg = json.loads((ROOT / "opencode.json").read_text(encoding="utf-8"))
     codex_cfg = tomllib.loads((ROOT / ".codex" / "config.toml").read_text(encoding="utf-8"))
 
     assert os.access(ROOT / ".git" / "hooks" / "pre-push", os.X_OK)
     proc = subprocess.run([str(ROOT / ".git" / "hooks" / "pre-push")], capture_output=True)
     assert proc.returncode != 0
-    for cfg_servers in (mcp_cfg["mcpServers"], gem_cfg["mcpServers"]):
-        allowed_root = Path(cfg_servers["codebase-memory"]["env"]["CBM_ALLOWED_ROOT"])
+    assert (
+        Path(mcp_cfg["mcpServers"]["codebase-memory"]["env"]["CBM_ALLOWED_ROOT"]).resolve()
+        == ROOT.resolve()
+    )
+    for cfg_servers in (gem_cfg["mcpServers"], agy_cfg["mcpServers"]):
+        assert "codebase-memory" not in cfg_servers
+        allowed_root = Path(cfg_servers["codebase-memory-mcp"]["env"]["CBM_ALLOWED_ROOT"])
         assert allowed_root.resolve() == ROOT.resolve()
     assert oc_cfg["mcp"]["nautilus-engine"]["enabled"] is False
     assert codex_cfg["mcp_servers"]["nautilus-engine"]["enabled"] is False
