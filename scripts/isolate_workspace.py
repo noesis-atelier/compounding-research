@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -225,7 +226,7 @@ def provision_workspace(
     dest_real = _mkdir700(dest).resolve()
 
     hash8 = hashlib.sha256(str(dest_real).encode("utf-8")).hexdigest()[:8]
-    cbm_rt = str(_mkdir700(Path("/", "tmp", f"cbm-{slug[:10]}-{hash8}")))
+    cbm_rt = str(_mkdir700(Path(tempfile.gettempdir()) / f"cbm-{slug[:10]}-{hash8}"))
     meta = {
         "slug": slug,
         "title": title,

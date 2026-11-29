@@ -21,7 +21,7 @@ if [ -z "$TMP_DIR" ] || [ ! -d "$TMP_DIR" ]; then
   echo "[ERROR] No writable temporary directory available (checked TMPDIR=${TMPDIR:-<unset>}, DARWIN_USER_TEMP_DIR=${DARWIN_TMP_DIR:-<unset>}, /tmp, /var/tmp)" >&2
   exit 1
 fi
-trap 'rm -rf "$TMP_DIR"' EXIT
+trap 'chmod -R u+w "$TMP_DIR" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
 
 export TMPDIR="$TMP_DIR"
 export TEMP="$TMP_DIR"
@@ -248,14 +248,116 @@ if [ "$OSV_RC" -gt 1 ]; then
   echo "[ERROR] osv-scanner runtime failure (rc=$OSV_RC)" >&2
   exit "$OSV_RC"
 fi
-"${UV_RUN[@]}" python - "$TMP_DIR/osv.json" "$OSV_RC" <<'PY'
+"${UV_RUN[@]}" python - "$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock" <<'PY'
 import json
 import math
+import re
 import sys
+import tomllib
 
 # Explicitly documented upstream-unfixed advisories with missing/unknown CVSS score:
 # Format: {(pkg_name, pkg_version, vuln_id): "justification"}
 DOCUMENTED_UNFIXED_UNKNOWN: dict[tuple[str, str, str], str] = {}
+
+
+def _pep503(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+if len(sys.argv) == 4:
+    print(
+        "[SBOM FAIL] Both CycloneDX SBOM JSON and uv.lock paths are required for parity check",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+if len(sys.argv) >= 5:
+    sbom_path, lock_path = sys.argv[3], sys.argv[4]
+    try:
+        with open(lock_path, "rb") as lock_fh:
+            lock_data = tomllib.load(lock_fh)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        print(f"[SBOM FAIL] Malformed or unreadable uv.lock: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+    lock_entries = lock_data.get("package") if isinstance(lock_data, dict) else None
+    if not isinstance(lock_entries, list) or not lock_entries:
+        print(
+            "[SBOM FAIL] Malformed or empty uv.lock: expected non-empty [[package]] list",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+    lock_pkgs: set[tuple[str, str]] = set()
+    for pkg in lock_entries:
+        if (
+            not isinstance(pkg, dict)
+            or not isinstance(pkg.get("name"), str)
+            or not pkg["name"].strip()
+            or not isinstance(pkg.get("version"), str)
+            or not pkg["version"].strip()
+        ):
+            print(
+                f"[SBOM FAIL] Malformed uv.lock package entry: {pkg!r}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        lock_pkgs.add((_pep503(pkg["name"]), pkg["version"].strip()))
+
+    try:
+        with open(sbom_path, encoding="utf-8") as sbom_fh:
+            sbom_data = json.load(sbom_fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[SBOM FAIL] Malformed or unreadable CycloneDX SBOM JSON: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+    components = sbom_data.get("components") if isinstance(sbom_data, dict) else None
+    if not isinstance(components, list):
+        print(
+            "[SBOM FAIL] Malformed CycloneDX SBOM JSON: expected top-level list 'components'",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+    sbom_libs: set[tuple[str, str]] = set()
+    for comp in components:
+        if not isinstance(comp, dict):
+            print(f"[SBOM FAIL] Malformed SBOM component entry: {comp!r}", file=sys.stderr)
+            raise SystemExit(1)
+        if comp.get("type") != "library":
+            continue
+        cname = comp.get("name")
+        cver = comp.get("version")
+        if (
+            not isinstance(cname, str)
+            or not cname.strip()
+            or not isinstance(cver, str)
+            or not cver.strip()
+        ):
+            print(
+                f"[SBOM FAIL] Malformed SBOM library component (missing name/version): {comp!r}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        sbom_libs.add((_pep503(cname), cver.strip()))
+
+    missing_pkgs = sorted(lock_pkgs - sbom_libs)
+    extra_pkgs = sorted(sbom_libs - lock_pkgs)
+    if missing_pkgs or extra_pkgs:
+        print(
+            f"[SBOM FAIL] uv.lock vs Syft CycloneDX SBOM parity mismatch "
+            f"(lock={len(lock_pkgs)} sbom_libraries={len(sbom_libs)} "
+            f"missing={len(missing_pkgs)} extra={len(extra_pkgs)})",
+            file=sys.stderr,
+        )
+        for name, ver in missing_pkgs[:10]:
+            print(f"  - MISSING_IN_SBOM: {name}=={ver}", file=sys.stderr)
+        for name, ver in extra_pkgs[:10]:
+            print(f"  - EXTRA_IN_SBOM: {name}=={ver}", file=sys.stderr)
+        raise SystemExit(1)
+    print(
+        f"[SBOM OK] uv.lock={len(lock_pkgs)} sbom_libraries={len(sbom_libs)} missing=0 extra=0"
+    )
 
 try:
     osv_rc = int(sys.argv[2]) if len(sys.argv) > 2 else 1

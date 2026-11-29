@@ -9,6 +9,8 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -125,7 +127,9 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         cbm_env = mcp_cfg["mcpServers"]["codebase-memory-mcp"]["env"]
         xerj_env = mcp_cfg["mcpServers"]["xerj"]["env"]
         assert Path(cbm_env["CBM_ALLOWED_ROOT"]).resolve() == dest.resolve()
-        assert cbm_env["CBM_RUNTIME_DIR"].startswith(f"{Path('/', 'tmp')}/cbm-")
+        cbm_rt_path = Path(cbm_env["CBM_RUNTIME_DIR"])
+        assert cbm_rt_path.parent.resolve() == Path(tempfile.gettempdir()).resolve()
+        assert cbm_rt_path.name.startswith("cbm-")
         assert xerj_env["XERJ_URL"] == f"http://127.0.0.1:{9200 + 450}"
         assert xerj_env["XERJ_NO_AUTOSTART"] == "1"
         assert xerj_env["XERJ_DISABLE_FEEDBACK"] == "true"
@@ -250,3 +254,104 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
         if cbm_rt and Path(cbm_rt).exists():
             shutil.rmtree(cbm_rt, ignore_errors=True)
+
+
+def test_provision_workspace_respects_custom_tmpdir_and_never_touches_root_tmp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    custom_tmp = tmp_path / "sandbox-tmpdir"
+    custom_tmp.mkdir()
+    dest = tmp_path / "private-research" / "tmpdir-lab"
+
+    # Compute the legacy /tmp path to ensure it is never created under custom TMPDIR
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.mkdir()
+    dest_real = dest.resolve()
+    hash8 = hashlib.sha256(str(dest_real).encode("utf-8")).hexdigest()[:8]
+    forbidden_root_tmp = Path("/", "tmp", f"cbm-tmpdir-lab-{hash8}")
+    assert not forbidden_root_tmp.exists()
+
+    # 1. In-process verification with TMPDIR + cleared tempfile.tempdir cache
+    monkeypatch.setenv("TMPDIR", str(custom_tmp))
+    monkeypatch.setenv("TEMP", str(custom_tmp))
+    monkeypatch.setenv("TMP", str(custom_tmp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    sub_dest = tmp_path / "private-research" / "cli-tmpdir-lab"
+    try:
+        info = provision_workspace(
+            slug="tmpdir-lab",
+            offset=460,
+            title="Tmpdir Lab",
+            focus="Verify Seatbelt TMPDIR containment.",
+            initial_topic="tmpdir-baseline",
+            cluster="isolated-cluster",
+            dest=dest,
+            sync_env=False,
+            init_git=False,
+            register_orca=False,
+        )
+        cbm_rt = Path(info["cbm_runtime_dir"])
+        assert cbm_rt.is_dir()
+        assert (cbm_rt.stat().st_mode & 0o777) == 0o700
+        assert cbm_rt.parent.resolve() == custom_tmp.resolve()
+        assert cbm_rt.name == f"cbm-tmpdir-lab-{hash8}"
+        assert not forbidden_root_tmp.exists()
+
+        for rel in (".mcp.json", ".gemini/settings.json", ".agents/mcp_config.json"):
+            servers = json.loads((dest / rel).read_text(encoding="utf-8"))["mcpServers"]
+            rt = Path(servers["codebase-memory-mcp"]["env"]["CBM_RUNTIME_DIR"])
+            assert rt.resolve() == cbm_rt.resolve()
+
+        audit_spec = importlib.util.spec_from_file_location(
+            "isolated_audit_tmpdir", dest / "scripts" / "workspace_audit.py"
+        )
+        assert audit_spec is not None and audit_spec.loader is not None
+        audit_mod = importlib.util.module_from_spec(audit_spec)
+        audit_spec.loader.exec_module(audit_mod)
+        assert audit_mod.run_audit(dest) == []
+
+        # 2. Fresh-process CLI verification with custom TMPDIR (no monkeypatching)
+        sub_tmp = tmp_path / "cli-tmpdir"
+        sub_tmp.mkdir()
+        env = {
+            **os.environ,
+            "TMPDIR": str(sub_tmp),
+            "TEMP": str(sub_tmp),
+            "TMP": str(sub_tmp),
+        }
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "isolate_workspace.py"),
+                "--slug",
+                "cli-tmpdir-lab",
+                "--offset",
+                "461",
+                "--dest",
+                str(sub_dest),
+                "--no-sync",
+                "--no-init-git",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        cli_info = json.loads(proc.stdout)
+        cli_rt = Path(cli_info["cbm_runtime_dir"])
+        assert cli_rt.is_dir()
+        assert cli_rt.parent.resolve() == sub_tmp.resolve()
+        cli_hash8 = hashlib.sha256(str(sub_dest.resolve()).encode("utf-8")).hexdigest()[:8]
+        assert not Path("/", "tmp", f"cbm-cli-tmpdir-{cli_hash8}").exists()
+    finally:
+        for tree in (dest, sub_dest):
+            if tree.exists():
+                for current, dirs, files in os.walk(tree):
+                    cur = Path(current)
+                    cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+                    for name in (*dirs, *files):
+                        item = cur / name
+                        if not item.is_symlink():
+                            item.chmod(item.stat().st_mode | stat.S_IWUSR)

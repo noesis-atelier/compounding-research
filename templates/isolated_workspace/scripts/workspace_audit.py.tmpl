@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -107,14 +108,23 @@ def _check_privacy_fs_and_git(root: Path) -> list[str]:
 def _check_cbm_env(label: str, cbm_env: dict[str, Any], root: Path) -> list[str]:
     errors: list[str] = []
     root_real = str(root.resolve())
-    tmp_root = str(Path("/", "tmp"))
     allowed = str(cbm_env.get("CBM_ALLOWED_ROOT", ""))
     if not allowed or Path(allowed).resolve() != root.resolve():
         errors.append(f"{label} CBM_ALLOWED_ROOT must equal workspace root")
     if not str(cbm_env.get("CBM_CACHE_DIR", "")).startswith(root_real):
         errors.append(f"{label} CBM_CACHE_DIR must stay inside workspace")
     cbm_rt = str(cbm_env.get("CBM_RUNTIME_DIR", ""))
-    if not cbm_rt.startswith(f"{tmp_root}/cbm-") or len(cbm_rt) > 64:
+    cbm_rt_path = Path(cbm_rt) if cbm_rt else None
+    allowed_tmp_roots = {
+        Path("/", "tmp").resolve(),
+        Path(tempfile.gettempdir()).resolve(),
+    }
+    if (
+        cbm_rt_path is None
+        or not cbm_rt_path.is_absolute()
+        or not cbm_rt_path.name.startswith("cbm-")
+        or cbm_rt_path.parent.resolve() not in allowed_tmp_roots
+    ):
         errors.append(f"{label} CBM_RUNTIME_DIR invalid: {cbm_rt}")
     return errors
 

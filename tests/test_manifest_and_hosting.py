@@ -1729,3 +1729,109 @@ def test_check_sh_final_banner_reports_exact_pytest_summary_counts(tmp_path: Pat
         check=False,
     )
     assert empty_res.returncode != 0, "Missing pytest summary must fail closed"
+
+
+def test_gate13_syft_sbom_vs_uv_lock_exact_parity_fails_closed(tmp_path: Path) -> None:
+    check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
+    assert (
+        '"$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock"' in check_text
+    ), "scripts/check.sh Gate 13 must pass both sbom.cdx.json and uv.lock to verifier"
+
+    m = re.search(r"<<'PY'\n(.*?)\nPY\n", check_text, flags=re.DOTALL)
+    assert m is not None, "Embedded Gate 13 Python verifier not found in scripts/check.sh"
+    verifier_py = tmp_path / "gate13_verifier.py"
+    verifier_py.write_text(m.group(1), encoding="utf-8")
+
+    osv_clean = tmp_path / "osv_clean.json"
+    osv_clean.write_text(json.dumps({"results": []}), encoding="utf-8")
+
+    uv_lock = tmp_path / "uv.lock"
+    uv_lock.write_text(
+        "version = 1\n\n"
+        '[[package]]\nname = "Demo_Pkg.Core"\nversion = "1.2.3"\n\n'
+        '[[package]]\nname = "alpha-lib"\nversion = "2.0.0"\n',
+        encoding="utf-8",
+    )
+
+    def _run_sbom(name: str, sbom_payload: object) -> subprocess.CompletedProcess[str]:
+        sbom_json = tmp_path / f"{name}.cdx.json"
+        sbom_json.write_text(json.dumps(sbom_payload), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(verifier_py), str(osv_clean), "0", str(sbom_json), str(uv_lock)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. Exact parity (with PEP 503 name normalization + non-library file component ignored)
+    ok_res = _run_sbom(
+        "exact_parity",
+        {
+            "components": [
+                {"type": "file", "name": "/uv.lock"},
+                {"type": "library", "name": "demo-pkg-core", "version": "1.2.3"},
+                {"type": "library", "name": "ALPHA_LIB", "version": "2.0.0"},
+            ]
+        },
+    )
+    assert ok_res.returncode == 0, ok_res.stderr
+    assert "[SBOM OK] uv.lock=2 sbom_libraries=2 missing=0 extra=0" in ok_res.stdout
+
+    # 2. Missing library in SBOM must fail closed (rc=1)
+    missing_res = _run_sbom(
+        "missing_lib",
+        {"components": [{"type": "library", "name": "demo-pkg-core", "version": "1.2.3"}]},
+    )
+    assert missing_res.returncode == 1, missing_res.stdout
+    assert "[SBOM FAIL]" in missing_res.stderr
+    assert "MISSING_IN_SBOM: alpha-lib==2.0.0" in missing_res.stderr
+
+    # 3. Extra library in SBOM must fail closed (rc=1)
+    extra_res = _run_sbom(
+        "extra_lib",
+        {
+            "components": [
+                {"type": "library", "name": "demo-pkg-core", "version": "1.2.3"},
+                {"type": "library", "name": "alpha-lib", "version": "2.0.0"},
+                {"type": "library", "name": "rogue-pkg", "version": "9.9.9"},
+            ]
+        },
+    )
+    assert extra_res.returncode == 1, extra_res.stdout
+    assert "[SBOM FAIL]" in extra_res.stderr
+    assert "EXTRA_IN_SBOM: rogue-pkg==9.9.9" in extra_res.stderr
+
+    # 4. Version drift must fail closed (rc=1)
+    drift_res = _run_sbom(
+        "version_drift",
+        {
+            "components": [
+                {"type": "library", "name": "demo-pkg-core", "version": "1.2.3"},
+                {"type": "library", "name": "alpha-lib", "version": "2.0.1"},
+            ]
+        },
+    )
+    assert drift_res.returncode == 1, drift_res.stdout
+    assert "[SBOM FAIL]" in drift_res.stderr
+    assert "MISSING_IN_SBOM: alpha-lib==2.0.0" in drift_res.stderr
+    assert "EXTRA_IN_SBOM: alpha-lib==2.0.1" in drift_res.stderr
+
+    # 5. Missing components list or missing lockfile arg fails closed (rc=1)
+    malformed_res = _run_sbom("malformed", {"components": None})
+    assert malformed_res.returncode == 1
+    assert "[SBOM FAIL]" in malformed_res.stderr
+
+    missing_arg_res = subprocess.run(
+        [
+            sys.executable,
+            str(verifier_py),
+            str(osv_clean),
+            "0",
+            str(tmp_path / "exact_parity.cdx.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing_arg_res.returncode == 1
+    assert "[SBOM FAIL]" in missing_arg_res.stderr
