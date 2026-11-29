@@ -19,8 +19,8 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | **P3** | `zensical` | [zensical/zensical](https://github.com/zensical/zensical) | MIT | Strict static docs portal (`v0.1.4`, `:8010`) hosting bounded MADR 4.0 ADRs, Atlas & tracks |
 | **P3** | `codebase-memory-mcp` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | MIT | Persistent AST/call-graph code intelligence MCP (`v0.12.1`) |
 | **P3** | `mcp` | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) | MIT | Official Model Context Protocol Python SDK (`FastMCP` direct stdio transport) |
-| **P4** | `nautilus_trader` | [nautechsystems/nautilus_trader](https://github.com/nautechsystems/nautilus_trader) | LGPL-3.0-or-later | Single-engine `Sim == Paper == Live` trading parity (delegated to `tier0-quant`) |
-| **P4** | `hftbacktest` | [nkaz001/hftbacktest](https://github.com/nkaz001/hftbacktest) | MIT | Vectorized Rust L1/L2 queue-modeling replay (delegated to `tier0-quant`) |
+| **P4** | `nautilus_trader` | [nautechsystems/nautilus_trader](https://github.com/nautechsystems/nautilus_trader) | LGPL-3.0-or-later | Single-engine `Sim == Paper == Live` trading parity (delegated to active public successor `noesis`; archived baseline `tier0-quant`) |
+| **P4** | `hftbacktest` | [nkaz001/hftbacktest](https://github.com/nkaz001/hftbacktest) | MIT | Vectorized Rust L1/L2 queue-modeling replay (delegated to active public successor `noesis`; archived baseline `tier0-quant`) |
 | **P4** | `polars` | [pola-rs/polars](https://github.com/pola-rs/polars) | MIT | Zero-copy Arrow columnar ETL & PIT feature tables |
 | **P4** | `duckdb` | [duckdb/duckdb](https://github.com/duckdb/duckdb) | MIT | Embedded analytical SQL engine for pre-wall Parquet & ledger queries |
 | **P5** | `inspect-ai` | [UKGovernmentBEIS/inspect_ai](https://github.com/UKGovernmentBEIS/inspect_ai) | MIT | Task-based safety/governance evaluation framework (`v0.3.292`) & `Inspect View` (`:7575`) |
@@ -68,11 +68,11 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | Project / Pattern | Reason Refused | Safe Alternative Used |
 | :--- | :--- | :--- |
 | `microsoft/RD-Agent` | Executes LLM-generated code on host shell without air-gap or DSR/PBO gate | Extract search concepts only; run `SkyDiscover`/`ShinkaEvolve` inside `evolution-sandbox` (`network_mode: none`) + `pydantic-monty` |
-| `AI4Finance-Foundation/FinRL` / `FinGPT` | RL toy gyms fail 2x NBBO costs and lack pre-wall CPCV/DSR falsification | Delegate trading evaluation strictly to `tier0-quant` (`NautilusTrader v2` + `hftbacktest`) |
+| `AI4Finance-Foundation/FinRL` / `FinGPT` | RL toy gyms fail 2x NBBO costs and lack pre-wall CPCV/DSR falsification | Delegate trading evaluation strictly to `noesis` (archived baseline `tier0-quant`; `NautilusTrader v2` + `hftbacktest`) |
 | `CrewAI` / conversational `AutoGen` / `deepeval` | Unbounded token-burning chat loops or overlapping eval harnesses | Deterministic `Dagster` assets + `Orca` lanes + `Inspect AI` / `Harbor` / `Promptfoo` |
 | `wandb` / `clearml` / `neptune` / `prefect` | Cloud/overlapping experiment trackers or orchestrators duplicating `MLflow 3` & `Dagster` | Self-hosted loopback `MLflow 3` (`:5000` / `:5050`) + `Dagster` (`:3000`) |
 | `streamlit` / `dash` / `gradio` / custom `FastAPI` / `Flask` / `Starlette` UI | Hand-written or overlapping web UI servers | Official `Marimo` (`:2718`), `Zensical` (`:8010`), `Grafana` (`:3001`), `Optuna` (`:8080`), `Inspect View` (`:7575`) |
-| `yfinance` / `backtrader` / `vectorbt` / `zipline` / `mlfinlab` / `pypfopt` / `riskfolio-lib` | Non-PIT retail data, duplicated backtest loops, or unpinned portfolio overlaps | `tier0-quant` pre-wall Parquet lake + `NautilusTrader v2` + `skfolio` + `ml4t-diagnostic` |
+| `yfinance` / `backtrader` / `vectorbt` / `zipline` / `mlfinlab` / `pypfopt` / `riskfolio-lib` | Non-PIT retail data, duplicated backtest loops, or unpinned portfolio overlaps | `noesis` / archived `tier0-quant` pre-wall Parquet lake + `NautilusTrader v2` + `skfolio` + `ml4t-diagnostic` |
 | `poetry` / `pipenv` / `conda` / `pip-tools` | Overlapping Python environment/package managers | Single deterministic `astral-sh/uv` resolver & `uv.lock` |
 | `claude-squad` / `Archon` | Overlapping multi-agent worktree managers | Official `stablyai/orca` lane & worktree orchestrator (`orca.yaml` + `convergence-lanes.yaml`) |
 | `black` / `isort` / `flake8` / `bandit` / `mypy` / `pyright` | Slow overlapping formatters, linters, and type checkers | `astral-sh/ruff` (incl. Bandit `S` + import sorting) + `astral-sh/ty` + `ast-grep` |

@@ -798,6 +798,10 @@ def test_ast_rules_catch_live_ports_and_p1_overlaps(tmp_path: Path) -> None:
         "neg_14001.py": f'p = "1{p4001}"\n',
         "neg_test_4001.py": f'p = "test_{p4001}"\n',
         "neg_v4001.py": f'p = "v{p4001}"\n',
+        "retiring_sonnet.py": f'm = "{"son" + "net-4.6"}"\n',
+        "retiring_argon.py": f'm = "{"arg" + "on-high"}"\n',
+        "wildcard_bind.py": f'sock.bind(("{"0.0." + "0.0"}", 8080))\n',
+        "neg_frontier.py": 'm = "gemini-4-neon-xhigh"\nsock.bind(("127.0.0.1", 8080))\n',
     }
     for name, content in probes.items():
         (tmp_path / name).write_text(content, encoding="utf-8")
@@ -838,6 +842,9 @@ def test_ast_rules_catch_live_ports_and_p1_overlaps(tmp_path: Path) -> None:
         "imp_autogen_ext.py",
     ):
         assert findings.get(imp_file) == "no-banned-overlap-library-import", imp_file
+    for ret_file in ("retiring_sonnet.py", "retiring_argon.py"):
+        assert findings.get(ret_file) == "no-retiring-nov30-models-python", ret_file
+    assert findings.get("wildcard_bind.py") == "no-wildcard-mcp-bridge-bind-python"
     for neg_file in (
         "neg_rich.py",
         "neg_paper.py",
@@ -845,6 +852,7 @@ def test_ast_rules_catch_live_ports_and_p1_overlaps(tmp_path: Path) -> None:
         "neg_14001.py",
         "neg_test_4001.py",
         "neg_v4001.py",
+        "neg_frontier.py",
     ):
         assert neg_file not in findings, neg_file
 

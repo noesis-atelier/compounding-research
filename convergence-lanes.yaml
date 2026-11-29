@@ -9,7 +9,7 @@ federation:
   primary_host: Noesis
   mac_broker_ports: 0
   xerj_prefix: convergence
-  delegates_trading_to: tier0-quant
+  delegates_trading_to: noesis # active public Tier-0 successor (archived historical baseline: tier0-quant)
 agents:
   claude:
     model: claude-fable-5-2
@@ -175,7 +175,7 @@ lanes:
     handoff_gate: multi_trial_state_based_eval_pass
 
   - id: lane-3-trading-falsification
-    title: Quantitative Pre-Wall & 6-Gate Falsification Bridge (Delegates to tier0-quant)
+    title: Quantitative Pre-Wall & 6-Gate Falsification Bridge (Delegates to noesis; archived baseline tier0-quant)
     track: TRADING
     engine: nautilus_trader+hftbacktest+skfolio+ml4t-diagnostic+arch+statsmodels+doubleml+mapie+z3+crosshair
     consumes_from:
@@ -227,7 +227,7 @@ lanes:
         trigger: Activate scoringrules==0.12.0 (Apache-2.0) strictly proper CRPS/Brier/Log/Energy calibration gates per ADR-0006
       - framework: lballabio/QuantLib
         plane: P4
-        trigger: Activate QuantLib==1.44 (BSD-3-Clause) Dupire Local Vol, Heston, and FD American calibration inside tier0-quant per ADR-0007
+        trigger: Activate QuantLib==1.44 (BSD-3-Clause) Dupire Local Vol, Heston, and FD American calibration inside noesis (archived baseline tier0-quant) per ADR-0007
       - framework: marwinsteiner/pysvi
         plane: P4
         trigger: Activate svi-py==1.2.0 (MIT) SSVI/eSSVI static no-arbitrage surface calibration (calendar monotonicity + Durrleman g(k)>=0) per ADR-0007
@@ -236,7 +236,7 @@ lanes:
         trigger: Activate pyvolr==0.1.7 (MIT OR Apache-2.0) Rust/Rayon vectorized Black-Scholes IV and Greeks over OPRA chains per ADR-0007
       - framework: databento/databento-python
         plane: P4
-        trigger: Activate databento==0.91.0 (Apache-2.0) OPRA.PILLAR consolidated tcbbo/cmbp-1/definition pre-wall <= 2026-10-15 ingestion in tier0-quant per ADR-0007
+        trigger: Activate databento==0.91.0 (Apache-2.0) OPRA.PILLAR consolidated tcbbo/cmbp-1/definition pre-wall <= 2026-10-15 ingestion in noesis (archived baseline tier0-quant) per ADR-0007
     research_hosts:
       - dagster-webserver:3000
       - mlflow:5000

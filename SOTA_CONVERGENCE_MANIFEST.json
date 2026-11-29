@@ -19,7 +19,7 @@
       "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "6d722040a61ea650ab47a94eedf49769e5e7c233afce310da4dd21fa92d2b228",
       "ADR-0006-trading-research-incentives-and-proper-scoring.md": "c4090c8964a7d6e4f6aa19d647afa8d8200a8266032366dd0392c11f96d2c497",
       "ADR-0007-options-design-volatility-surface-and-greeks.md": "73f5eb217476148945ddfd581ce986780e0f0e6767175d5816113788d8325506",
-      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "900d4b589cbc2373e64a03e7d53a2d8f67129ed7c038a13c340bbe92f7ba3364"
+      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "d8a2d1463c9cc9ea1bdc4598c618ce3dc3cbdc1959669d473505898c2ea110fb"
     }
   },
   "budget": {
@@ -155,18 +155,18 @@
   },
   "inputs_sha256": {
     "atlas_md": "e74b9d1a4ed31e4894005160806c173b43eed7c6519e9dab31b3e4c3606b8617",
-    "convergence_lanes_yaml": "ac6220c0114f22804f228860365c326400f73d4e0ba21ff52724d88bcd80a7d5",
+    "convergence_lanes_yaml": "bbc5471f88fe802494cfc125dcb8627ea915db6e77c8e2345d6ed31b90bd3546",
     "dockerfiles_sha256": "40eb7150a3d423f463140e10569badda20cbfa922c5797014e4e23b3112a6c02",
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "pyproject_toml": "aad09543fc898003318c504ca0317a38090079c2c6150a236042b6321bfdb470",
     "src_sha256": "14d332f76683a5485791455e312432dbc0f370981130809c68bc19d4d4fec49b",
     "templates_sha256": "e637c00030a5329aebc7791aca9a6ff0695c7ef957f260cffb3912de690776b0",
     "upstream_map_toml": "226e14e174581bbd61d9f9602074336d3f4b1605354f1a472c46aaeef0b5ac99",
-    "upstream_md": "c9aa970d4bf40abd8592a06f97056badaf0ad8b00027e8d13157fb24e91e11ee",
+    "upstream_md": "7aee1a333b4b6483ee666be32f6122112b223b148485b00db3841f66f4745e00",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "a0b479e486d5ff9e880463e65da3df6a308aed9fc3874e4d2a100ad3807c3f79",
+  "manifest_sha256": "844bf8f2d33954387f2fb35994dee6061d534a3806a1d077577cae6eb912c3a0",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

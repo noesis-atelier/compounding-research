@@ -37,3 +37,86 @@ message: Hardcoded live Alpaca API endpoint (api.alpaca.markets) is forbidden; p
 rule:
   kind: string
   regex: '(?i)(?:^|["''/@\s,;])api\.alpaca\.markets(?:\.?$|[^A-Za-z0-9._-]|\.[/"'':?#\s])'
+---
+id: no-retiring-nov30-models-python
+language: python
+severity: error
+message: >-
+  Retiring 2026-11-30 model slug detected in Python string literal.
+  Migrate to post-Nov-30 frontier models (gemini-4-neon, gemini-4-carbon,
+  gemini-4-hydrogen, claude-opus-5-5, claude-sonnet-5-5, claude-fable-5-2, gpt-6.2-astra).
+ignores:
+  - tests/**
+  - rules/**
+  - site/**
+  - .git/**
+  - .venv/**
+  - .ruff_cache/**
+rule:
+  kind: string
+  regex: '(?i)\b(gemini[-_ ]?4[-_ ]?argon(?:[-_ ]?(?:low|medium|high|xhigh))?|argon[-_ ]?(?:low|medium|high|xhigh)|gemini[-_ ]?3[._-]8(?:[-_ ]?flash)?|gpt[-_ ]?oss[-_ ]?120b|(?:claude[-_ ]?)?(?:sonnet|opus)[-_ ]?4[._-]6|claude[-_ ]?4[._-]6)\b'
+---
+id: no-retiring-nov30-models-json
+language: json
+severity: error
+message: >-
+  Retiring 2026-11-30 model slug detected in JSON string literal.
+  Migrate to post-Nov-30 frontier models.
+ignores:
+  - tests/**
+  - rules/**
+  - site/**
+  - .git/**
+  - .venv/**
+  - .ruff_cache/**
+rule:
+  kind: string
+  regex: '(?i)\b(gemini[-_ ]?4[-_ ]?argon(?:[-_ ]?(?:low|medium|high|xhigh))?|argon[-_ ]?(?:low|medium|high|xhigh)|gemini[-_ ]?3[._-]8(?:[-_ ]?flash)?|gpt[-_ ]?oss[-_ ]?120b|(?:claude[-_ ]?)?(?:sonnet|opus)[-_ ]?4[._-]6|claude[-_ ]?4[._-]6)\b'
+---
+id: no-retiring-nov30-models-yaml
+language: yaml
+severity: error
+message: >-
+  Retiring 2026-11-30 model slug detected in YAML scalar.
+  Migrate to post-Nov-30 frontier models.
+ignores:
+  - tests/**
+  - rules/**
+  - site/**
+  - .git/**
+  - .venv/**
+  - .ruff_cache/**
+rule:
+  any:
+    - kind: string_scalar
+      regex: '(?i)\b(gemini[-_ ]?4[-_ ]?argon(?:[-_ ]?(?:low|medium|high|xhigh))?|argon[-_ ]?(?:low|medium|high|xhigh)|gemini[-_ ]?3[._-]8(?:[-_ ]?flash)?|gpt[-_ ]?oss[-_ ]?120b|(?:claude[-_ ]?)?(?:sonnet|opus)[-_ ]?4[._-]6|claude[-_ ]?4[._-]6)\b'
+    - kind: double_quote_scalar
+      regex: '(?i)\b(gemini[-_ ]?4[-_ ]?argon(?:[-_ ]?(?:low|medium|high|xhigh))?|argon[-_ ]?(?:low|medium|high|xhigh)|gemini[-_ ]?3[._-]8(?:[-_ ]?flash)?|gpt[-_ ]?oss[-_ ]?120b|(?:claude[-_ ]?)?(?:sonnet|opus)[-_ ]?4[._-]6|claude[-_ ]?4[._-]6)\b'
+    - kind: single_quote_scalar
+      regex: '(?i)\b(gemini[-_ ]?4[-_ ]?argon(?:[-_ ]?(?:low|medium|high|xhigh))?|argon[-_ ]?(?:low|medium|high|xhigh)|gemini[-_ ]?3[._-]8(?:[-_ ]?flash)?|gpt[-_ ]?oss[-_ ]?120b|(?:claude[-_ ]?)?(?:sonnet|opus)[-_ ]?4[._-]6|claude[-_ ]?4[._-]6)\b'
+    - kind: block_scalar
+      regex: '(?i)\b(gemini[-_ ]?4[-_ ]?argon(?:[-_ ]?(?:low|medium|high|xhigh))?|argon[-_ ]?(?:low|medium|high|xhigh)|gemini[-_ ]?3[._-]8(?:[-_ ]?flash)?|gpt[-_ ]?oss[-_ ]?120b|(?:claude[-_ ]?)?(?:sonnet|opus)[-_ ]?4[._-]6|claude[-_ ]?4[._-]6)\b'
+---
+id: no-wildcard-mcp-bridge-bind-python
+language: python
+severity: error
+message: >-
+  Unauthenticated wildcard network bind ('0.0.0.0') detected in Python server/socket code.
+  Bind local services and MCP bridges strictly to loopback ('127.0.0.1' or '::1') to prevent CVE-2026-59726.
+ignores:
+  - tests/**
+  - rules/**
+  - site/**
+  - .git/**
+  - .venv/**
+  - .ruff_cache/**
+rule:
+  any:
+    - pattern: $SOCK.bind(("0.0.0.0", $PORT))
+    - pattern: $SOCK.bind(('0.0.0.0', $PORT))
+    - pattern: HTTPServer(("0.0.0.0", $PORT), $$$ARGS)
+    - pattern: ThreadingHTTPServer(("0.0.0.0", $PORT), $$$ARGS)
+    - pattern: uvicorn.run($$$PRE, host="0.0.0.0", $$$POST)
+    - pattern: uvicorn.run($$$PRE, host='0.0.0.0', $$$POST)
+    - pattern: $APP.run($$$PRE, host="0.0.0.0", $$$POST)
+    - pattern: $APP.run($$$PRE, host='0.0.0.0', $$$POST)
