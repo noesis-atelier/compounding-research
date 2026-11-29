@@ -366,3 +366,120 @@ def test_adr0007_put_call_parity_and_2d_stress_tcbbo_drawdown_fuse() -> None:
             worst_grid_pnl_pct=stress["worst_pnl_pct"],
             pit_cutoff="2026-10-16",
         )
+
+
+def test_adr0006_crossval_proper_scoring_against_scoringrules() -> None:
+    sr = pytest.importorskip("scoringrules")
+    rng = np.random.default_rng(2026)
+
+    # Vectorized Gaussian CRPS cross-validation vs scoringrules.crps_normal
+    y_norm = rng.normal(0.002, 0.025, size=5_000)
+    mu_arr = rng.normal(0.0, 0.01, size=5_000)
+    sigma_arr = rng.uniform(0.005, 0.08, size=5_000)
+    ours_crps_vec = tri.gaussian_crps(y_norm, mu_arr, sigma_arr)
+    upstream_crps_vec = np.asarray(sr.crps_normal(y_norm, mu_arr, sigma_arr), dtype=float)
+    assert float(np.max(np.abs(ours_crps_vec - upstream_crps_vec))) <= 1e-10
+
+    # Scalar parameter broadcast Gaussian CRPS cross-validation
+    ours_crps_scalar = tri.gaussian_crps(y_norm, 0.001, 0.02)
+    upstream_crps_scalar = np.asarray(sr.crps_normal(y_norm, 0.001, 0.02), dtype=float)
+    assert float(np.max(np.abs(ours_crps_scalar - upstream_crps_scalar))) <= 1e-10
+
+    # Brier score cross-validation vs scoringrules.brier_score (obs, fct argument order)
+    probs = rng.uniform(0.01, 0.99, size=5_000)
+    outcomes = rng.binomial(1, probs).astype(float)
+    ours_brier = tri.brier_score(probs, outcomes)
+    upstream_brier = float(np.mean(np.asarray(sr.brier_score(outcomes, probs), dtype=float)))
+    assert abs(ours_brier - upstream_brier) <= 1e-10
+
+
+def test_adr0007_crossval_bs_price_and_greeks_against_quantlib() -> None:
+    ql = pytest.importorskip("QuantLib")
+    day_count = ql.Actual365Fixed()
+    calendar = ql.NullCalendar()
+    eval_date = ql.Date(15, 10, 2026)
+    ql.Settings.instance().evaluationDate = eval_date
+
+    grid: tuple[tuple[float, float, int, float, float, float], ...] = (
+        (100.0, 90.0, 45, 0.045, 0.015, 0.26),
+        (100.0, 100.0, 180, 0.045, 0.018, 0.24),
+        (100.0, 112.0, 365, 0.050, 0.020, 0.21),
+        (250.0, 240.0, 90, 0.035, 0.000, 0.32),
+    )
+    for opt_kind in ("call", "put"):
+        ql_type = ql.Option.Call if opt_kind == "call" else ql.Option.Put
+        for spot, strike, days, rate, div_yield, vol in grid:
+            maturity = days / 365.0
+            option = ql.VanillaOption(
+                ql.PlainVanillaPayoff(ql_type, strike),
+                ql.EuropeanExercise(eval_date + days),
+            )
+            process = ql.BlackScholesMertonProcess(
+                ql.QuoteHandle(ql.SimpleQuote(spot)),
+                ql.YieldTermStructureHandle(ql.FlatForward(eval_date, div_yield, day_count)),
+                ql.YieldTermStructureHandle(ql.FlatForward(eval_date, rate, day_count)),
+                ql.BlackVolTermStructureHandle(
+                    ql.BlackConstantVol(eval_date, calendar, vol, day_count)
+                ),
+            )
+            option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
+
+            ours_price = ovd.bs_price(spot, strike, maturity, rate, div_yield, vol, opt_kind)
+            ours_greeks = ovd.bs_greeks(spot, strike, maturity, rate, div_yield, vol, opt_kind)
+            ql_ref = {
+                "price": float(option.NPV()),
+                "delta": float(option.delta()),
+                "gamma": float(option.gamma()),
+                "vega": float(option.vega()),
+                "theta": float(option.theta()),
+            }
+            assert abs(ours_price - ql_ref["price"]) <= 1e-6
+            for metric, ref_val in ql_ref.items():
+                assert abs(ours_greeks[metric] - ref_val) <= 1e-6, (
+                    f"QuantLib mismatch {opt_kind} K={strike} T={days}d {metric}: "
+                    f"ours={ours_greeks[metric]} vs ql={ref_val}"
+                )
+
+
+def test_adr0007_crossval_bs_and_implied_vol_roundtrip_against_pyvolr() -> None:
+    pyvolr = pytest.importorskip("pyvolr")
+    grid: tuple[tuple[float, float, float, float, float, float], ...] = (
+        (100.0, 90.0, 45.0 / 365.0, 0.045, 0.015, 0.26),
+        (100.0, 100.0, 180.0 / 365.0, 0.045, 0.018, 0.24),
+        (100.0, 112.0, 1.0, 0.050, 0.020, 0.21),
+        (250.0, 240.0, 90.0 / 365.0, 0.035, 0.000, 0.32),
+    )
+    for opt_kind in ("call", "put"):
+        flag = "c" if opt_kind == "call" else "p"
+        for spot, strike, maturity, rate, div_yield, vol in grid:
+            ours_price = ovd.bs_price(spot, strike, maturity, rate, div_yield, vol, opt_kind)
+            ours_greeks = ovd.bs_greeks(spot, strike, maturity, rate, div_yield, vol, opt_kind)
+
+            pv_price = float(pyvolr.bs.price(flag, spot, strike, maturity, rate, vol, q=div_yield))
+            assert abs(ours_price - pv_price) <= 1e-6
+
+            recovered_iv = float(
+                pyvolr.bs.implied_vol(
+                    ours_price,
+                    flag,
+                    spot,
+                    strike,
+                    maturity,
+                    rate,
+                    q=div_yield,
+                    on_error="raise",
+                )
+            )
+            assert abs(vol - recovered_iv) <= 1e-6
+
+            roundtrip_price = ovd.bs_price(
+                spot, strike, maturity, rate, div_yield, recovered_iv, opt_kind
+            )
+            assert abs(ours_price - roundtrip_price) <= 1e-6
+
+            pv_greeks = pyvolr.bs.greeks(flag, spot, strike, maturity, rate, vol, q=div_yield)
+            for metric in ("delta", "gamma", "vega", "theta"):
+                assert abs(ours_greeks[metric] - float(pv_greeks[metric])) <= 1e-6, (
+                    f"pyvolr mismatch {opt_kind} K={strike} {metric}: "
+                    f"ours={ours_greeks[metric]} vs pyvolr={pv_greeks[metric]}"
+                )

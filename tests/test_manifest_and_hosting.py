@@ -1425,6 +1425,8 @@ def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
         "DARWIN_USER_TEMP_DIR",
         "zizmor --strict-collection --offline .github/workflows/",
         '"$TMP_DIR/osv.json" "$OSV_RC"',
+        'PYTEST_LOG="$TMP_DIR/pytest.log"',
+        'echo "[ALL 13 GATES PASSED] pytest: ${PYTEST_SUMMARY}"',
     ):
         assert required in text, (
             f"scripts/check.sh missing required RO/fail-closed token: {required}"
@@ -1614,3 +1616,116 @@ def test_wave6b_sibling_tier0_quant_test_skips_when_sandbox_blocked(
             inst.test_tier3_mac_local_tier0_quant_sibling_reference()
     finally:
         (blocked / "UPSTREAM_SKILLS_LOCK.json").chmod(0o644)
+
+
+def test_mac_host_script_stop_fails_closed_when_ps_blocked_or_empty(tmp_path: Path) -> None:
+    bash_bin = shutil.which("bash")
+    sleep_bin = shutil.which("sleep")
+    assert bash_bin is not None and sleep_bin is not None
+    host_script = REPO_ROOT / "scripts" / "convergence_host.sh"
+
+    state_dir = tmp_path / "host_state"
+    state_dir.mkdir()
+    pid_file = state_dir / "mlflow.pid"
+    mode_file = state_dir / "mlflow.mode"
+
+    sleep_proc = subprocess.Popen([sleep_bin, "30"])
+    try:
+        pid_file.write_text(f"{sleep_proc.pid}\n", encoding="utf-8")
+        mode_file.write_text("owned\n", encoding="utf-8")
+
+        for case_name, ps_body in (
+            ("ps_blocked", "#!/usr/bin/env bash\necho 'ps: operation not permitted' >&2\nexit 1\n"),
+            ("ps_empty", "#!/usr/bin/env bash\nexit 0\n"),
+        ):
+            fake_bin = tmp_path / f"bin_{case_name}"
+            fake_bin.mkdir()
+            fake_ps = fake_bin / "ps"
+            fake_ps.write_text(ps_body, encoding="utf-8")
+            fake_ps.chmod(fake_ps.stat().st_mode | stat.S_IXUSR)
+
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                "MAC_BROKER_PORTS": "0",
+                "CONVERGENCE_PORT_OFFSET": "250",
+            }
+            stop_proc = subprocess.run(
+                [bash_bin, str(host_script), "stop", "--state-dir", str(state_dir)],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert stop_proc.returncode != 0, (
+                f"{case_name}: stop must fail closed when ps ownership check fails"
+            )
+            assert "retaining" in stop_proc.stderr.lower(), stop_proc.stderr
+            assert sleep_proc.poll() is None, f"{case_name}: stop killed unverified PID!"
+            assert pid_file.is_file(), f"{case_name}: PID file must be retained on ps failure"
+            assert pid_file.read_text(encoding="utf-8").strip() == str(sleep_proc.pid)
+            assert mode_file.is_file(), f"{case_name}: mode file must be retained on ps failure"
+    finally:
+        sleep_proc.terminate()
+        sleep_proc.wait(timeout=5)
+
+
+def test_check_sh_final_banner_reports_exact_pytest_summary_counts(tmp_path: Path) -> None:
+    check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
+    assert 'echo "[ALL 13 GATES PASSED] pytest: ${PYTEST_SUMMARY}"' in check_text
+
+    match = re.search(
+        r"PYTEST_SUMMARY=\"\$\(\"\$\{UV_RUN\[@\]\}\" python -c '\n(.*?)\n' \"\$PYTEST_LOG\"\)\"",
+        check_text,
+        flags=re.DOTALL,
+    )
+    assert match is not None, "Embedded pytest summary extractor not found in scripts/check.sh"
+    extractor_py = tmp_path / "extract_pytest_summary.py"
+    extractor_py.write_text(match.group(1), encoding="utf-8")
+
+    normal_log = tmp_path / "normal.log"
+    normal_log.write_text(
+        "tests/test_a.py::test_ok PASSED\n"
+        "======================= 390 passed, 2 skipped in 12.34s ========================\n",
+        encoding="utf-8",
+    )
+    normal_res = subprocess.run(
+        [sys.executable, str(extractor_py), str(normal_log)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert normal_res.returncode == 0, normal_res.stderr
+    assert normal_res.stdout.strip() == (
+        "passed=390 skipped=2 deselected=0 (390 passed, 2 skipped in 12.34s)"
+    )
+
+    desel_log = tmp_path / "deselected.log"
+    desel_log.write_text(
+        "collected 389 items / 1 deselected / 388 selected\n"
+        "\x1b[32m====== 385 passed, 3 skipped, 1 deselected, 1 warning "
+        "in 65.20s (0:01:05) ======\x1b[0m\n",
+        encoding="utf-8",
+    )
+    desel_res = subprocess.run(
+        [sys.executable, str(extractor_py), str(desel_log)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert desel_res.returncode == 0, desel_res.stderr
+    assert desel_res.stdout.strip() == (
+        "passed=385 skipped=3 deselected=1 "
+        "(385 passed, 3 skipped, 1 deselected, 1 warning in 65.20s (0:01:05))"
+    )
+
+    empty_log = tmp_path / "empty.log"
+    empty_log.write_text("no summary line here\n", encoding="utf-8")
+    empty_res = subprocess.run(
+        [sys.executable, str(extractor_py), str(empty_log)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert empty_res.returncode != 0, "Missing pytest summary must fail closed"

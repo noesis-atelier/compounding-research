@@ -120,9 +120,42 @@ chmod -R u+w "$ZENSICAL_STAGE"
 "${UV_RUN[@]}" zensical build --clean --strict -f "$ZENSICAL_STAGE/zensical.toml"
 
 echo "=== 8. Pytest suite (incl. Hypothesis, Monty sandbox, Dagster, Prometheus, Inspect eval) ==="
+PYTEST_LOG="$TMP_DIR/pytest.log"
+PYTEST_RC=0
 "${UV_RUN[@]}" pytest -v \
   -p no:cacheprovider \
-  --basetemp="$TMP_DIR/pytest_tmp"
+  --basetemp="$TMP_DIR/pytest_tmp" 2>&1 | tee "$PYTEST_LOG" || PYTEST_RC=$?
+if [ "$PYTEST_RC" -ne 0 ]; then
+  exit "$PYTEST_RC"
+fi
+PYTEST_SUMMARY="$("${UV_RUN[@]}" python -c '
+import re, sys
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw)
+summary = ""
+for line in reversed(clean.splitlines()):
+    s = line.strip().strip("=").strip()
+    if (
+        re.search(r"\b(?:passed|failed|skipped|deselected|xfailed|xpassed|error|errors)\b", s)
+        and re.search(r"\bin\s+[0-9.]+s\b", s)
+    ):
+        summary = s
+        break
+if not summary:
+    sys.exit(1)
+def cnt(label):
+    m = re.search(r"\b(\d+)\s+" + label + r"\b", summary)
+    return int(m.group(1)) if m else 0
+p, sk, de = cnt("passed"), cnt("skipped"), cnt("deselected")
+print(f"passed={p} skipped={sk} deselected={de} ({summary})")
+' "$PYTEST_LOG")" || {
+  echo "[ERROR] Failed to extract pytest summary counts from $PYTEST_LOG" >&2
+  exit 1
+}
+if [ -z "$PYTEST_SUMMARY" ]; then
+  echo "[ERROR] Empty pytest summary extracted from $PYTEST_LOG" >&2
+  exit 1
+fi
 
 echo "=== 9. Secret hygiene (gitleaks dir + git --redact) ==="
 if ! command -v gitleaks >/dev/null 2>&1; then
@@ -354,4 +387,4 @@ print(
 )
 PY
 
-echo "[ALL 13 GATES PASSED]"
+echo "[ALL 13 GATES PASSED] pytest: ${PYTEST_SUMMARY}"

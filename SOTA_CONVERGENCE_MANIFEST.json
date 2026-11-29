@@ -151,7 +151,7 @@
         "user": "1000:1000"
       }
     },
-    "mac_host_script_sha256": "bd4da3deb22edc117c3e4419743fe94ac6a384782df53d9a0daa73422fd2f750"
+    "mac_host_script_sha256": "9a11dd02c160db99e2b58d85b8c1f87704d2cb62a2b2af7000c6f379562a0e34"
   },
   "inputs_sha256": {
     "atlas_md": "e74b9d1a4ed31e4894005160806c173b43eed7c6519e9dab31b3e4c3606b8617",
@@ -166,7 +166,7 @@
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "bebbdd6a2bb5972d8fca8b8acb5354f6a8a4739098c9c38a9958e3f120586b71",
+  "manifest_sha256": "a16cf941d8423b31361ad945ad39006f1a375876532215a30e566e59afa6e907",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

@@ -182,10 +182,18 @@ is_xerj_identity() {
 }
 
 is_owned_pid() {
-  local pid="$1" svc="$2" cmd_line=""
+  local pid="$1" svc="$2" cmd_line="" ps_rc=0
   kill -0 "$pid" 2>/dev/null || return 1
-  cmd_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-  [ -n "$cmd_line" ] || return 1
+  if ! command -v ps >/dev/null 2>&1; then
+    return 2
+  fi
+  cmd_line="$(ps -p "$pid" -o command= 2>/dev/null)" || ps_rc=$?
+  if [ "$ps_rc" -ne 0 ] || [ -z "$cmd_line" ]; then
+    if kill -0 "$pid" 2>/dev/null; then
+      return 2
+    fi
+    return 1
+  fi
   case "$cmd_line" in
     *"$REPO_ROOT/"*|*"$REPO_ROOT "*|*"$REPO_ROOT") ;;
     *) return 1 ;;
@@ -223,7 +231,7 @@ descendant_pids() {
 }
 
 stop_services() {
-  local svc pid_file pid descendants cpid tracked_pids="" attempt alive tpid
+  local svc pid_file pid own_rc descendants cpid tracked_pids="" attempt alive tpid stop_rc=0
   [ -d "$STATE_DIR" ] || return 0
   for svc in $SERVICES; do
     pid_file="$STATE_DIR/${svc}.pid"
@@ -232,56 +240,67 @@ stop_services() {
       case "$pid" in
         ''|*[!0-9]*) pid="" ;;
       esac
-      if [ -n "$pid" ] && is_owned_pid "$pid" "$svc"; then
-        descendants="$(descendant_pids "$pid" || true)"
-        kill -TERM "$pid" 2>/dev/null || true
-        tracked_pids="$tracked_pids $pid"
-        if [ -n "$descendants" ]; then
-          while IFS= read -r cpid; do
-            case "$cpid" in
-              ''|*[!0-9]*) continue ;;
-            esac
-            kill -TERM "$cpid" 2>/dev/null || true
-            tracked_pids="$tracked_pids $cpid"
-          done <<EOF
+      if [ -n "$pid" ]; then
+        own_rc=0
+        is_owned_pid "$pid" "$svc" || own_rc=$?
+        if [ "$own_rc" -eq 0 ]; then
+          descendants="$(descendant_pids "$pid" || true)"
+          kill -TERM "$pid" 2>/dev/null || true
+          tracked_pids="$tracked_pids $pid"
+          if [ -n "$descendants" ]; then
+            while IFS= read -r cpid; do
+              case "$cpid" in
+                ''|*[!0-9]*) continue ;;
+              esac
+              kill -TERM "$cpid" 2>/dev/null || true
+              tracked_pids="$tracked_pids $cpid"
+            done <<EOF
 $descendants
 EOF
+          fi
+          rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
+        elif [ "$own_rc" -eq 2 ]; then
+          echo "[ERROR] Cannot verify ownership of live PID $pid for service '$svc' (ps blocked or failed); retaining $pid_file" >&2
+          stop_rc=1
+        else
+          rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
         fi
+      else
+        rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
       fi
-      rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
     elif [ -f "$STATE_DIR/${svc}.mode" ]; then
       rm -f "$STATE_DIR/${svc}.mode"
     fi
   done
 
-  [ -n "$tracked_pids" ] || return 0
+  if [ -n "$tracked_pids" ]; then
+    attempt=0
+    while [ "$attempt" -lt 20 ]; do
+      alive=0
+      for tpid in $tracked_pids; do
+        if kill -0 "$tpid" 2>/dev/null; then
+          alive=1
+          break
+        fi
+      done
+      if [ "$alive" -eq 0 ]; then
+        return "$stop_rc"
+      fi
+      sleep 0.25
+      attempt=$((attempt + 1))
+    done
 
-  attempt=0
-  while [ "$attempt" -lt 20 ]; do
-    alive=0
     for tpid in $tracked_pids; do
       if kill -0 "$tpid" 2>/dev/null; then
-        alive=1
-        break
+        kill -KILL "$tpid" 2>/dev/null || true
       fi
     done
-    if [ "$alive" -eq 0 ]; then
-      return 0
-    fi
-    sleep 0.25
-    attempt=$((attempt + 1))
-  done
-
-  for tpid in $tracked_pids; do
-    if kill -0 "$tpid" 2>/dev/null; then
-      kill -KILL "$tpid" 2>/dev/null || true
-    fi
-  done
-  return 0
+  fi
+  return "$stop_rc"
 }
 
 preflight_ports() {
-  local svc port pid_file pid pids code
+  local svc port pid_file pid own_rc pids code
   for svc in $SERVICES; do
     port="$(service_port "$svc")"
     pid_file="$STATE_DIR/${svc}.pid"
@@ -290,8 +309,15 @@ preflight_ports() {
       case "$pid" in
         ''|*[!0-9]*) pid="" ;;
       esac
-      if [ -n "$pid" ] && is_owned_pid "$pid" "$svc"; then
-        continue
+      if [ -n "$pid" ]; then
+        own_rc=0
+        is_owned_pid "$pid" "$svc" || own_rc=$?
+        if [ "$own_rc" -eq 0 ]; then
+          continue
+        elif [ "$own_rc" -eq 2 ]; then
+          echo "[ERROR] Cannot verify ownership of live PID $pid for service '$svc' (ps blocked or failed)" >&2
+          return 1
+        fi
       fi
     fi
     pids="$(port_pids "$port")"
@@ -316,7 +342,7 @@ preflight_ports() {
 
 launch_service() {
   local svc="$1"
-  local port log_file pid_file existing_pid pids code
+  local port log_file pid_file existing_pid own_rc pids code
   port="$(service_port "$svc")"
   log_file="$STATE_DIR/${svc}.log"
   pid_file="$STATE_DIR/${svc}.pid"
@@ -326,8 +352,15 @@ launch_service() {
     case "$existing_pid" in
       ''|*[!0-9]*) existing_pid="" ;;
     esac
-    if [ -n "$existing_pid" ] && is_owned_pid "$existing_pid" "$svc"; then
-      return 0
+    if [ -n "$existing_pid" ]; then
+      own_rc=0
+      is_owned_pid "$existing_pid" "$svc" || own_rc=$?
+      if [ "$own_rc" -eq 0 ]; then
+        return 0
+      elif [ "$own_rc" -eq 2 ]; then
+        echo "[ERROR] Cannot verify ownership of live PID $existing_pid for service '$svc' (ps blocked or failed); retaining $pid_file" >&2
+        return 1
+      fi
     fi
     rm -f "$pid_file"
   fi
