@@ -26,7 +26,7 @@ Implemented in `sota_convergence.ratchet.evaluate_ratchet`:
 
 ---
 
-## Multi-Model `orca.yaml` Lanes & `P7` Supply-Chain Gates
+## Multi-Model `convergence-lanes.yaml` & `P7` Supply-Chain Gates
 
-- **Lane & Stage DAG (`sota_convergence.lanes.load_and_validate_orca`):** Validates acyclic `orca.yaml` dependencies, distinct `agent` vs. `review_agent` / `models.reviewer`, `UPSTREAM_SKILLS_LOCK.json` alignment, zero-overlap frameworks, and Compose service/port parity.
-- **Supply-Chain & Static Verification (`scripts/check.sh`):** Chains `ruff` (incl. Bandit `S`), `ty`, `ast-grep` (banning `rejected_overlaps`, live broker ports, and `api.alpaca.markets`), `shellcheck`, `seal_manifest.py --check`, `convergence_audit.py`, `marimo check --strict`, `zensical build --clean --strict`, `pytest`, `gitleaks`, `zizmor --offline .github/workflows/`, and `trivy config docker/`.
+- **Minimal `orca.yaml` + Lane/Stage DAG (`sota_convergence.lanes.load_and_validate_orca`):** Keeps `orca.yaml` strictly limited to Orca `1.4.280` parsed lifecycle keys (`setupAgentStartupPolicy`, `scripts.setup`, `scripts.archive`), while validating acyclic `convergence-lanes.yaml` dependencies, distinct `agent` vs. `review_agent` / `models.reviewer`, on-disk `UPSTREAM_SKILLS_LOCK.json` + `.agents/skills/*/SKILL.md` SHA-256 parity, zero-overlap frameworks, and Compose service/port parity.
+- **Supply-Chain & Static Verification (`scripts/check.sh`, 13 Gates):** Chains `ruff` (incl. Bandit `S`), `ty`, `ast-grep` (banning `rejected_overlaps`, live broker ports, and `api.alpaca.markets`), `shellcheck`, `seal_manifest.py --check`, `convergence_audit.py`, `marimo check --strict`, `zensical build --clean --strict`, `pytest`, `gitleaks dir/git --redact`, `zizmor --offline .github/workflows/`, `trivy config docker/` + `trivy fs uv.lock`, `uv run skillevaluator tier1 --no-llm`, and `syft` CycloneDX SBOM + `osv-scanner` lockfile CVE scanning.

@@ -172,6 +172,15 @@ http_code() {
   printf '%s\n' "${code:-000}"
 }
 
+is_xerj_identity() {
+  local port="$1" body
+  body="$(curl -fsS --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null || true)"
+  case "$body" in
+    *'"cluster_name":"xerj"'*|*'"cluster_name": "xerj"'*|*'xerj-cluster-'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 is_owned_pid() {
   local pid="$1" svc="$2" cmd_line=""
   kill -0 "$pid" 2>/dev/null || return 1
@@ -289,8 +298,8 @@ preflight_ports() {
     if [ -n "$pids" ]; then
       if [ "$svc" = "xerj" ] && [ "$CONVERGENCE_SHARED_XERJ" = "1" ]; then
         code="$(http_code "$port")"
-        if [ "$code" != "200" ]; then
-          echo "[ERROR] Shared XERJ port $port is occupied (PIDs: $pids) but HTTP health check returned $code (expected 200)" >&2
+        if [ "$code" != "200" ] || ! is_xerj_identity "$port"; then
+          echo "[ERROR] Shared XERJ port $port is occupied (PIDs: $pids) but failed XERJ identity/HTTP 200 verification (HTTP $code)" >&2
           return 1
         fi
       else
@@ -326,8 +335,8 @@ launch_service() {
   pids="$(port_pids "$port")"
   if [ "$svc" = "xerj" ] && [ "$CONVERGENCE_SHARED_XERJ" = "1" ] && [ -n "$pids" ]; then
     code="$(http_code "$port")"
-    if [ "$code" != "200" ]; then
-      echo "[ERROR] Shared XERJ port $port is occupied but returned HTTP $code" >&2
+    if [ "$code" != "200" ] || ! is_xerj_identity "$port"; then
+      echo "[ERROR] Shared XERJ port $port is occupied but failed XERJ identity check (HTTP $code)" >&2
       return 1
     fi
     echo "shared" >"$STATE_DIR/xerj.mode"
@@ -383,6 +392,7 @@ launch_service() {
       local xerj_bin
       xerj_bin="$(command -v xerj || echo "$HOME/.local/bin/xerj")"
       XERJ_BIND_ADDRESS=127.0.0.1 XERJ_DISABLE_FEEDBACK=true \
+        XERJ_EMBED_MODE="${XERJ_EMBED_MODE:-neural}" \
         nohup "$xerj_bin" --insecure --bind 127.0.0.1 --port "$port" \
         --data-dir "$REPO_ROOT/artifacts/xerj-data" </dev/null >>"$log_file" 2>&1 &
       ;;
@@ -463,8 +473,8 @@ index_xerj() {
   validate_service_ports
   xerj_port="$(service_port xerj)"
   code="$(http_code "$xerj_port")"
-  if [ "$code" != "200" ]; then
-    echo "[ERROR] XERJ at http://127.0.0.1:${xerj_port}/ is not reachable (HTTP $code)" >&2
+  if [ "$code" != "200" ] || ! is_xerj_identity "$xerj_port"; then
+    echo "[ERROR] Verified XERJ node at http://127.0.0.1:${xerj_port}/ is not reachable (HTTP $code)" >&2
     return 1
   fi
   xerj_bin="$(command -v xerj || echo "$HOME/.local/bin/xerj")"

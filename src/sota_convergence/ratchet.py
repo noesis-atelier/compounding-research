@@ -10,14 +10,7 @@ from typing import Any
 
 import pydantic_monty
 
-from sota_convergence.contracts import (
-    GateStatus,
-    GateVerdict,
-    MemoryKind,
-    MemoryRecord,
-    RatchetAction,
-    RatchetOutcome,
-)
+import sota_convergence.contracts as sc
 from sota_convergence.tracks import TRACK_REGISTRY
 
 DEFAULT_MONTY_LIMITS: pydantic_monty.ResourceLimits = {
@@ -35,114 +28,62 @@ def evaluate_ratchet(
     trial_number: int,
     baseline_score: float,
     candidate_score: float,
-    verdicts: Sequence[GateVerdict],
+    verdicts: Sequence[sc.GateVerdict],
     min_improvement: float = 0.0,
     escalate_hitl_above: float | None = None,
-) -> RatchetOutcome:
+) -> sc.RatchetOutcome:
     """Apply fail-closed Karpathy/GEPA ratchet rules against immutable oracle verdicts."""
-    from sota_convergence.contracts import ConvergenceTrack
-
-    track = ConvergenceTrack(track_name)
+    track = sc.ConvergenceTrack(track_name)
     contract = TRACK_REGISTRY[track]
 
-    def _revert(gate: str, reason: str) -> RatchetOutcome:
-        return RatchetOutcome(
+    def _out(act: sc.RatchetAction, gates: tuple[str, ...], reason: str) -> sc.RatchetOutcome:
+        return sc.RatchetOutcome(
             candidate_id=candidate_id,
             track=track,
-            action=RatchetAction.REVERT,
+            action=act,
             trial_number=trial_number,
             baseline_score=baseline_score,
             candidate_score=candidate_score,
-            failed_gates=(gate,),
+            failed_gates=gates,
             reason=reason,
         )
 
+    rev = sc.RatchetAction.REVERT
     if trial_number < 1:
-        return _revert(
-            "invalid_trial_number", "trial_number must be >= 1 for MLflow cumulative accounting."
-        )
-
+        return _out(rev, ("invalid_trial_number",), "trial_number must be >= 1.")
     vals = (baseline_score, candidate_score, min_improvement, escalate_hitl_above)
     if not all(math.isfinite(v) for v in vals if v is not None):
-        return _revert("non_finite_score", "Scores must be finite real numbers.")
-
+        return _out(rev, ("non_finite_score",), "Scores must be finite reals.")
     if min_improvement < 0:
-        return _revert(
-            "invalid_min_improvement", "min_improvement must be >= 0 for fail-closed ratchet."
-        )
-
+        return _out(rev, ("invalid_min_improvement",), "min_improvement >= 0.")
     if not verdicts:
-        return _revert(
-            "empty_verdicts",
-            f"Track {contract.track.value} requires at least one immutable oracle verdict.",
-        )
+        return _out(rev, ("empty_verdicts",), f"{contract.track.value} requires oracle verdicts.")
 
-    seen_gates = {verdict.gate_id for verdict in verdicts}
-    missing_gates = sorted(set(contract.mandatory_gates) - seen_gates)
-    failed_gates: list[str] = [f"missing_mandatory_gates:{gate}" for gate in missing_gates]
-    for verdict in verdicts:
-        if not verdict.immutable_oracle:
-            failed_gates.append(f"{verdict.gate_id}:mutable_oracle")
-        elif verdict.status != GateStatus.PASS:
-            failed_gates.append(f"{verdict.gate_id}:{verdict.status.value}")
-
-    if failed_gates:
-        reason = (
-            f"missing_mandatory_gates: {', '.join(missing_gates)}"
-            if missing_gates
+    missing = sorted(set(contract.mandatory_gates) - {v.gate_id for v in verdicts})
+    failed = [f"missing_mandatory_gates:{g}" for g in missing]
+    for v in verdicts:
+        if not v.immutable_oracle:
+            failed.append(f"{v.gate_id}:mutable_oracle")
+        elif v.status != sc.GateStatus.PASS:
+            failed.append(f"{v.gate_id}:{v.status.value}")
+    if failed:
+        msg = (
+            f"missing_mandatory_gates: {', '.join(missing)}"
+            if missing
             else "One or more immutable oracle gates failed or lacked evidence."
         )
-        return RatchetOutcome(
-            candidate_id=candidate_id,
-            track=track,
-            action=RatchetAction.REVERT,
-            trial_number=trial_number,
-            baseline_score=baseline_score,
-            candidate_score=candidate_score,
-            failed_gates=tuple(failed_gates),
-            reason=reason,
-        )
+        return _out(rev, tuple(failed), msg)
 
     if candidate_score <= baseline_score + min_improvement:
-        return RatchetOutcome(
-            candidate_id=candidate_id,
-            track=track,
-            action=RatchetAction.REVERT,
-            trial_number=trial_number,
-            baseline_score=baseline_score,
-            candidate_score=candidate_score,
-            failed_gates=("no_strict_improvement",),
-            reason=(
-                f"Candidate score {candidate_score:.6g} did not exceed baseline "
-                f"{baseline_score:.6g} + {min_improvement:.6g}."
-            ),
+        msg = (
+            f"Candidate {candidate_score:.6g} <= baseline {baseline_score:.6g}"
+            f" + {min_improvement:.6g}."
         )
-
+        return _out(rev, ("no_strict_improvement",), msg)
     if escalate_hitl_above is not None and candidate_score >= escalate_hitl_above:
-        return RatchetOutcome(
-            candidate_id=candidate_id,
-            track=track,
-            action=RatchetAction.ESCALATE_HITL,
-            trial_number=trial_number,
-            baseline_score=baseline_score,
-            candidate_score=candidate_score,
-            failed_gates=(),
-            reason=(
-                f"Passed all {len(verdicts)} oracle gates and crossed HITL promotion "
-                f"threshold {escalate_hitl_above:.6g}."
-            ),
-        )
-
-    return RatchetOutcome(
-        candidate_id=candidate_id,
-        track=track,
-        action=RatchetAction.KEEP,
-        trial_number=trial_number,
-        baseline_score=baseline_score,
-        candidate_score=candidate_score,
-        failed_gates=(),
-        reason=f"Passed all {len(verdicts)} immutable oracle gates with strict improvement.",
-    )
+        msg = f"Passed all {len(verdicts)} oracle gates and crossed HITL {escalate_hitl_above:.6g}."
+        return _out(sc.RatchetAction.ESCALATE_HITL, (), msg)
+    return _out(sc.RatchetAction.KEEP, (), f"Passed all {len(verdicts)} immutable oracle gates.")
 
 
 class DualMemoryLedger:
@@ -152,42 +93,39 @@ class DualMemoryLedger:
         self.memory_dir = memory_dir
         self.memory_dir.mkdir(parents=True, exist_ok=True)
 
-    def path_for(self, kind: MemoryKind) -> Path:
-        filename = "ideation.jsonl" if kind == MemoryKind.IDEATION else "experimentation.jsonl"
-        return self.memory_dir / filename
+    def path_for(self, kind: sc.MemoryKind) -> Path:
+        name = "ideation.jsonl" if kind == sc.MemoryKind.IDEATION else "experimentation.jsonl"
+        return self.memory_dir / name
 
-    def append(self, record: MemoryRecord) -> Path:
+    def append(self, record: sc.MemoryRecord) -> Path:
         target = self.path_for(record.kind)
         with target.open("a", encoding="utf-8") as handle:
             handle.write(record.model_dump_json() + "\n")
         return target
 
-    def load(self, kind: MemoryKind | None = None) -> list[MemoryRecord]:
-        kinds = (kind,) if kind is not None else (MemoryKind.IDEATION, MemoryKind.EXPERIMENTATION)
-        records: list[MemoryRecord] = []
+    def load(self, kind: sc.MemoryKind | None = None) -> list[sc.MemoryRecord]:
+        kinds = (
+            (kind,) if kind is not None else (sc.MemoryKind.IDEATION, sc.MemoryKind.EXPERIMENTATION)
+        )
+        records: list[sc.MemoryRecord] = []
         for item_kind in kinds:
-            target = self.path_for(item_kind)
-            if not target.exists():
+            if not (target := self.path_for(item_kind)).exists():
                 continue
             for raw_line in target.read_text(encoding="utf-8").splitlines():
-                line = raw_line.strip()
-                if line:
-                    records.append(MemoryRecord.model_validate(json.loads(line)))
+                if line := raw_line.strip():
+                    records.append(sc.MemoryRecord.model_validate(json.loads(line)))
         return records
 
     def has_prior_failure_fingerprint(self, tags: Sequence[str]) -> bool:
         """Detect exact tag-set overlap with prior reverted experiments (anti-crowding)."""
-        query_tags = frozenset(t.strip().lower() for t in tags if t.strip())
-        if not query_tags:
+        q = frozenset(t.strip().lower() for t in tags if t.strip())
+        if not q:
             return False
-        for record in self.load(MemoryKind.EXPERIMENTATION):
-            if record.outcome == RatchetAction.REVERT:
-                existing = frozenset(
-                    t.strip().lower() for t in record.fingerprint_tags if t.strip()
-                )
-                if query_tags == existing:
-                    return True
-        return False
+        return any(
+            rec.outcome == sc.RatchetAction.REVERT
+            and q == frozenset(t.strip().lower() for t in rec.fingerprint_tags if t.strip())
+            for rec in self.load(sc.MemoryKind.EXPERIMENTATION)
+        )
 
 
 def run_monty_sandbox(

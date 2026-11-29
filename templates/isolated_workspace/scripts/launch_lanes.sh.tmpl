@@ -48,15 +48,25 @@ case "$MODE" in
     ;;
 esac
 
+LANE1_AGENT="claude"
+LANE1_MODEL="claude-fable-5-2"
+LANE1_EFFORT="xhigh"
+LANE2_AGENT="codex"
+LANE2_MODEL="gpt-6.2-astra"
+LANE2_EFFORT="xhigh"
+LANE4_AGENT="antigravity"
+LANE4_MODEL="gemini-4-neon-xhigh"
+LANE4_EFFORT="xhigh"
+
 LANE1_SPEC="Read AGENTS.md, CLAUDE.md, and rules/lane-1-literature-memory.md for topic '$TOPIC'. Query ONLY private XERJ ($XERJ_URL) and artifacts/memory/*.jsonl, update topics/$TOPIC/README.md, and run make index."
 LANE2_SPEC="Read AGENTS.md and rules/lane-2-evolution-sandbox.md for topic '$TOPIC'. Stress-test topics/$TOPIC/topic.toml inside pydantic-monty, run make campaign TOPIC=$TOPIC && make eval, and report adversarial findings."
 LANE4_SPEC="Read AGENTS.md and rules/lane-4-architecture-adr-gates.md for topic '$TOPIC'. Run make materialize && make check and verify zero privacy, AST, or ADR violations."
 
 if [ "$DRY_RUN" -eq 1 ]; then
   printf 'DRY_RUN workspace=%s topic=%s mode=%s xerj=%s\n' "$REPO_ROOT" "$TOPIC" "$MODE" "$XERJ_URL"
-  printf '  lane-1: claude -> %s\n' "$LANE1_SPEC"
-  printf '  lane-2: codex  -> %s\n' "$LANE2_SPEC"
-  printf '  lane-4: opencode -> %s\n' "$LANE4_SPEC"
+  printf '  lane-1: %s (%s/%s) -> %s\n' "$LANE1_AGENT" "$LANE1_MODEL" "$LANE1_EFFORT" "$LANE1_SPEC"
+  printf '  lane-2: %s (%s/%s) -> %s\n' "$LANE2_AGENT" "$LANE2_MODEL" "$LANE2_EFFORT" "$LANE2_SPEC"
+  printf '  lane-4: %s (%s/%s) -> %s\n' "$LANE4_AGENT" "$LANE4_MODEL" "$LANE4_EFFORT" "$LANE4_SPEC"
   exit 0
 fi
 
@@ -68,24 +78,27 @@ fi
 
 if [ "$MODE" = "terminals" ]; then
   for pair in \
-    "L1 Lit+Memory ($TOPIC)|claude|rules/lane-1-literature-memory.md" \
-    "L2 Evo+Eval ($TOPIC)|codex|rules/lane-2-evolution-sandbox.md" \
-    "L4 ADR+Gates ($TOPIC)|opencode|rules/lane-4-architecture-adr-gates.md"; do
+    "L1 Lit+Memory ($TOPIC)|claude --model $LANE1_MODEL --effort $LANE1_EFFORT|rules/lane-1-literature-memory.md" \
+    "L2 Evo+Eval ($TOPIC)|codex -m $LANE2_MODEL -c model_reasoning_effort=$LANE2_EFFORT|rules/lane-2-evolution-sandbox.md" \
+    "L4 ADR+Gates ($TOPIC)|agy --model $LANE4_MODEL --effort $LANE4_EFFORT --mode plan .|rules/lane-4-architecture-adr-gates.md"; do
     IFS='|' read -r title rt rule_path <<EOF
 $pair
 EOF
-    cmd="source \"$REPO_ROOT/scripts/env.sh\" && echo '[$WORKSPACE_SLUG :: $title] Ready isolated env (XERJ=$XERJ_URL CBM=$CBM_ALLOWED_ROOT). Run: $rt (rule: $rule_path) or agy --mode plan .'"
+    cmd="source \"$REPO_ROOT/scripts/env.sh\" && echo '[$WORKSPACE_SLUG :: $title] Ready isolated env (XERJ=$XERJ_URL CBM=$CBM_ALLOWED_ROOT). Run: $rt (rule: $rule_path)'"
     "$ORCA_BIN" terminal create --worktree "path:$REPO_ROOT" --title "$title" --command "$cmd" --json
   done
 elif [ "$MODE" = "agents" ]; then
-  for rt in claude codex opencode; do
-    "$ORCA_BIN" agent launch --agent "$rt" --worktree "path:$REPO_ROOT" --surface terminal --json
-  done
+  "$ORCA_BIN" agent launch --agent "$LANE1_AGENT" --model "$LANE1_MODEL" --effort "$LANE1_EFFORT" --worktree "path:$REPO_ROOT" --surface terminal --prompt "$LANE1_SPEC" --json
+  "$ORCA_BIN" agent launch --agent "$LANE2_AGENT" --model "$LANE2_MODEL" --effort "$LANE2_EFFORT" --worktree "path:$REPO_ROOT" --surface terminal --prompt "$LANE2_SPEC" --json
+  "$ORCA_BIN" agent launch --agent "$LANE4_AGENT" --model "$LANE4_MODEL" --effort "$LANE4_EFFORT" --worktree "path:$REPO_ROOT" --surface terminal --prompt "$LANE4_SPEC" --json
 else
-  run_json="$("$ORCA_BIN" orchestration run-create --environment local --title "$WORKSPACE_SLUG :: $TOPIC" --json)"
-  run_id="$("$REPO_ROOT/.venv/bin/python" -c 'import json,sys; d=json.load(sys.stdin); print(d.get("result",{}).get("id") or d.get("id",""))' <<<"$run_json")"
-  [ -n "$run_id" ] || { echo "[ERROR] Could not resolve orchestration run id: $run_json" >&2; exit 1; }
-  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent claude --task-title "Lane 1: Lit+Memory ($TOPIC)" --spec "$LANE1_SPEC" --json
-  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent codex --task-title "Lane 2: Evo+Eval ($TOPIC)" --spec "$LANE2_SPEC" --json
-  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent opencode --task-title "Lane 4: ADR+Gates ($TOPIC)" --spec "$LANE4_SPEC" --json
+  PY_BIN="$REPO_ROOT/.venv/bin/python"
+  [ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"
+  run_json="$("$ORCA_BIN" orchestration run-create --environment local --objective "$WORKSPACE_SLUG :: $TOPIC" --json)"
+  run_id="$("$PY_BIN" -c 'import json,sys; d=json.load(sys.stdin); r=d.get("result") or {}; print(r.get("runId") or d.get("runId") or "")' <<<"$run_json")"
+  [ -n "$run_id" ] || { echo "[ERROR] Could not resolve orchestration runId: $run_json" >&2; exit 1; }
+  printf 'ORCA_RUN_ID=%s\n' "$run_id"
+  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent "$LANE1_AGENT" --model "$LANE1_MODEL" --effort "$LANE1_EFFORT" --task-title "Lane 1: Lit+Memory ($TOPIC)" --spec "$LANE1_SPEC" --json
+  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent "$LANE2_AGENT" --model "$LANE2_MODEL" --effort "$LANE2_EFFORT" --task-title "Lane 2: Evo+Eval ($TOPIC)" --spec "$LANE2_SPEC" --json
+  "$ORCA_BIN" orchestration worker-start --environment local --run "$run_id" --worktree "path:$REPO_ROOT" --agent "$LANE4_AGENT" --model "$LANE4_MODEL" --effort "$LANE4_EFFORT" --task-title "Lane 4: ADR+Gates ($TOPIC)" --spec "$LANE4_SPEC" --json
 fi

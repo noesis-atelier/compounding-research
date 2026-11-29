@@ -13,8 +13,8 @@ Hosting a modern convergence stack requires real self-hosted infrastructure for 
 Provide **two parity-checked self-hosted topologies**:
 
 1. **Containerized Linux/Noesis Topology (`docker/compose.convergence.yml`):**
-   - Hosts 11 loopback-only (`127.0.0.1`) portals (`mlflow`, `optuna-dashboard`, `dagster-webserver`, `dagster-daemon`, `inspect-view`, `marimo`, `zensical`, `telemetry-exporter`, `prometheus`, `grafana`, `xerj`) running unmodified upstream software as non-root `1000:1000`.
-   - Isolates evolutionary search (`shinka-evolve`, `skydiscover`, `gepa`, `pydantic-monty`) inside the `--profile sandbox` `evolution-sandbox` service configured with `network_mode: "none"`, `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`, and ephemeral `/tmp` tmpfs.
+   - Hosts **10 published loopback-only (`127.0.0.1`) portals** (`mlflow`, `optuna-dashboard`, `dagster-webserver`, `inspect-view`, `marimo`, `zensical`, `telemetry-exporter`, `prometheus`, `grafana`, `xerj`) plus **1 internal portless daemon** (`dagster-daemon`) running unmodified upstream software as non-root `1000:1000`.
+   - Isolates evolutionary search (`shinka-evolve`, `skydiscover`, `gepa`, `pydantic-monty`) inside the `--profile sandbox` `evolution-sandbox` service configured with `network_mode: "none"`, `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`, narrowed read-only mount `../topics:/workspace/topics:ro`, and ephemeral `/tmp` tmpfs.
 2. **Native Mac Loopback Topology (`scripts/convergence_host.sh`):**
    - Hosts 7 native loopback portals (`zensical :8010`, `mlflow :5050`, `dagster :3000`, `optuna :8080`, `inspect :7575`, `marimo :2718`, `xerj :9200`) with thread-pool clamping and a fail-closed `MAC_BROKER_PORTS=0` check across broker TCP ports.
 

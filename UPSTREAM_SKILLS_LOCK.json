@@ -1,201 +1,32 @@
 {
-  "schema": "tier0.upstream-skills-lock.v1",
-  "generated_at_utc": "2026-11-26T20:05:00Z",
-  "policy": "UPSTREAM_FIRST_ZERO_OVERLAP_SKILLS",
-  "skills_count": 19,
+  "schema": "sota.upstream-skills-lock.v2",
+  "generated_at_utc": "2026-11-28T19:25:00Z",
+  "policy": "UPSTREAM_FIRST_ZERO_OVERLAP_VERIFIED_SKILLS",
+  "skills_count": 4,
   "skills": [
-    {
-      "skill": "backtest-expert",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/tradermonty/claude-trading-skills",
-      "commit_sha": "4080042a7863f5eeb48aabeaf60bd547efb99949",
-      "license": "MIT",
-      "source_rel_path": "skills/backtest-expert/SKILL.md",
-      "keywords": [
-        "backtest",
-        "stress-test",
-        "slippage",
-        "walk-forward"
-      ],
-      "skill_sha256": "f2c9ce6501b574cdf1cc35b757b5dfc3cb5e234222af84e67ce07775dfdc689d"
-    },
-    {
-      "skill": "dagster-docs-skill",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/dagster-io/dagster",
-      "commit_sha": "939bd1ea940e326044090aa4f25b79962c9c3fd4",
-      "license": "Apache-2.0",
-      "source_rel_path": ".claude/skills/dagster-docs-skill/SKILL.md",
-      "keywords": [
-        "dagster",
-        "asset",
-        "schedule",
-        "pipeline",
-        "orchestration"
-      ],
-      "skill_sha256": "6c5d104bcae6d29acb046ec4c26d41e0e26976971969c5df3067b9f3a3c7c40f"
-    },
-    {
-      "skill": "ml4t-agent-state-memory",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "advanced-ai/agent-state-memory/SKILL.md",
-      "keywords": [
-        "memory",
-        "state",
-        "rag",
-        "replay",
-        "xerj",
-        "checkpoint"
-      ],
-      "skill_sha256": "60bfe217a86a136c0229b284a64d3aa1cfa3106922835a831ed156f7ec705fce"
-    },
-    {
-      "skill": "ml4t-causal-identification",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "concepts/causal-identification/SKILL.md",
-      "keywords": [
-        "causal",
-        "dowhy",
-        "econml",
-        "confounding",
-        "pit",
-        "refutation"
-      ],
-      "skill_sha256": "8f230ce7e691e93afc9b9643d2efe2cd827841a45f411edfb27e9d22dac02683"
-    },
-    {
-      "skill": "ml4t-cpcv",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "validation/cpcv/SKILL.md",
-      "keywords": [
-        "cpcv",
-        "cv",
-        "purged",
-        "embargo",
-        "overfitting",
-        "validation"
-      ],
-      "skill_sha256": "df0377fb1b6b5a9beae2d12293fbab00788ee1e681588b341574e7dbfe71b091"
-    },
-    {
-      "skill": "ml4t-deflated-sharpe",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "validation/deflated-sharpe/SKILL.md",
-      "keywords": [
-        "dsr",
-        "deflated",
-        "sharpe",
-        "pbo",
-        "multiple-testing",
-        "hlz",
-        "falsification"
-      ],
-      "skill_sha256": "0bdd5d2edd8821c37845a26c6dd14aa65e2abc277d3320be2d145d9ee4bd7adf"
-    },
-    {
-      "skill": "ml4t-point-in-time",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "concepts/point-in-time/SKILL.md",
-      "keywords": [
-        "pit",
-        "point-in-time",
-        "lookahead",
-        "leakage",
-        "pre-wall",
-        "alfred",
-        "edgar"
-      ],
-      "skill_sha256": "cff8e72b709d54bed7bbc1edc3387fafa6a8a4191326cd1844ff6dd65c9be697"
-    },
-    {
-      "skill": "ml4t-polars-patterns",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "infrastructure/polars-patterns/SKILL.md",
-      "keywords": [
-        "polars",
-        "parquet",
-        "duckdb",
-        "etl",
-        "data-lake",
-        "columnar"
-      ],
-      "skill_sha256": "bcc9062c8b4947765ef467c3becf3c1873eac16612118c2bdd187adcaf62df8e"
-    },
-    {
-      "skill": "ml4t-research-operator",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/ml4t/skills",
-      "commit_sha": "691857537a0c8befc11dc2f2ad7a458b7c7e801c",
-      "license": "Apache-2.0",
-      "source_rel_path": "advanced-ai/research-operator/SKILL.md",
-      "keywords": [
-        "research",
-        "operator",
-        "experiment",
-        "ml4t",
-        "hypothesis",
-        "discovery"
-      ],
-      "skill_sha256": "8601231ce1c9a651194d8090c34c983167b96279f6cc4bc2689101969dcd49aa"
-    },
     {
       "skill": "orca-cli",
       "origin": "ORCA_BUILTIN",
       "upstream_repo": "https://github.com/stablyai/orca",
-      "commit_sha": "9e9ceede7543f0cc0479a7b00508a9e4883b7f9b",
+      "commit_sha": "16dc39cfb7ba5b16c88eef510a6141e223ece0be",
       "license": "MIT",
-      "source_rel_path": ".claude/skills/orca-cli/SKILL.md",
+      "source_rel_path": ".agents/skills/orca-cli/SKILL.md",
       "keywords": [
         "orca",
         "worktree",
         "terminal",
         "browser",
-        "lane",
-        "claude-code"
-      ],
-      "skill_sha256": "84485364a5a7f17cf222223c25be2839d7501c9e7e92c51cf67c59dc11d0dd0b"
-    },
-    {
-      "skill": "orca-per-workspace-env",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/stablyai/orca",
-      "commit_sha": "9e9ceede7543f0cc0479a7b00508a9e4883b7f9b",
-      "license": "MIT",
-      "source_rel_path": "skills/orca-per-workspace-env/SKILL.md",
-      "keywords": [
-        "orca",
-        "worktree",
-        "env",
-        "workspace",
         "lane"
       ],
-      "skill_sha256": "39c457ada06e320108516f97ea81a331e6bfa484bd7dccf4d025a7ca6bde99a4"
+      "skill_sha256": "079d15135390450298249219d7288f94f98c163103e759dc1b6797e98a9d71e6"
     },
     {
       "skill": "orchestration",
       "origin": "ORCA_BUILTIN",
       "upstream_repo": "https://github.com/stablyai/orca",
-      "commit_sha": "9e9ceede7543f0cc0479a7b00508a9e4883b7f9b",
+      "commit_sha": "16dc39cfb7ba5b16c88eef510a6141e223ece0be",
       "license": "MIT",
-      "source_rel_path": ".claude/skills/orchestration/SKILL.md",
+      "source_rel_path": ".agents/skills/orchestration/SKILL.md",
       "keywords": [
         "orca",
         "worker",
@@ -204,136 +35,39 @@
         "multi-agent",
         "lane"
       ],
-      "skill_sha256": "0a781637d8c9c1dd9409b8ca6ea7eb8a83add577a1aacfb3b8146e442213be53"
+      "skill_sha256": "63383c25365c24ae73409b6c0827cf65202e47fc6ec0c524dc49279993c0c243"
     },
     {
-      "skill": "security-audit",
+      "skill": "test-driven-development",
       "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/cloudflare/security-audit-skill",
-      "commit_sha": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "upstream_repo": "https://github.com/obra/superpowers",
+      "commit_sha": "5bf4e78011075bcfc0dc295f0724994cd123ee71",
       "license": "MIT",
-      "source_rel_path": "skills/security-audit/SKILL.md",
+      "source_rel_path": ".agents/skills/test-driven-development/SKILL.md",
       "keywords": [
-        "security",
-        "audit",
-        "redteam",
-        "vulnerability",
-        "firewall"
+        "tdd",
+        "red-green-refactor",
+        "testing",
+        "verification"
       ],
-      "skill_sha256": "5e3e96a1e438d8f35fef0a1e38f02d4f00e2bdf910401b7dfe00e6779c6dac85"
-    },
-    {
-      "skill": "skillevaluator",
-      "origin": "UPSTREAM_VERBATIM",
-      "upstream_repo": "https://github.com/NVIDIA/SkillEvaluator",
-      "commit_sha": "4327960b90d1943d3f2df9ba023a454ee5aba07b",
-      "license": "Apache-2.0",
-      "source_rel_path": "skills/skillevaluator/SKILL.md",
-      "keywords": [
-        "skill",
-        "skillevaluator",
-        "eval",
-        "evolve",
-        "tier1",
-        "landscape"
-      ],
-      "skill_sha256": "2147e4076c115b914bcd4a10c9760abc904bf2a544699e6eb4301dd2f89c3f94"
-    },
-    {
-      "skill": "tier0-code-intel-and-gates",
-      "origin": "TIER0_GOVERNANCE_DIRECTIVE",
-      "upstream_repo": "tier0-quant",
-      "commit_sha": "local",
-      "license": "MIT",
-      "source_rel_path": ".claude/skills/tier0-code-intel-and-gates/SKILL.md",
-      "keywords": [
-        "codebase-memory",
-        "ast-grep",
-        "ruff",
-        "ty",
-        "gitleaks",
-        "inspect",
-        "harbor",
-        "code-intel"
-      ],
-      "skill_sha256": "224c2410dda8c397e1d5c56ea7f7e3b7eea5014c5894eaf048ffb80ebdaabda7"
-    },
-    {
-      "skill": "tier0-quant-falsification",
-      "origin": "TIER0_GOVERNANCE_DIRECTIVE",
-      "upstream_repo": "tier0-quant",
-      "commit_sha": "local",
-      "license": "MIT",
-      "source_rel_path": ".claude/skills/tier0-quant-falsification/SKILL.md",
-      "keywords": [
-        "nautilus",
-        "hftbacktest",
-        "cpcv",
-        "falsification",
-        "decimal",
-        "risk",
-        "pit"
-      ],
-      "skill_sha256": "7e0ad0c98627052bc2645a7c06a69667b4401807bae86a5fdb688c98c06d8bbc"
-    },
-    {
-      "skill": "tier0-upstream-convergence",
-      "origin": "TIER0_GOVERNANCE_DIRECTIVE",
-      "upstream_repo": "tier0-quant",
-      "commit_sha": "local",
-      "license": "MIT",
-      "source_rel_path": ".claude/skills/tier0-upstream-convergence/SKILL.md",
-      "keywords": [
-        "adr",
-        "charter",
-        "dagster",
-        "docker",
-        "github",
-        "mlflow",
-        "optuna",
-        "orca",
-        "tailnet",
-        "upstream",
-        "zensical"
-      ],
-      "skill_sha256": "8f99854005bb15146794916437c5d51aa42a1db33c768f882b35919dca1b532d"
-    },
-    {
-      "skill": "tier0-upstream-dashboards-and-observability",
-      "origin": "TIER0_GOVERNANCE_DIRECTIVE",
-      "upstream_repo": "tier0-quant",
-      "commit_sha": "local",
-      "license": "MIT",
-      "source_rel_path": ".claude/skills/tier0-upstream-dashboards-and-observability/SKILL.md",
-      "keywords": [
-        "dashboard",
-        "prometheus",
-        "grafana",
-        "opentelemetry",
-        "finos",
-        "openbb",
-        "tearsheet",
-        "duckdb"
-      ],
-      "skill_sha256": "bd06ce1103ef542431a9ce3c84ee49cbf561514abc09471e49168b4c7ed61b46"
+      "skill_sha256": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d"
     },
     {
       "skill": "verification-before-completion",
       "origin": "UPSTREAM_VERBATIM",
       "upstream_repo": "https://github.com/obra/superpowers",
-      "commit_sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "commit_sha": "3be5aad3dd2400ef23b15680969f4bcd3b6d7b8b",
       "license": "MIT",
-      "source_rel_path": "skills/verification-before-completion/SKILL.md",
+      "source_rel_path": ".agents/skills/verification-before-completion/SKILL.md",
       "keywords": [
         "verify",
         "evidence",
         "empirical",
         "completion",
-        "gate",
-        "commit"
+        "gate"
       ],
       "skill_sha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
     }
   ],
-  "lock_sha256": "56be9f60d77d2786490703b3d6e8c6b61513007a599d276ca7e2504614255b31"
+  "lock_sha256": "3b0ad22a002d04727dc2194e6215e703db718ee863608a2ea2e2fe36ac8f8392"
 }

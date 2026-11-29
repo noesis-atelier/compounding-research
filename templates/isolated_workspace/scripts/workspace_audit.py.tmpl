@@ -28,6 +28,7 @@ _UI_SUFFIXES = {".html", ".js", ".css"}
 _REQUIRED_FILES = (
     "workspace.toml",
     "orca.yaml",
+    "convergence-lanes.yaml",
     "UPSTREAM_SKILLS_LOCK.json",
     ".mcp.json",
     ".codex/config.toml",
@@ -139,25 +140,7 @@ def _check_xerj_entry(
 
 def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    mcp_servers = json.loads((root / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {})
-    for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
-        errors.extend(
-            _check_cbm_env(
-                f".mcp.json[{cbm_key}]", mcp_servers.get(cbm_key, {}).get("env", {}), root
-            )
-        )
-    mcp_xerj = mcp_servers.get("xerj", {})
-    errors.extend(
-        _check_xerj_entry(
-            ".mcp.json",
-            [str(a) for a in mcp_xerj.get("args", [])],
-            mcp_xerj.get("env", {}),
-            root,
-            cfg,
-        )
-    )
-
-    for rel in (".gemini/settings.json", ".agents/mcp_config.json"):
+    for rel in (".mcp.json", ".gemini/settings.json", ".agents/mcp_config.json"):
         servers = json.loads((root / rel).read_text(encoding="utf-8")).get("mcpServers", {})
         if "codebase-memory" in servers:
             errors.append(f"{rel} forbids duplicate 'codebase-memory' entry")
@@ -177,12 +160,15 @@ def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
 
     codex = tomllib.loads((root / ".codex" / "config.toml").read_text(encoding="utf-8"))
     c_servers = codex.get("mcp_servers", {})
-    for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
-        errors.extend(
-            _check_cbm_env(
-                f".codex/config.toml[{cbm_key}]", c_servers.get(cbm_key, {}).get("env", {}), root
-            )
+    if "codebase-memory" in c_servers:
+        errors.append(".codex/config.toml forbids duplicate 'codebase-memory' entry")
+    errors.extend(
+        _check_cbm_env(
+            ".codex/config.toml[codebase-memory-mcp]",
+            c_servers.get("codebase-memory-mcp", {}).get("env", {}),
+            root,
         )
+    )
     cxerj = c_servers.get("xerj", {})
     errors.extend(
         _check_xerj_entry(
@@ -198,12 +184,15 @@ def _check_mcp_isolation(root: Path, cfg: dict[str, Any]) -> list[str]:
             errors.append(f".codex/config.toml must disable {trading_srv}")
 
     oc_mcp = json.loads((root / "opencode.json").read_text(encoding="utf-8")).get("mcp", {})
-    for cbm_key in ("codebase-memory", "codebase-memory-mcp"):
-        errors.extend(
-            _check_cbm_env(
-                f"opencode.json[{cbm_key}]", oc_mcp.get(cbm_key, {}).get("environment", {}), root
-            )
+    if "codebase-memory" in oc_mcp:
+        errors.append("opencode.json forbids duplicate 'codebase-memory' entry")
+    errors.extend(
+        _check_cbm_env(
+            "opencode.json[codebase-memory-mcp]",
+            oc_mcp.get("codebase-memory-mcp", {}).get("environment", {}),
+            root,
         )
+    )
     oxerj = oc_mcp.get("xerj", {})
     errors.extend(
         _check_xerj_entry(
@@ -228,11 +217,18 @@ def _check_skills_and_orca(root: Path, cfg: dict[str, Any]) -> list[str]:
     if lock.get("lock_sha256") != expected_sha or lock.get("skills_count") != len(skills):
         errors.append("UPSTREAM_SKILLS_LOCK.json checksum or count mismatch")
     skill_names = {str(s["skill"]) for s in skills if isinstance(s, dict) and "skill" in s}
-    if len(skill_names) != 14 or (skill_names & _TRADING_SKILLS):
-        errors.append(f"Isolated skills must be 14 general skills (got {skill_names})")
+    if not skill_names or (skill_names & _TRADING_SKILLS):
+        errors.append(f"Isolated skills must be non-empty general skills (got {skill_names})")
+    for sk in skills:
+        rel_p = str(sk.get("source_rel_path", "")).strip()
+        sp = root / rel_p if rel_p else root / ".agents" / "skills" / str(sk["skill"]) / "SKILL.md"
+        if not sp.is_file() or hashlib.sha256(sp.read_bytes()).hexdigest() != str(
+            sk.get("skill_sha256", "")
+        ):
+            errors.append(f"Isolated skill missing or SHA-256 mismatch on disk: {sk.get('skill')}")
 
-    orca = yaml.safe_load((root / "orca.yaml").read_text(encoding="utf-8")) or {}
-    for ln in orca.get("lanes", []):
+    lanes_doc = yaml.safe_load((root / "convergence-lanes.yaml").read_text(encoding="utf-8")) or {}
+    for ln in lanes_doc.get("lanes", []):
         if isinstance(ln, dict) and ln.get("track") == "TRADING":
             errors.append(f"TRADING lane forbidden in isolated workspace: {ln.get('id')}")
     _, lane_v = load_and_validate_orca(

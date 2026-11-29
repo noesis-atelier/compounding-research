@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 import yaml
 from scripts.isolate_workspace import compute_ports, provision_workspace
 
-from sota_convergence.lanes import load_and_validate_orca
+from sota_convergence.lanes import load_and_validate_orca, validate_orca_yaml_schema
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,16 +109,20 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         assert dag_cfg["telemetry"]["enabled"] is False
 
         lock = json.loads((dest / "UPSTREAM_SKILLS_LOCK.json").read_text("utf-8"))
-        assert lock["skills_count"] == 14
+        assert lock["skills_count"] == 4
         expected_sha = hashlib.sha256(
             json.dumps(lock["skills"], sort_keys=True).encode()
         ).hexdigest()
         assert lock["lock_sha256"] == expected_sha
-        locked_names = {s["skill"] for s in lock["skills"]}
-        assert "-".join(("tier0", "quant", "falsification")) not in locked_names
+        for sk in lock["skills"]:
+            skill_file = dest / sk["source_rel_path"]
+            assert skill_file.is_file()
+            assert hashlib.sha256(skill_file.read_bytes()).hexdigest() == sk["skill_sha256"]
 
+        # Verify deduplicated codebase-memory-mcp across ALL 5 MCP configs
         mcp_cfg = json.loads((dest / ".mcp.json").read_text("utf-8"))
-        cbm_env = mcp_cfg["mcpServers"]["codebase-memory"]["env"]
+        assert "codebase-memory" not in mcp_cfg["mcpServers"]
+        cbm_env = mcp_cfg["mcpServers"]["codebase-memory-mcp"]["env"]
         xerj_env = mcp_cfg["mcpServers"]["xerj"]["env"]
         assert Path(cbm_env["CBM_ALLOWED_ROOT"]).resolve() == dest.resolve()
         assert cbm_env["CBM_RUNTIME_DIR"].startswith(f"{Path('/', 'tmp')}/cbm-")
@@ -126,6 +131,8 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         assert xerj_env["XERJ_DISABLE_FEEDBACK"] == "true"
 
         for rel in (
+            "orca.yaml",
+            "convergence-lanes.yaml",
             ".codex/config.toml",
             "opencode.json",
             ".gemini/settings.json",
@@ -135,12 +142,24 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         ):
             assert (dest / rel).is_file(), f"Missing {rel}"
 
+        codex_cfg = tomllib.loads((dest / ".codex" / "config.toml").read_text("utf-8"))
+        assert codex_cfg["features"]["multi_agent_v2"] is True
+        assert "codebase-memory" not in codex_cfg["mcp_servers"]
+        assert "codebase-memory-mcp" in codex_cfg["mcp_servers"]
+
+        oc_cfg = json.loads((dest / "opencode.json").read_text("utf-8"))
+        assert oc_cfg["model"] == "anthropic/claude-opus-5-5"
+        assert "codebase-memory" not in oc_cfg["mcp"]
+        assert "codebase-memory-mcp" in oc_cfg["mcp"]
+
         for rel in (".gemini/settings.json", ".agents/mcp_config.json"):
             servers = json.loads((dest / rel).read_text("utf-8"))["mcpServers"]
             assert "codebase-memory" not in servers
             assert Path(servers["codebase-memory-mcp"]["env"]["CBM_ALLOWED_ROOT"]).resolve() == (
                 dest.resolve()
             )
+
+        assert validate_orca_yaml_schema(dest) == []
 
         cfg = tomllib.loads((dest / "workspace.toml").read_text("utf-8"))
         audit_spec = importlib.util.spec_from_file_location(
@@ -157,6 +176,68 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
         assert lane_v == []
         assert len(summary["lane_ids"]) == 3
         assert (dest / "topics" / "isolated-baseline" / "topic.toml").is_file()
+
+        # Verify launch_lanes.sh with stubbed Orca 1.4.280 binary (MODE=workers & MODE=agents)
+        stub_bin = tmp_path / "stub_bin"
+        stub_bin.mkdir()
+        log_file = tmp_path / "orca_invocations.log"
+        orca_stub = stub_bin / "orca"
+        orca_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            f'printf "%s\\n" "$*" >> "{log_file}"\n'
+            'if [[ "$1" == "orchestration" && "$2" == "run-create" ]]; then\n'
+            '  printf \'{"ok":true,"result":{"runId":"run-stub-123"}}\\n\'\n'
+            "else\n"
+            "  printf '{\"ok\":true}\\n'\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        orca_stub.chmod(orca_stub.stat().st_mode | stat.S_IXUSR)
+
+        env = dict(os.environ)
+        env["PATH"] = f"{stub_bin}:{env.get('PATH', '')}"
+        bash_bin = shutil.which("bash")
+        assert bash_bin is not None
+
+        w_proc = subprocess.run(
+            [bash_bin, str(dest / "scripts" / "launch_lanes.sh"), "--mode", "workers"],
+            cwd=dest,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "run-stub-123" in w_proc.stdout
+        calls = log_file.read_text(encoding="utf-8").splitlines()
+        run_create = [c for c in calls if "run-create" in c]
+        assert len(run_create) == 1
+        assert "--objective" in run_create[0]
+        assert "--title" not in run_create[0]
+        dispatches = [c for c in calls if "worker-start" in c]
+        assert len(dispatches) == 3
+        assert all("--run run-stub-123" in d for d in dispatches)
+        assert any("--agent claude" in d and "--model claude-fable-5-2" in d for d in dispatches)
+        assert any("--agent codex" in d and "--model gpt-6.2-astra" in d for d in dispatches)
+        assert any(
+            "--agent antigravity" in d and "--model gemini-4-neon-xhigh" in d for d in dispatches
+        )
+
+        a_proc = subprocess.run(
+            [bash_bin, str(dest / "scripts" / "launch_lanes.sh"), "--mode", "agents"],
+            cwd=dest,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert a_proc.returncode == 0
+        agent_calls = log_file.read_text(encoding="utf-8").splitlines()
+        assert any(
+            "agent launch" in c
+            and "--agent antigravity" in c
+            and "--model gemini-4-neon-xhigh" in c
+            for c in agent_calls
+        )
     finally:
         cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
         if cbm_rt and Path(cbm_rt).exists():

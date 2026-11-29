@@ -1,23 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "anthropic/claude-sonnet-5-5",
+  "model": "anthropic/claude-opus-5-5",
   "instructions": [
     "AGENTS.md",
     "CLAUDE.md"
   ],
   "mcp": {
-    "codebase-memory": {
-      "type": "local",
-      "command": [
-        "{{WORKSPACE_ROOT}}/scripts/cbm_mcp.sh"
-      ],
-      "environment": {
-        "CBM_CACHE_DIR": "{{WORKSPACE_ROOT}}/artifacts/cbm-cache",
-        "CBM_RUNTIME_DIR": "{{CBM_RUNTIME_DIR}}",
-        "CBM_ALLOWED_ROOT": "{{WORKSPACE_ROOT}}"
-      },
-      "enabled": true
-    },
     "codebase-memory-mcp": {
       "type": "local",
       "command": [

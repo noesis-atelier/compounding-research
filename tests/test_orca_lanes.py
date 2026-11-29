@@ -9,26 +9,32 @@ from typing import Any
 import pytest
 import yaml
 
-from sota_convergence.lanes import load_and_validate_orca
+from sota_convergence.lanes import load_and_validate_orca, validate_orca_yaml_schema
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _copy_orca_workspace(tmp_path: Path) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    for rel in ("orca.yaml", "upstream-map.toml", "UPSTREAM_SKILLS_LOCK.json"):
+    for rel in (
+        "orca.yaml",
+        "convergence-lanes.yaml",
+        "upstream-map.toml",
+        "UPSTREAM_SKILLS_LOCK.json",
+    ):
         shutil.copy2(REPO_ROOT / rel, tmp_path / rel)
     shutil.copytree(REPO_ROOT / "docker", tmp_path / "docker")
     shutil.copytree(REPO_ROOT / "rules", tmp_path / "rules")
+    shutil.copytree(REPO_ROOT / ".agents", tmp_path / ".agents")
     return tmp_path
 
 
 def _mutate_orca(tmp_path: Path, mutator: Any) -> list[str]:
     root = _copy_orca_workspace(tmp_path)
-    orca_path = root / "orca.yaml"
-    orca = yaml.safe_load(orca_path.read_text(encoding="utf-8"))
+    lanes_path = root / "convergence-lanes.yaml"
+    orca = yaml.safe_load(lanes_path.read_text(encoding="utf-8"))
     mutator(orca)
-    orca_path.write_text(yaml.safe_dump(orca, sort_keys=False), encoding="utf-8")
+    lanes_path.write_text(yaml.safe_dump(orca, sort_keys=False), encoding="utf-8")
     _, violations = load_and_validate_orca(root)
     return violations
 
@@ -141,7 +147,10 @@ def test_orca_rejects_empty_fallback(tmp_path: Path, bad_fallback: Any) -> None:
 
 def test_orca_accepts_list_fallback(tmp_path: Path) -> None:
     def _mut(orca: dict[str, Any]) -> None:
-        orca["lanes"][0]["models"]["fallback"] = ["antigravity:antigravity", "codex:gpt-6.2-astra"]
+        orca["lanes"][0]["models"]["fallback"] = [
+            "antigravity:gemini-4-neon-xhigh",
+            "codex:gpt-6.2-astra",
+        ]
 
     assert _mutate_orca(tmp_path, _mut) == []
 
@@ -235,14 +244,14 @@ def test_orca_enforces_fail_closed_skills_lock_when_omitted_or_absent(
 ) -> None:
     root = _copy_orca_workspace(tmp_path)
     (root / "UPSTREAM_SKILLS_LOCK.json").unlink()
-    orca_path = root / "orca.yaml"
-    orca = yaml.safe_load(orca_path.read_text(encoding="utf-8"))
+    lanes_path = root / "convergence-lanes.yaml"
+    orca = yaml.safe_load(lanes_path.read_text(encoding="utf-8"))
     if lock_val is None:
         orca.pop("upstream_skills_lock", None)
     else:
         orca["upstream_skills_lock"] = lock_val
     orca["lanes"][0]["skills"].append("hallucinated-skill")
-    orca_path.write_text(yaml.safe_dump(orca, sort_keys=False), encoding="utf-8")
+    lanes_path.write_text(yaml.safe_dump(orca, sort_keys=False), encoding="utf-8")
     _, violations = load_and_validate_orca(root)
     assert any("upstream_skills_lock" in v for v in violations)
 
@@ -285,7 +294,7 @@ def test_orca_rejects_model_collusion_whitespace_cross_swap_and_unknown_agents(
     v5 = _mutate_orca(
         tmp_path / "c5",
         lambda o: o["lanes"][0]["models"].__setitem__(
-            "fallback", ["antigravity:antigravity", "ghost3:m3"]
+            "fallback", ["antigravity:gemini-4-neon-xhigh", "ghost3:m3"]
         ),
     )
     assert any("unknown agents" in v for v in v5)
@@ -465,7 +474,7 @@ def test_orca_fails_closed_on_malformed_yaml_compose_and_corrupt_skills_lock(
     assert any("topology.mac_broker_ports must be 0" in v for v in v_topo)
 
     root_list = _copy_orca_workspace(tmp_path / "list_orca")
-    (root_list / "orca.yaml").write_text("- item1\n", encoding="utf-8")
+    (root_list / "convergence-lanes.yaml").write_text("- item1\n", encoding="utf-8")
     _, v_list = load_and_validate_orca(root_list)
     assert any("Missing top-level topology" in v for v in v_list)
 
@@ -477,3 +486,46 @@ def test_orca_fails_closed_on_malformed_yaml_compose_and_corrupt_skills_lock(
     (root_lock / "UPSTREAM_SKILLS_LOCK.json").write_text("{corrupt-json", encoding="utf-8")
     _, v_lock = load_and_validate_orca(root_lock)
     assert any("upstream_skills_lock" in v for v in v_lock)
+
+
+def test_orca_yaml_rejects_unparsed_bloat_masked_archive_and_unpinned_model(
+    tmp_path: Path,
+) -> None:
+    assert validate_orca_yaml_schema(REPO_ROOT) == []
+
+    root = _copy_orca_workspace(tmp_path / "bloat")
+    raw = yaml.safe_load((root / "orca.yaml").read_text(encoding="utf-8"))
+    raw["lanes"] = []
+    raw["scripts"]["dev"] = "echo unparsed"
+    raw["scripts"]["archive"] = "rm -rf .venv || true"
+    raw["setupAgentStartupPolicy"] = "bogus"
+    (root / "orca.yaml").write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    errs = validate_orca_yaml_schema(root)
+    assert any("unparsed keys" in e for e in errs)
+    assert any("unparsed scripts keys" in e for e in errs)
+    assert any("|| true" in e for e in errs)
+    assert any("setupAgentStartupPolicy" in e for e in errs)
+
+    v_unpin = _mutate_orca(
+        tmp_path / "unpin",
+        lambda o: o["lanes"][0]["models"].__setitem__("fallback", ["antigravity:antigravity"]),
+    )
+    assert any("unpinned antigravity model" in v for v in v_unpin)
+
+
+def test_orca_rejects_local_commit_sha_and_tampered_skill_file(tmp_path: Path) -> None:
+    import json
+
+    root = _copy_orca_workspace(tmp_path / "skills_tamper")
+    lock_p = root / "UPSTREAM_SKILLS_LOCK.json"
+    lock = json.loads(lock_p.read_text(encoding="utf-8"))
+    lock["skills"][0]["commit_sha"] = "local"
+    lock_p.write_text(json.dumps(lock), encoding="utf-8")
+    _, v_sha = load_and_validate_orca(root)
+    assert any("40-char hex" in v for v in v_sha)
+
+    root2 = _copy_orca_workspace(tmp_path / "skills_hash")
+    first_skill = json.loads((root2 / "UPSTREAM_SKILLS_LOCK.json").read_text("utf-8"))["skills"][0]
+    (root2 / first_skill["source_rel_path"]).write_text("# tampered\n", encoding="utf-8")
+    _, v_hash = load_and_validate_orca(root2)
+    assert any("skill hash" in v for v in v_hash)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import tomllib
@@ -14,6 +15,7 @@ import mlflow
 import optuna
 import sota_convergence.contracts as sc
 from dagster import Definitions, MaterializeResult, MetadataValue, asset
+from sota_convergence.definitions import count_mlflow_runs
 from sota_convergence.manifest import discover_adrs
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
@@ -43,6 +45,22 @@ def _mat(**kw: Any) -> MaterializeResult:
         return MetadataValue.text(v) if isinstance(v, str) else MetadataValue.json(v)
 
     return MaterializeResult(metadata={k: _wrap(v) for k, v in kw.items()})
+
+
+def _receipt_statuses() -> dict[str, sc.GateStatus]:
+    raw = os.environ.get("WORKSPACE_GATE_RECEIPT", "").strip()
+    if not raw or not (p := Path(raw)).is_file():
+        return {}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    gates = data.get("gates", data) if isinstance(data, dict) else {}
+    valid = {s.value for s in sc.GateStatus}
+    out: dict[str, sc.GateStatus] = {}
+    if isinstance(gates, dict):
+        for gid, val in gates.items():
+            st = val.get("status") if isinstance(val, dict) else val
+            if isinstance(st, str) and st in valid:
+                out[str(gid)] = sc.GateStatus(st)
+    return out
 
 
 @asset(group_name="convergence_privacy")
@@ -87,42 +105,66 @@ def general_research_ratchet_asset() -> MaterializeResult:
     )
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir)
-        uri = os.environ.get("WORKSPACE_MLFLOW_URI", "").strip()
+        uri = (
+            os.environ.get("MLFLOW_TRACKING_URI", "").strip()
+            or os.environ.get("WORKSPACE_MLFLOW_URI", "").strip()
+        )
         client = mlflow.MlflowClient(uri or f"sqlite:///{(tmp / 'mlflow.db').as_posix()}")
         exp_n = "isolated_general_research"
         exp = client.get_experiment_by_name(exp_n)
         eid = exp.experiment_id if exp else client.create_experiment(exp_n)
+        last_run_id = "none"
         for tr in study.trials:
             run = client.create_run(eid)
-            client.log_metric(run.info.run_id, "sandbox_score", float(tr.value or 0.0))
-            client.set_terminated(run.info.run_id)
-        trial_n = len(client.search_runs([eid]))
-        ledger = DualMemoryLedger(tmp / "memory")
+            last_run_id = run.info.run_id
+            client.log_metric(last_run_id, "sandbox_score", float(tr.value or 0.0))
+            client.set_terminated(last_run_id)
+        trial_n = count_mlflow_runs(client, eid)
+        mem_dir = os.environ.get("WORKSPACE_MEMORY_DIR", "").strip()
+        ledger = DualMemoryLedger(Path(mem_dir) if mem_dir else tmp / "memory")
         crowded = ledger.has_prior_failure_fingerprint(("monty", "optuna"))
+        statuses = {
+            **_receipt_statuses(),
+            "zero_trust_sandbox_isolation": sc.GateStatus.PASS,
+            "novelty_anti_crowding_memory_check": (
+                sc.GateStatus.FAIL if crowded else sc.GateStatus.PASS
+            ),
+            "mlflow_cumulative_trial_logged": (
+                sc.GateStatus.PASS if trial_n >= 1 else sc.GateStatus.FAIL
+            ),
+        }
         verdicts = tuple(
             sc.GateVerdict(
                 gate_id=g,
-                status=(
-                    sc.GateStatus.FAIL
-                    if (g == "novelty_anti_crowding_memory_check" and crowded)
-                    else sc.GateStatus.PASS
-                ),
+                status=statuses.get(g, sc.GateStatus.DISCARD_INSUFFICIENT_EVIDENCE),
                 metric_name=g,
-                observed=1.0,
-                threshold=0.5,
+                observed=1.0 if statuses.get(g) == sc.GateStatus.PASS else 0.0,
+                threshold=1.0,
             )
             for g in TRACK_REGISTRY[sc.ConvergenceTrack.GENERAL_RESEARCH].mandatory_gates
         )
         out = evaluate_ratchet(
-            candidate_id="dagster-isolated-probe",
+            candidate_id=f"dagster-isolated-{last_run_id}",
             track_name=sc.ConvergenceTrack.GENERAL_RESEARCH.value,
             trial_number=trial_n,
             baseline_score=4.0,
             candidate_score=float(study.best_value),
             verdicts=verdicts,
         )
+        ledger.append(
+            sc.MemoryRecord(
+                record_id=f"dagster-{last_run_id}",
+                kind=sc.MemoryKind.EXPERIMENTATION,
+                track=sc.ConvergenceTrack.GENERAL_RESEARCH,
+                hypothesis_summary="Isolated Monty sandbox Optuna probe",
+                outcome=out.action,
+                fingerprint_tags=("monty", "optuna"),
+                failed_gates=out.failed_gates,
+            )
+        )
     return _mat(
         ratchet_action=out.action.value,
+        failed_gates=list(out.failed_gates),
         candidate_score=out.candidate_score,
         mlflow_trials=trial_n,
     )

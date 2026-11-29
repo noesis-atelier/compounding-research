@@ -10,15 +10,15 @@ By late 2026, monolithic "AI Scientist" scripts and chat-driven multi-agent loop
 
 ## Decision
 
-Adopt a strictly decoupled **7-Plane Convergence Architecture** codified in `upstream-map.toml`:
+Adopt a strictly decoupled **7-Plane Convergence Architecture** codified in `upstream-map.toml` (`52/52` active disjoint winners):
 
-1. **`P1` Evolutionary Algorithm & Code Discovery:** `skydiscover`, `shinka-evolve`, and `autoresearch-ratchet`.
-2. **`P2` Reflective Textual-Feedback & Policy Optimization:** `dspy` and `gepa`.
-3. **`P3` World Model, Literature Grounding & Dual Memory:** `paper-qa`, `openscholar`, `xerj`, and `zensical`.
-4. **`P4` Domain-Native Quant & Multi-Topic Discovery:** `nautilus_trader`, `hftbacktest`, `polars`, and `duckdb`.
-5. **`P5` State-Based Eval Harnesses & Zero-Trust Sandboxes:** `inspect-ai`, `harbor`, `pydantic-monty`, `microsandbox`, and `openhands`.
-6. **`P6` Durable Orchestration, Trial Ledgers & Reactive Portals:** `dagster`, `mlflow`, `optuna`, `marimo`, `prometheus`, `grafana`, and `opentelemetry-sdk`.
-7. **`P7` Falsification, Formal & Supply-Chain Security Oracles:** `skfolio`, `ml4t-diagnostic`, `arch`, `statsmodels`, `hypothesis`, `pytest`, `ruff`, `ty`, `ast-grep`, `gitleaks`, and `shellcheck`.
+1. **`P1` Evolutionary Algorithm & Code Discovery (3):** `skydiscover`, `shinka-evolve`, and `autoresearch-ratchet`.
+2. **`P2` Reflective Textual-Feedback & Policy Optimization (2):** `dspy` and `gepa`.
+3. **`P3` World Model, Literature Grounding & Dual Memory (6):** `paper-qa`, `openscholar`, `xerj`, `zensical`, `codebase-memory-mcp`, and `mcp`.
+4. **`P4` Domain-Native Quant & Multi-Topic Discovery (4):** `nautilus_trader`, `hftbacktest`, `polars`, and `duckdb`.
+5. **`P5` State-Based Eval Harnesses & Zero-Trust Sandboxes (7):** `inspect-ai`, `harbor`, `pydantic-monty`, `microsandbox`, `openhands`, `promptfoo`, and `skillevaluator`.
+6. **`P6` Durable Orchestration, Trial Ledgers & Reactive Portals (11):** `dagster`, `mlflow`, `optuna`, `marimo`, `prometheus`, `prometheus-client`, `grafana`, `opentelemetry-sdk`, `uv`, `orca`, and `pydantic`.
+7. **`P7` Falsification, Formal & Supply-Chain Security Oracles (19):** `skfolio`, `ml4t-diagnostic`, `arch`, `statsmodels`, `hypothesis`, `pytest`, `ruff`, `ty`, `ast-grep`, `gitleaks`, `shellcheck`, `doubleml`, `mapie`, `z3`, `crosshair`, `trivy`, `osv-scanner`, `syft`, and `zizmor`.
 
 Each winner is assigned disjointly to one plane; overlapping tools (`wandb`, `mlfinlab`, `crewai`, `deepeval`, `rdagent`, `streamlit`, custom web UIs) are explicitly placed in `rejected_overlaps`.
 

@@ -245,6 +245,13 @@ def provision_workspace(
     (dest_real / "UPSTREAM_SKILLS_LOCK.json").write_text(
         _filtered_skills_lock(repo_root), encoding="utf-8"
     )
+    src_skills = repo_root / ".agents" / "skills"
+    if src_skills.is_dir():
+        dst_skills = dest_real / ".agents" / "skills"
+        dst_skills.mkdir(parents=True, exist_ok=True)
+        for skill_dir in sorted(src_skills.iterdir()):
+            if skill_dir.is_dir() and skill_dir.name not in _TRADING_SKILLS:
+                shutil.copytree(skill_dir, dst_skills / skill_dir.name, dirs_exist_ok=True)
 
     art = _mkdir700(dest_real / "artifacts")
     art_subs = "hosts memory inspect-logs xerj-data xerj-home xerj-autoindex-state cbm-cache"

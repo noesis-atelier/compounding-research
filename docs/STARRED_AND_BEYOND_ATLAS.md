@@ -60,7 +60,7 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | **P5** | [firecracker-microvm/firecracker](https://github.com/firecracker-microvm/firecracker) | KVM lightweight microVM isolation | Noesis remote multi-tenant untrusted execution bursts |
 | **P5** | [gvisor/gvisor](https://github.com/gvisor/gvisor) | User-space OCI container kernel sandbox | Defense-in-depth syscall interposition for CI runners |
 | **P5** | [libkrun/libkrun](https://github.com/libkrun/libkrun) | Embeddable dynamic-library VMM backing `microsandbox` | Direct macOS/Linux microVM embedding |
-| **P5** | [harbor-framework/terminal-bench-1](https://github.com/harbor-framework/terminal-bench-1) | Terminal-agent container benchmark suite | Multi-step CLI harness grading via `harbor` |
+| **P5** | [harbor-framework/terminal-bench-1](https://github.com/harbor-framework/terminal-bench-1) | Terminal-agent container benchmark suite (upgraded upstream to `Terminal-Bench 4.1.0`) | Multi-step CLI harness grading via `harbor` |
 | **P5** | [cocoonstack/cocoon](https://github.com/cocoonstack/cocoon) | Confidential VM & TEE execution runtime | Hardware-attested confidential research sandboxes |
 | **P6** | [NixOS/nix](https://github.com/NixOS/nix) | Content-addressed reproducible OS/tool derivations | Hermetic multi-host system pinning across Mac/Noesis |
 | **P6** | [prefix-dev/pixi](https://github.com/prefix-dev/pixi) | Cross-platform native/Conda+PyPI lock manager | Native C/CUDA binary pinning if wheels prove insufficient |

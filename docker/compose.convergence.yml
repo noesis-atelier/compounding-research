@@ -343,6 +343,7 @@ services:
       - XERJ_BIND_ADDRESS=0.0.0.0
       - XERJ_ALLOW_INSECURE_NETWORK_BIND=true
       - XERJ_DISABLE_FEEDBACK=true
+      - XERJ_EMBED_MODE=neural
       - TOKIO_WORKER_THREADS=4
       - RAYON_NUM_THREADS=4
     command:
@@ -375,7 +376,7 @@ services:
       - /tmp
     user: "1000:1000"
     volumes:
-      - ..:/workspace:ro
+      - ../topics:/workspace/topics:ro
     environment:
       - HOME=/tmp
       - USER=sandbox

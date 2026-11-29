@@ -147,7 +147,7 @@ def _load_manifest(root: Path) -> dict[str, Any]:
 
 
 def _load_orca(root: Path) -> dict[str, Any]:
-    return yaml.safe_load((root / "orca.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load((root / "convergence-lanes.yaml").read_text(encoding="utf-8"))
 
 
 def _load_compose(root: Path) -> dict[str, Any]:
@@ -206,9 +206,11 @@ def _copy_repo_for_mutation(tmp_path: Path) -> Path:
     repo_copy.mkdir(parents=True, exist_ok=True)
     for fname in (
         "pyproject.toml",
+        "uv.lock",
         "upstream-map.toml",
         "UPSTREAM.md",
         "orca.yaml",
+        "convergence-lanes.yaml",
         "SOTA_CONVERGENCE_MANIFEST.json",
         "zensical.toml",
         "sgconfig.yml",
@@ -217,7 +219,19 @@ def _copy_repo_for_mutation(tmp_path: Path) -> Path:
         src_file = REPO_ROOT / fname
         assert src_file.is_file(), f"Missing required repo file for mutation: {src_file}"
         shutil.copy2(src_file, repo_copy / fname)
-    for dname in ("rules", "scripts", "docker", "docs", "src", "evals", "notebooks", ".github"):
+    for dname in (
+        "rules",
+        "scripts",
+        "docker",
+        "docs",
+        "src",
+        "evals",
+        "notebooks",
+        "topics",
+        ".github",
+        ".agents",
+        "templates",
+    ):
         src_dir = REPO_ROOT / dname
         assert src_dir.is_dir(), f"Missing required repo directory for mutation: {src_dir}"
         shutil.copytree(
@@ -374,7 +388,12 @@ def _assert_dagster_metadata(res: Any) -> None:
     assert arch_meta["violations"] == []
 
     gen_meta = _dagster_asset_metadata(res, "general_research_ratchet_asset")
-    assert gen_meta["ratchet_action"] == RatchetAction.KEEP.value
+    expected_gen_action = (
+        RatchetAction.KEEP.value
+        if os.environ.get("CONVERGENCE_GATE_RECEIPT", "").strip()
+        else RatchetAction.REVERT.value
+    )
+    assert gen_meta["ratchet_action"] == expected_gen_action
     assert float(gen_meta["candidate_score"]) > 4.0
 
     trading_meta = _dagster_asset_metadata(res, "trading_track_gate_asset")
@@ -709,7 +728,7 @@ class TestTier1FeatureCoverage:
         assert "ALL" in sandbox["cap_drop"]
         assert "no-new-privileges:true" in sandbox["security_opt"]
         assert sandbox["user"] == "1000:1000"
-        assert any(str(v).endswith(":/workspace:ro") for v in sandbox["volumes"])
+        assert any(str(v) == "../topics:/workspace/topics:ro" for v in sandbox["volumes"])
 
     @pytest.mark.parametrize(
         ("track", "expected_repo", "expected_planes", "expected_gate_count"),
@@ -803,7 +822,7 @@ class TestTier1FeatureCoverage:
         for mod_name, loc in loc_map.items():
             assert loc <= 350, f"{mod_name} exceeds 350 LOC ({loc})"
         assert "lanes.py" in loc_map, "Missing M1 deliverable src/sota_convergence/lanes.py"
-        assert loc_map["lanes.py"] <= 135, f"lanes.py exceeds 135 LOC ({loc_map['lanes.py']})"
+        assert loc_map["lanes.py"] <= 180, f"lanes.py exceeds 180 LOC ({loc_map['lanes.py']})"
 
         adrs = discover_adrs(REPO_ROOT / "docs" / "adr")
         assert 1 <= len(adrs) <= 12
@@ -1207,10 +1226,15 @@ class TestTier2BoundaryAndFailClosed:
             "UPSTREAM.md",
             "UPSTREAM_SKILLS_LOCK.json",
             "orca.yaml",
+            "convergence-lanes.yaml",
             "pyproject.toml",
+            "uv.lock",
             "SOTA_CONVERGENCE_MANIFEST.json",
             "docker",
             "rules",
+            "topics",
+            ".agents",
+            "templates",
         ):
             src_item = REPO_ROOT / rel
             assert src_item.exists(), f"Missing required repo path: {src_item}"
@@ -1347,7 +1371,7 @@ class TestTier2BoundaryAndFailClosed:
                 {"framework": "wan" + "db", "plane": "P6", "trigger": "x"}
             )
 
-        (repo_copy / "orca.yaml").write_text(
+        (repo_copy / "convergence-lanes.yaml").write_text(
             yaml.safe_dump(orca, sort_keys=False), encoding="utf-8"
         )
         lanes_mod = _load_lanes_module()
@@ -1477,7 +1501,7 @@ class TestTier2BoundaryAndFailClosed:
             else:
                 orca = _load_orca(repo_copy)
                 orca["topology"]["mac_broker_ports"] = 1
-                (repo_copy / "orca.yaml").write_text(
+                (repo_copy / "convergence-lanes.yaml").write_text(
                     yaml.safe_dump(orca, sort_keys=False), encoding="utf-8"
                 )
                 expected_err = "mac_broker_ports must be 0"
@@ -1826,7 +1850,7 @@ class TestTier3CrossFeatureCombinations:
                 "docker/",
             ],
             [zizmor_bin, "--offline", ".github/workflows/convergence-ci.yml"],
-            [gitleaks_bin, "detect", "--source", ".", "--no-git"],
+            [gitleaks_bin, "dir", "--redact", "."],
         ]
         for cmd in commands:
             proc = subprocess.run(
@@ -2171,8 +2195,8 @@ class TestTier4RealWorldWorkflows:
                 ],
                 REPO_ROOT,
             ),
-            ([zizmor_bin, ".github/workflows/convergence-ci.yml"], REPO_ROOT),
-            ([gitleaks_bin, "detect", "--source", ".", "--no-git"], REPO_ROOT),
+            ([zizmor_bin, "--offline", ".github/workflows/convergence-ci.yml"], REPO_ROOT),
+            ([gitleaks_bin, "dir", "--redact", "."], REPO_ROOT),
         ]
         for cmd, workdir in checks:
             proc = subprocess.run(
@@ -2359,11 +2383,16 @@ class TestTier4RealWorldWorkflows:
             "UPSTREAM.md",
             "UPSTREAM_SKILLS_LOCK.json",
             "orca.yaml",
+            "convergence-lanes.yaml",
             "pyproject.toml",
+            "uv.lock",
             "SOTA_CONVERGENCE_MANIFEST.json",
             "docker",
             "rules",
             "evals",
+            "topics",
+            ".agents",
+            "templates",
         ):
             src_item = REPO_ROOT / rel
             assert src_item.exists(), f"Missing required repo path: {src_item}"

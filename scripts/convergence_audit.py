@@ -108,9 +108,17 @@ _UPSTREAM_ROW_RE = re.compile(
     r"([^|]+?)\s*\|\s*(.+?)\s*\|$"
 )
 _SLUG_LINK_RE = re.compile(r"\[([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)\]\(https://github\.com/\1\)")
-_BAD_LICENSES = {"tbd", "todo", "unknown", "unlicensed", "proprietary", "bsl-1.1", "elv2"} | {
-    "sspl-1.0"
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_OSI_RUNTIME_LICENSES = {
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 OR MIT",
+    "BSD-3-Clause",
+    "MPL-2.0",
+    "NCSA",
+    "LGPL-3.0-or-later",
 }
+_ISOLATED_COPYLEFT_LICENSES = {"grafana": "AGPL-3.0", "shellcheck": "GPL-3.0"}
 _UI_SUFFIXES = {".html", ".js", ".css"}
 _BUCKET_SPECS: tuple[tuple[str, str, str], ...] = (
     ("BEYOND_STARRED_FRONTIER", "### 3b.", "## 4."),
@@ -148,8 +156,11 @@ def _audit_upstream_md(repo_root: Path, upstream_map: dict[str, Any]) -> tuple[l
             errors.append(f"UPSTREAM.md duplicate winner_id {winner_id!r}")
         if slug.lower() in slugs:
             errors.append(f"UPSTREAM.md duplicate GitHub slug {slug!r}")
-        if not lic or any(bad in lic.lower() for bad in _BAD_LICENSES):
-            errors.append(f"UPSTREAM.md disallowed/empty license {lic!r} on {winner_id}")
+        iso_lic = _ISOLATED_COPYLEFT_LICENSES.get(winner_id)
+        if lic not in _OSI_RUNTIME_LICENSES and lic != iso_lic:
+            errors.append(
+                f"UPSTREAM.md disallowed/non-allowlisted SPDX license {lic!r} on {winner_id}"
+            )
         seen_ids.add(winner_id)
         seen_pairs.add((plane, winner_id))
         slugs.add(slug.lower())
@@ -267,17 +278,35 @@ def _audit_skills_lock(repo_root: Path) -> list[str]:
     if lock.get("lock_sha256") != expected_sha:
         errors.append("UPSTREAM_SKILLS_LOCK.json lock_sha256 checksum mismatch")
     for sk in skills:
+        sname = str(sk.get("skill", "")).strip()
         lic = str(sk.get("license", "")).strip()
-        if not lic or any(bad in lic.lower() for bad in _BAD_LICENSES):
-            errors.append(f"UPSTREAM_SKILLS_LOCK.json bad license {lic!r} on {sk.get('skill')}")
+        if lic not in _OSI_RUNTIME_LICENSES:
+            errors.append(f"UPSTREAM_SKILLS_LOCK.json bad license {lic!r} on {sname}")
+        sha_commit = str(sk.get("commit_sha", "")).strip()
+        if not _SHA40_RE.fullmatch(sha_commit):
+            errors.append(
+                f"UPSTREAM_SKILLS_LOCK.json non-immutable commit_sha {sha_commit!r} on {sname}"
+            )
+        rel_p = str(sk.get("source_rel_path", "")).strip()
+        skill_path = (
+            repo_root / rel_p if rel_p else repo_root / ".agents" / "skills" / sname / "SKILL.md"
+        )
+        if not skill_path.is_file():
+            errors.append(
+                f"UPSTREAM_SKILLS_LOCK.json missing skill file on disk: {rel_p or skill_path}"
+            )
+        elif hashlib.sha256(skill_path.read_bytes()).hexdigest() != str(sk.get("skill_sha256", "")):
+            errors.append(f"UPSTREAM_SKILLS_LOCK.json skill_sha256 mismatch on disk for {sname}")
     locked_names = {str(s["skill"]) for s in skills}
     if len(locked_names) != len(skills):
         errors.append("UPSTREAM_SKILLS_LOCK.json contains duplicate skill entries")
-    orca = yaml.safe_load((repo_root / "orca.yaml").read_text(encoding="utf-8")) or {}
-    used_names = {str(sk) for ln in orca.get("lanes", []) for sk in ln.get("skills", [])}
+    lanes_doc = (
+        yaml.safe_load((repo_root / "convergence-lanes.yaml").read_text(encoding="utf-8")) or {}
+    )
+    used_names = {str(sk) for ln in lanes_doc.get("lanes", []) for sk in ln.get("skills", [])}
     if orphans := sorted(locked_names - used_names):
         errors.append(
-            f"Orphan skills in UPSTREAM_SKILLS_LOCK.json not used in orca.yaml: {orphans}"
+            f"Orphan skills in UPSTREAM_SKILLS_LOCK.json unused in convergence-lanes: {orphans}"
         )
     return errors
 
@@ -628,10 +657,12 @@ def validate_compose(repo_root: Path) -> list[str]:
         if sandbox.user != "1000:1000" or sandbox.ports or sandbox.tmpfs != [tmp_mount]:
             errors.append("evolution-sandbox must use user 1000:1000, tmpfs, and zero ports")
         sandbox_vols = [str(v) for v in sandbox.volumes]
-        if "..:/workspace:ro" not in sandbox_vols or any(
-            len(vp := v.split(":")) != 3 or vp[2] != "ro" for v in sandbox_vols
+        if "../topics:/workspace/topics:ro" not in sandbox_vols or any(
+            len(vp := v.split(":")) != 3 or vp[2] != "ro" or vp[0] == ".." for v in sandbox_vols
         ):
-            errors.append("evolution-sandbox must mount ..:/workspace:ro and make all volumes :ro")
+            errors.append(
+                "evolution-sandbox must mount ../topics:/workspace/topics:ro (no repo/:rw mounts)"
+            )
 
     errors.extend(
         _validate_compose_cross_files(repo_root, compose.services, container_ports, port_bindings)

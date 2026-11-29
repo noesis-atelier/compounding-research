@@ -22,6 +22,7 @@ from sota_convergence.contracts import (
     MemoryKind,
     MemoryRecord,
 )
+from sota_convergence.definitions import count_mlflow_runs
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
 
@@ -60,6 +61,32 @@ def _resolve_mlflow_uri(raw: str, repo_root: Path) -> str:
     return _normalize_sqlite_uri("", repo_root / "mlflow.db")
 
 
+def _load_gate_receipt(path_raw: str) -> dict[str, tuple[GateStatus, float | None, str]]:
+    if not path_raw.strip():
+        return {}
+    path = Path(path_raw.strip())
+    if not path.is_file():
+        raise FileNotFoundError(f"Gate receipt file not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    raw_gates = data.get("gates", data) if isinstance(data, dict) else {}
+    if not isinstance(raw_gates, dict):
+        return {}
+    parsed: dict[str, tuple[GateStatus, float | None, str]] = {}
+    valid = {s.value for s in GateStatus}
+    for gid, entry in raw_gates.items():
+        if isinstance(entry, dict):
+            st = str(entry.get("status", ""))
+            obs = (
+                float(entry["observed"]) if isinstance(entry.get("observed"), int | float) else None
+            )
+            note = str(entry.get("notes", ""))
+        else:
+            st, obs, note = str(entry), None, ""
+        if st in valid:
+            parsed[str(gid)] = (GateStatus(st), obs, note)
+    return parsed
+
+
 def _build_verdicts(
     *,
     repo_root: Path,
@@ -67,47 +94,56 @@ def _build_verdicts(
     crowded: bool,
     sandbox_failed: bool,
     trial_n: int,
-    trials_requested: int,
     best_score: float | None,
-    hypothesis: str,
+    receipt: dict[str, tuple[GateStatus, float | None, str]],
 ) -> tuple[GateVerdict, ...]:
     contract = TRACK_REGISTRY[track]
+    local: dict[str, tuple[GateStatus, float | None, str]] = {}
     if track == ConvergenceTrack.GENERAL_RESEARCH:
-        checks: dict[str, tuple[GateStatus, float]] = {
-            "grounded_literature_zero_phantom_citations": (
-                GateStatus.PASS if len(hypothesis.strip()) >= 8 else GateStatus.FAIL,
-                float(len(hypothesis.strip())),
-            ),
+        local = {
             "zero_trust_sandbox_isolation": (
                 GateStatus.FAIL if (sandbox_failed or best_score is None) else GateStatus.PASS,
                 0.0 if sandbox_failed else 1.0,
-            ),
-            "multi_trial_state_based_eval_pass": (
-                GateStatus.PASS
-                if (not sandbox_failed and trials_requested >= 1)
-                else GateStatus.FAIL,
-                float(trials_requested),
+                "Measured via pydantic-monty Rust sandbox.",
             ),
             "novelty_anti_crowding_memory_check": (
                 GateStatus.FAIL if crowded else GateStatus.PASS,
                 0.0 if crowded else 1.0,
+                "Measured via DualMemoryLedger failure fingerprint check.",
             ),
             "mlflow_cumulative_trial_logged": (
                 GateStatus.PASS if trial_n >= 1 else GateStatus.FAIL,
                 float(trial_n),
+                "Measured via paginated MLflow cumulative run count.",
             ),
         }
-        return tuple(
-            GateVerdict(gate_id=g, status=checks[g][0], metric_name=g, observed=checks[g][1])
-            for g in contract.mandatory_gates
-        )
+    else:
+        ok = not _run_workspace_audit(repo_root) and not sandbox_failed
+        st = GateStatus.PASS if ok else GateStatus.FAIL
+        for gid in (
+            "zero_overlap_plane_bijection",
+            "delete_to_add_loc_ratchet",
+            "bounded_1_to_12_madr4_adrs",
+            "deterministic_sha256_manifest_parity",
+        ):
+            local[gid] = (st, 1.0 if ok else 0.0, "Measured via workspace_audit.")
 
-    ok = not _run_workspace_audit(repo_root) and not sandbox_failed
-    status = GateStatus.PASS if ok else GateStatus.FAIL
-    return tuple(
-        GateVerdict(gate_id=g, status=status, metric_name=g, observed=1.0 if ok else 0.0)
-        for g in contract.mandatory_gates
-    )
+    verdicts: list[GateVerdict] = []
+    for gid in contract.mandatory_gates:
+        if gid in local:
+            st, obs, note = local[gid]
+        elif gid in receipt:
+            st, obs, note = receipt[gid]
+        else:
+            st, obs, note = (
+                GateStatus.DISCARD_INSUFFICIENT_EVIDENCE,
+                None,
+                "No verified external oracle receipt supplied (fail-closed).",
+            )
+        verdicts.append(
+            GateVerdict(gate_id=gid, status=st, metric_name=gid, observed=obs, notes=note)
+        )
+    return tuple(verdicts)
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -124,6 +160,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--mlflow-uri", default="")
     p.add_argument("--optuna-db", default="")
     p.add_argument("--memory-dir", default="")
+    p.add_argument("--gate-receipt", default="")
+    p.add_argument("--smoke", action="store_true")
     p.add_argument("--no-ideation-record", action="store_true")
     return p.parse_args(argv)
 
@@ -170,6 +208,7 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
     params = _resolve_params(args, repo_root)
     track: ConvergenceTrack = params["track"]
     tags: tuple[str, ...] = params["tags"]
+    receipt = _load_gate_receipt(args.gate_receipt)
 
     mem_raw = args.memory_dir or os.environ.get("WORKSPACE_MEMORY_DIR", "")
     ledger = DualMemoryLedger(
@@ -177,7 +216,10 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
     )
     crowded = ledger.has_prior_failure_fingerprint(tags)
     mlflow_uri = _resolve_mlflow_uri(
-        args.mlflow_uri or os.environ.get("WORKSPACE_MLFLOW_URI", ""), repo_root
+        args.mlflow_uri
+        or os.environ.get("MLFLOW_TRACKING_URI", "")
+        or os.environ.get("WORKSPACE_MLFLOW_URI", ""),
+        repo_root,
     )
     optuna_uri = _normalize_sqlite_uri(args.optuna_db, repo_root / "optuna.db")
 
@@ -195,34 +237,36 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
     exp = client.get_experiment_by_name(study_name)
     exp_id = exp.experiment_id if exp is not None else client.create_experiment(study_name)
     sandbox_failed, sandbox_errors, scores = False, [], []
+    last_run_id = uuid.uuid4().hex[:8]
 
     def _objective(trial: optuna.Trial) -> float:
-        nonlocal sandbox_failed
+        nonlocal sandbox_failed, last_run_id
         alpha = trial.suggest_int("alpha", 1, 8)
         run = client.create_run(
             exp_id,
             tags={"track": track.value, "cluster": params["cluster"], "topic": args.topic},
         )
-        client.log_param(run.info.run_id, "alpha", alpha)
+        last_run_id = run.info.run_id
+        client.log_param(last_run_id, "alpha", alpha)
         try:
             inputs = {"alpha": alpha, "trial_idx": trial.number}
             score = float(run_monty_sandbox(params["code"], inputs=inputs))
             if not math.isfinite(score):
                 raise ValueError("Non-finite sandbox result")
             scores.append(score)
-            client.log_metric(run.info.run_id, "sandbox_score", score)
-            client.log_metric(run.info.run_id, "sandbox_ok", 1.0)
-            client.set_terminated(run.info.run_id, status="FINISHED")
+            client.log_metric(last_run_id, "sandbox_score", score)
+            client.log_metric(last_run_id, "sandbox_ok", 1.0)
+            client.set_terminated(last_run_id, status="FINISHED")
             return score
         except Exception as exc:
             sandbox_failed = True
             sandbox_errors.append(f"{type(exc).__name__}: {exc}")
-            client.log_metric(run.info.run_id, "sandbox_ok", 0.0)
-            client.set_terminated(run.info.run_id, status="FAILED")
+            client.log_metric(last_run_id, "sandbox_ok", 0.0)
+            client.set_terminated(last_run_id, status="FAILED")
             raise optuna.exceptions.TrialPruned() from exc
 
     study.optimize(_objective, n_trials=params["trials"])
-    trial_n = len(client.search_runs([exp_id]))
+    trial_n = count_mlflow_runs(client, exp_id)
     best_score = max(scores) if scores else None
     verdicts = _build_verdicts(
         repo_root=repo_root,
@@ -230,11 +274,10 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
         crowded=crowded,
         sandbox_failed=sandbox_failed,
         trial_n=trial_n,
-        trials_requested=params["trials"],
         best_score=best_score,
-        hypothesis=params["hypothesis"],
+        receipt=receipt,
     )
-    cid = f"{args.topic}-{uuid.uuid4().hex[:8]}"
+    cid = f"{args.topic}-{last_run_id[:12]}"
     outcome = evaluate_ratchet(
         candidate_id=cid,
         track_name=track.value,
@@ -260,13 +303,15 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
                 fingerprint_tags=tags,
                 failed_gates=outcome.failed_gates,
                 correlation_cluster=params["cluster"],
-                evidence_uri=f"mlflow://{study_name}",
+                evidence_uri=f"mlflow://{study_name}/{last_run_id}",
             )
         )
     return {
         "topic": args.topic,
         "track": track.value,
         "cluster": params["cluster"],
+        "mode": "smoke_probe" if args.smoke else "verified_campaign",
+        "promotion_eligible": (not args.smoke) and outcome.action.value == "KEEP",
         "trial_number": outcome.trial_number,
         "baseline_score": outcome.baseline_score,
         "candidate_score": outcome.candidate_score,

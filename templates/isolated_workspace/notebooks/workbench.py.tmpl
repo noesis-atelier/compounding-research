@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.2"
+__generated_with = "0.26.0"
 app = marimo.App(width="medium")
 
 
@@ -60,7 +60,7 @@ def _(cfg, compose_cfg_from_ports, load_and_validate_orca, mo, pl, repo_root, to
     summary, lane_violations = load_and_validate_orca(
         repo_root, upstream_cfg=cfg, compose_cfg=compose_cfg_from_ports(cfg)
     )
-    orca_cfg = yaml.safe_load((repo_root / "orca.yaml").read_text(encoding="utf-8")) or {}
+    lanes_cfg = yaml.safe_load((repo_root / "convergence-lanes.yaml").read_text(encoding="utf-8")) or {}
     lane_rows = [
         {
             "id": ln["id"],
@@ -69,7 +69,7 @@ def _(cfg, compose_cfg_from_ports, load_and_validate_orca, mo, pl, repo_root, to
             "review_agent": ln["review_agent"],
             "handoff_gate": ln["handoff_gate"],
         }
-        for ln in orca_cfg.get("lanes", [])
+        for ln in lanes_cfg.get("lanes", [])
     ]
     topic_rows = []
     for tf in sorted((repo_root / "topics").glob("*/topic.toml")):

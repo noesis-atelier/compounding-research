@@ -59,14 +59,58 @@ def test_dual_memory_blocks_prior_revert_fingerprint(tmp_path: Path) -> None:
     assert ledger.has_prior_failure_fingerprint(("private",)) is False
 
 
-def test_campaign_runner_keep_and_trading_refusal(
+def test_campaign_runner_keep_fail_closed_and_trading_refusal(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    del capsys
     mlflow_db = tmp_path / "mlflow.db"
     optuna_db = tmp_path / "optuna.db"
     memory_dir = tmp_path / "memory"
+
+    # Unbacked run fails closed (REVERT)
+    unbacked = run_campaign(
+        [
+            "--topic",
+            "pytest-isolated-unbacked",
+            "--cluster",
+            "isolated-test-cluster",
+            "--track",
+            "GENERAL_RESEARCH",
+            "--hypothesis",
+            "Unbacked probe without literature/eval receipt",
+            "--code",
+            "alpha * alpha + 1.0",
+            "--baseline",
+            "4.0",
+            "--trials",
+            "1",
+            "--tags",
+            "unbacked,isolated",
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            optuna_db.as_posix(),
+            "--memory-dir",
+            memory_dir.as_posix(),
+            "--no-ideation-record",
+        ]
+    )
+    assert unbacked["action"] == RatchetAction.REVERT.value
+    assert unbacked["promotion_eligible"] is False
+
+    # Backed run with verified receipt promotes to KEEP
+    gate_receipt = tmp_path / "gate_receipt.json"
+    gate_receipt.write_text(
+        json.dumps(
+            {
+                "gates": {
+                    "grounded_literature_zero_phantom_citations": "PASS",
+                    "multi_trial_state_based_eval_pass": "PASS",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     rc = campaign_main(
         [
             "--topic",
@@ -85,6 +129,8 @@ def test_campaign_runner_keep_and_trading_refusal(
             "2",
             "--tags",
             "monty,optuna,isolated",
+            "--gate-receipt",
+            gate_receipt.as_posix(),
             "--mlflow-uri",
             f"sqlite:///{mlflow_db.as_posix()}",
             "--optuna-db",
@@ -94,9 +140,12 @@ def test_campaign_runner_keep_and_trading_refusal(
         ]
     )
     assert rc == 0
+    out_json = json.loads(capsys.readouterr().out)
+    assert out_json["action"] == RatchetAction.KEEP.value
+    assert out_json["promotion_eligible"] is True
     ledger = DualMemoryLedger(memory_dir)
     assert len(ledger.load(MemoryKind.IDEATION)) == 1
-    assert len(ledger.load(MemoryKind.EXPERIMENTATION)) == 1
+    assert len(ledger.load(MemoryKind.EXPERIMENTATION)) == 2
 
     try:
         run_campaign(
@@ -159,11 +208,7 @@ def test_pre_push_hook_and_multi_runtime_isolation() -> None:
     assert os.access(ROOT / ".git" / "hooks" / "pre-push", os.X_OK)
     proc = subprocess.run([str(ROOT / ".git" / "hooks" / "pre-push")], capture_output=True)
     assert proc.returncode != 0
-    assert (
-        Path(mcp_cfg["mcpServers"]["codebase-memory"]["env"]["CBM_ALLOWED_ROOT"]).resolve()
-        == ROOT.resolve()
-    )
-    for cfg_servers in (gem_cfg["mcpServers"], agy_cfg["mcpServers"]):
+    for cfg_servers in (mcp_cfg["mcpServers"], gem_cfg["mcpServers"], agy_cfg["mcpServers"]):
         assert "codebase-memory" not in cfg_servers
         allowed_root = Path(cfg_servers["codebase-memory-mcp"]["env"]["CBM_ALLOWED_ROOT"])
         assert allowed_root.resolve() == ROOT.resolve()

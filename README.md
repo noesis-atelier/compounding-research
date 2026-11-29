@@ -15,7 +15,7 @@ make check
 
 ### Seamless Project Harness & `Makefile` Shortcuts
 
-- **Project Harness:** Includes [.mcp.json](.mcp.json) (`codebase-memory` + `xerj`), [CLAUDE.md](CLAUDE.md), `.claude/` rules & slash workflows (`/converge-topic`, `/converge-check`, `/converge-host`), `orca.yaml` registration, and `topics/` starter templates (`topics/_template/`).
+- **Project Harness:** Includes [.mcp.json](.mcp.json) (`codebase-memory` + `xerj`), [CLAUDE.md](CLAUDE.md), `.claude/` rules & slash workflows (`/converge-topic`, `/converge-check`, `/converge-host`), minimal Orca `1.4.280` [orca.yaml](orca.yaml) + [convergence-lanes.yaml](convergence-lanes.yaml), `.agents/skills/` (`4` `skillevaluator`-verified skills), and `topics/` starter templates (`topics/_template/`).
 - **Mac M5 Max Coexistence (`OFFSET=200` default, `MAC_BROKER_PORTS=0`):**
   ```bash
   make up        # start all 7 portals (:8210, :5250, :3200, :8280, :7775, :2918, shared xerj :9200)

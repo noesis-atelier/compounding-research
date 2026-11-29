@@ -58,6 +58,7 @@ upgrade_triggers = [
 
 [planes.P5]
 name = "State-Based Eval Harnesses & Zero-Trust Sandboxes"
+# Pinned late-2026 CLI/SDK baselines: inspect-ai>=0.3.292, promptfoo 0.126.0, skillevaluator>=1.2.1
 winners = [
   "inspect-ai",
   "harbor",
@@ -171,8 +172,8 @@ max_loc = 350
 how = "integrate"
 upstream = "orca"
 secondary_upstreams = ["pydantic", "zensical"]
-feature = "Automated orca.yaml DAG, multi-model chain, skills lock & compose host resolver"
-max_loc = 135
+feature = "Orca 1.4.280 orca.yaml schema & convergence-lanes.yaml DAG/skill/host validator"
+max_loc = 180
 
 [files."src/sota_convergence/ratchet.py"]
 how = "build-on"
@@ -206,7 +207,7 @@ how = "integrate"
 upstream = "ruff"
 secondary_upstreams = ["ast-grep", "orca", "pydantic"]
 feature = "Fail-closed repository governance audit across planes, ADRs, LOC, tracks, Atlas & lanes"
-max_loc = 720
+max_loc = 780
 
 [files."scripts/seal_manifest.py"]
 how = "integrate"
@@ -220,14 +221,14 @@ how = "build-on"
 upstream = "optuna"
 secondary_upstreams = ["mlflow", "pydantic-monty"]
 feature = "Reusable multi-track convergence campaign CLI with Optuna, MLflow 3, Monty & Dual Memory"
-max_loc = 250
+max_loc = 300
 
 [files."scripts/isolate_workspace.py"]
 how = "build-on"
 upstream = "uv"
 secondary_upstreams = ["orca", "pydantic", "zensical"]
 feature = "Provision privacy-isolated general-research convergence workspaces with dedicated CBM/XERJ"
-max_loc = 320
+max_loc = 350
 
 [files."evals/convergence_eval.py"]
 how = "build-on"

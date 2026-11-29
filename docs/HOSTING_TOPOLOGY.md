@@ -4,7 +4,7 @@ This repository hosts the convergence portals across **two workstation profiles*
 
 ## 1. Stationary Linux / Noesis Docker Compose (`docker/compose.convergence.yml`)
 
-Brings up **11 loopback-bound services (`127.0.0.1`)** plus the **`--profile sandbox` air-gapped evolutionary runner** (`evolution-sandbox`). Every published host port is parameterized as `127.0.0.1:${CONVERGENCE_<SVC>_PORT:-<default>}:<container_port>`:
+Brings up **10 published loopback-bound portals (`127.0.0.1`)** plus **1 internal background coordinator** (`dagster-daemon`, zero published ports) and the **`--profile sandbox` air-gapped evolutionary runner** (`evolution-sandbox`). Every published host port is parameterized as `127.0.0.1:${CONVERGENCE_<SVC>_PORT:-<default>}:<container_port>`:
 
 | Compose Service | Host Port Env Var | Default Host Port | Container Port | Notes |
 |---|---|---:|---:|---|
@@ -31,8 +31,8 @@ Security posture of `evolution-sandbox`:
 - `network_mode: "none"`
 - `read_only: true` with `tmpfs: ["/tmp"]`
 - `cap_drop: ["ALL"]` and `security_opt: ["no-new-privileges:true"]`
-- Non-root UID/GID `1000:1000` and read-only repo mount `..:/workspace:ro`
-- Pre-installed `shinka-evolve`, `skydiscover`, `gepa`, and `pydantic-monty`
+- Non-root UID/GID `1000:1000` and narrowed read-only topics mount `../topics:/workspace/topics:ro`
+- Pre-installed locked `uv.lock` evolution extra (`shinka-evolve`, `skydiscover`, `gepa`, `pydantic-monty`)
 
 ### Offline & CI Compose Validation
 

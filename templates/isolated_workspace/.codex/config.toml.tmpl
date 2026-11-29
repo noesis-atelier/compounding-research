@@ -5,20 +5,11 @@ sandbox_mode = "workspace-write"
 
 [features]
 hooks = true
-multi_agent = true
+multi_agent_v2 = true
 
 [otel]
 log_user_prompt = false
 log_sse_deltas = false
-
-[mcp_servers.codebase-memory]
-command = "{{WORKSPACE_ROOT}}/scripts/cbm_mcp.sh"
-args = []
-
-[mcp_servers.codebase-memory.env]
-CBM_CACHE_DIR = "{{WORKSPACE_ROOT}}/artifacts/cbm-cache"
-CBM_RUNTIME_DIR = "{{CBM_RUNTIME_DIR}}"
-CBM_ALLOWED_ROOT = "{{WORKSPACE_ROOT}}"
 
 [mcp_servers.codebase-memory-mcp]
 command = "{{WORKSPACE_ROOT}}/scripts/cbm_mcp.sh"

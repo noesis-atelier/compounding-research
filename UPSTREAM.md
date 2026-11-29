@@ -15,31 +15,31 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | **P2** | `gepa` | [gepa-ai/gepa](https://github.com/gepa-ai/gepa) | MIT | Genetic-Pareto trace-reflective optimization integrated with `MLflow` |
 | **P3** | `paper-qa` | [Future-House/paper-qa](https://github.com/Future-House/paper-qa) | Apache-2.0 | Citation-verified literature RAG & contradiction detection |
 | **P3** | `openscholar` | [AkariAsai/OpenScholar](https://github.com/AkariAsai/OpenScholar) | Apache-2.0 | Grounded scientific literature synthesis benchmarked on `ScholarQABench` |
-| **P3** | `xerj` | [xerj-org/xerj](https://github.com/xerj-org/xerj) | Apache-2.0 | Rust search/RAG server (`v1.0.0-rc.104`, `:9200`) indexing ADRs, contracts & dual memory JSONL |
-| **P3** | `zensical` | [zensical/zensical](https://github.com/zensical/zensical) | MIT | Strict static docs portal (`:8010`) hosting bounded MADR 4.0 ADRs, Atlas & tracks |
+| **P3** | `xerj` | [xerj-org/xerj](https://github.com/xerj-org/xerj) | Apache-2.0 | Rust search/RAG server (`v1.0.0-rc.105`, `:9200`, `XERJ_EMBED_MODE=neural` `thenlper/gte-small`) indexing ADRs, contracts & dual memory JSONL |
+| **P3** | `zensical` | [zensical/zensical](https://github.com/zensical/zensical) | MIT | Strict static docs portal (`v0.1.4`, `:8010`) hosting bounded MADR 4.0 ADRs, Atlas & tracks |
 | **P3** | `codebase-memory-mcp` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | MIT | Persistent AST/call-graph code intelligence MCP (`v0.12.1`) |
 | **P3** | `mcp` | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) | MIT | Official Model Context Protocol Python SDK (`FastMCP` direct stdio transport) |
 | **P4** | `nautilus_trader` | [nautechsystems/nautilus_trader](https://github.com/nautechsystems/nautilus_trader) | LGPL-3.0-or-later | Single-engine `Sim == Paper == Live` trading parity (delegated to `tier0-quant`) |
 | **P4** | `hftbacktest` | [nkaz001/hftbacktest](https://github.com/nkaz001/hftbacktest) | MIT | Vectorized Rust L1/L2 queue-modeling replay (delegated to `tier0-quant`) |
 | **P4** | `polars` | [pola-rs/polars](https://github.com/pola-rs/polars) | MIT | Zero-copy Arrow columnar ETL & PIT feature tables |
 | **P4** | `duckdb` | [duckdb/duckdb](https://github.com/duckdb/duckdb) | MIT | Embedded analytical SQL engine for pre-wall Parquet & ledger queries |
-| **P5** | `inspect-ai` | [UKGovernmentBEIS/inspect_ai](https://github.com/UKGovernmentBEIS/inspect_ai) | MIT | Task-based safety/governance evaluation framework & `Inspect View` (`:7575`) |
-| **P5** | `harbor` | [harbor-framework/harbor](https://github.com/harbor-framework/harbor) | Apache-2.0 | Multi-trial state-based container grading harness & RL/eval rollout engine |
-| **P5** | `pydantic-monty` | [pydantic/monty](https://github.com/pydantic/monty) | MIT | Sub-millisecond Rust-isolated Python sandbox for untrusted code evaluation |
+| **P5** | `inspect-ai` | [UKGovernmentBEIS/inspect_ai](https://github.com/UKGovernmentBEIS/inspect_ai) | MIT | Task-based safety/governance evaluation framework (`v0.3.292`) & `Inspect View` (`:7575`) |
+| **P5** | `harbor` | [harbor-framework/harbor](https://github.com/harbor-framework/harbor) | Apache-2.0 | Multi-trial state-based container grading harness & RL/eval rollout engine (`Terminal-Bench 4.1.0`) |
+| **P5** | `pydantic-monty` | [pydantic/monty](https://github.com/pydantic/monty) | MIT | Sub-millisecond Rust-isolated Python sandbox (`v1.7.0`) for untrusted code evaluation |
 | **P5** | `microsandbox` | [superradcompany/microsandbox](https://github.com/superradcompany/microsandbox) | Apache-2.0 | Hardware-isolated `libkrun` microVM execution target for untrusted agent steps |
 | **P5** | `openhands` | [OpenHands/OpenHands](https://github.com/OpenHands/OpenHands) | MIT | Sandboxed long-horizon engineering execution harness |
-| **P5** | `promptfoo` | [promptfoo/promptfoo](https://github.com/promptfoo/promptfoo) | MIT | Declarative YAML policy-matrix & OWASP multi-model red-team CLI |
-| **P5** | `skillevaluator` | [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Apache-2.0 | Offline multi-tier agent skill quality, deduplication & security auditor (`v1.0.1`) |
+| **P5** | `promptfoo` | [promptfoo/promptfoo](https://github.com/promptfoo/promptfoo) | MIT | Declarative YAML policy-matrix & OWASP multi-model red-team CLI (`v0.126.0`) |
+| **P5** | `skillevaluator` | [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Apache-2.0 | Offline multi-tier agent skill quality, deduplication & security auditor (`v1.2.1`) |
 | **P6** | `dagster` | [dagster-io/dagster](https://github.com/dagster-io/dagster) | Apache-2.0 | Software-defined asset orchestration (`:3000`) & lineage graphs |
 | **P6** | `mlflow` | [mlflow/mlflow](https://github.com/mlflow/mlflow) | Apache-2.0 | Cumulative trial `N` ledger, artifact registry & OTel traces (`:5000` / `:5050`) |
 | **P6** | `optuna` | [optuna/optuna](https://github.com/optuna/optuna) | MIT | Multi-objective HPO storage paired with `optuna-dashboard` (`:8080`) |
-| **P6** | `marimo` | [marimo-team/marimo](https://github.com/marimo-team/marimo) | Apache-2.0 | Reactive Python research & convergence workbench (`:2718`) |
+| **P6** | `marimo` | [marimo-team/marimo](https://github.com/marimo-team/marimo) | Apache-2.0 | Reactive Python research & convergence workbench (`v0.26.0`, `:2718`) |
 | **P6** | `prometheus` | [prometheus/prometheus](https://github.com/prometheus/prometheus) | Apache-2.0 | Time-series scraping of governance & ratchet gauges (`v3.2.1`, `:9090`) |
 | **P6** | `prometheus-client` | [prometheus/client_python](https://github.com/prometheus/client_python) | Apache-2.0 | Official Python Prometheus exposition client (`:9464` in `telemetry.py`) |
 | **P6** | `grafana` | [grafana/grafana](https://github.com/grafana/grafana) | AGPL-3.0 | Self-hosted observability dashboards (`v11.5.2`, `:3001`) backed by Prometheus |
 | **P6** | `opentelemetry-sdk` | [open-telemetry/opentelemetry-python](https://github.com/open-telemetry/opentelemetry-python) | Apache-2.0 | Standard OpenTelemetry trace & metric instrumentation SDK |
-| **P6** | `uv` | [astral-sh/uv](https://github.com/astral-sh/uv) | Apache-2.0 OR MIT | Deterministic Python 3.13 resolver, `uv.lock` provenance & `uv audit` |
-| **P6** | `orca` | [stablyai/orca](https://github.com/stablyai/orca) | MIT | Multi-model worktree & lane orchestrator (`orca.yaml`) |
+| **P6** | `uv` | [astral-sh/uv](https://github.com/astral-sh/uv) | Apache-2.0 OR MIT | Deterministic Python 3.13 resolver (`v0.13.10`), `uv.lock` provenance & `uv audit` |
+| **P6** | `orca` | [stablyai/orca](https://github.com/stablyai/orca) | MIT | Multi-model worktree & lane orchestrator (`v1.4.280`, `orca.yaml` + `convergence-lanes.yaml`) |
 | **P6** | `pydantic` | [pydantic/pydantic](https://github.com/pydantic/pydantic) | MIT | Frozen Pydantic v2 typed contract schema engine (`contracts.py`) |
 | **P7** | `skfolio` | [skfolio/skfolio](https://github.com/skfolio/skfolio) | BSD-3-Clause | `CombinatorialPurgedCV` (`MIN_CPCV_SAMPLES = 16`) |
 | **P7** | `ml4t-diagnostic` | [ml4t/diagnostic](https://github.com/ml4t/diagnostic) | MIT | `DSR`, `PBO`, `MinTRL` multiple-testing falsification |
@@ -74,7 +74,7 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | `streamlit` / `dash` / `gradio` / custom `FastAPI` / `Flask` / `Starlette` UI | Hand-written or overlapping web UI servers | Official `Marimo` (`:2718`), `Zensical` (`:8010`), `Grafana` (`:3001`), `Optuna` (`:8080`), `Inspect View` (`:7575`) |
 | `yfinance` / `backtrader` / `vectorbt` / `zipline` / `mlfinlab` / `pypfopt` / `riskfolio-lib` | Non-PIT retail data, duplicated backtest loops, or unpinned portfolio overlaps | `tier0-quant` pre-wall Parquet lake + `NautilusTrader v2` + `skfolio` + `ml4t-diagnostic` |
 | `poetry` / `pipenv` / `conda` / `pip-tools` | Overlapping Python environment/package managers | Single deterministic `astral-sh/uv` resolver & `uv.lock` |
-| `claude-squad` / `Archon` | Overlapping multi-agent worktree managers | Official `stablyai/orca` lane & worktree orchestrator (`orca.yaml`) |
+| `claude-squad` / `Archon` | Overlapping multi-agent worktree managers | Official `stablyai/orca` lane & worktree orchestrator (`orca.yaml` + `convergence-lanes.yaml`) |
 | `black` / `isort` / `flake8` / `bandit` / `mypy` / `pyright` | Slow overlapping formatters, linters, and type checkers | `astral-sh/ruff` (incl. Bandit `S` + import sorting) + `astral-sh/ty` + `ast-grep` |
 | `treeverse/lakeFS` (`BSL-1.1`) / `Arize-ai/phoenix` (`ELv2`) / `NX-AI/tirex` (custom) | Non-OSI source-available or proprietary licenses incompatible with OSI firewall | Exclude from active runtime imports; use `DuckDB` / `Polars` / `MLflow 3` / `OpenTelemetry` |
 
@@ -84,4 +84,4 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 
 1. **OSI Permissive & Weak-Copyleft Active Runtime Policy:** All active Python libraries and runtime dependencies must carry OSI-approved permissive or weak-copyleft licenses (`MIT`, `Apache-2.0`, `BSD-3-Clause`, `MPL-2.0`, `NCSA`, `LGPL-3.0-or-later`). Source-available or custom non-OSI licenses (`BSL-1.1`, `ELv2`, `SSPL-1.0`, `Proprietary`) are strictly forbidden in active runtime imports.
 2. **Process-Isolated Copyleft Tools:** `grafana` (`AGPL-3.0`) runs strictly as an isolated loopback service container (`127.0.0.1:3001`) and is never imported or linked as a Python library. `shellcheck` (`GPL-3.0`) runs strictly as an external static-analysis CLI on `scripts/*.sh`.
-3. **Zero-Trust Sandbox & Broker Isolation:** `evolution-sandbox` enforces `network_mode: none`, `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `user: "1000:1000"`, and `..:/workspace:ro`. Mac host portals strictly enforce `MAC_BROKER_PORTS=0` (`single_active_broker_host: Noesis`).
+3. **Zero-Trust Sandbox & Broker Isolation:** `evolution-sandbox` enforces `network_mode: none`, `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `user: "1000:1000"`, and narrowed `../topics:/workspace/topics:ro`. Mac host portals strictly enforce `MAC_BROKER_PORTS=0` (`single_active_broker_host: Noesis`).

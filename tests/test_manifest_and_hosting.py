@@ -261,14 +261,27 @@ def _copy_audit_workspace(dest: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     for fname in (
         "pyproject.toml",
+        "uv.lock",
         "upstream-map.toml",
         "UPSTREAM.md",
         "orca.yaml",
+        "convergence-lanes.yaml",
         "SOTA_CONVERGENCE_MANIFEST.json",
         "UPSTREAM_SKILLS_LOCK.json",
     ):
         shutil.copy2(REPO_ROOT / fname, dest / fname)
-    for folder in ("src", "scripts", "evals", "notebooks", "docs", "docker", "rules"):
+    for folder in (
+        "src",
+        "scripts",
+        "evals",
+        "notebooks",
+        "docs",
+        "docker",
+        "rules",
+        "topics",
+        ".agents",
+        "templates",
+    ):
         shutil.copytree(
             REPO_ROOT / folder,
             dest / folder,
@@ -332,6 +345,7 @@ def test_r1_run_audit_rejects_atlas_duplicate_and_upstream_md_drift(tmp_path: Pa
 
 def _copy_compose_fixture(tmp_path: Path) -> Path:
     (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "topics").mkdir(exist_ok=True)
     shutil.copytree(REPO_ROOT / "docker", tmp_path / "docker")
     return tmp_path / "docker" / "compose.convergence.yml"
 
@@ -359,6 +373,7 @@ def _copy_compose_fixture(tmp_path: Path) -> Path:
         "inspect_trusted_origin_mismatch",
         "inspect_trusted_host_mismatch",
         "sandbox_extra_rw_mount",
+        "sandbox_full_repo_mount",
         "string_build_escape",
         "depends_on_healthy_without_healthcheck",
         "depends_on_invalid_key",
@@ -479,6 +494,8 @@ def test_validate_compose_rejects_defects(tmp_path: Path, mutation: str) -> None
         cmd[cmd.index("--trusted-host") + 1] = "inspect-view:9999"
     elif mutation == "sandbox_extra_rw_mount":
         compose["services"]["evolution-sandbox"]["volumes"].append("..:/mnt:rw")
+    elif mutation == "sandbox_full_repo_mount":
+        compose["services"]["evolution-sandbox"]["volumes"] = ["..:/workspace:ro"]
     elif mutation == "string_build_escape":
         compose["services"]["evolution-sandbox"]["build"] = "../../tier0-quant"
     elif mutation == "depends_on_healthy_without_healthcheck":
@@ -903,12 +920,16 @@ def test_manifest_edge_guards_missing_files_bad_orca_and_compose_checks(tmp_path
 
     bad_orca = _copy_audit_workspace(tmp_path / "bad_orca")
     (bad_orca / "orca.yaml").write_text("- item1\n", encoding="utf-8")
-    assert any("Missing top-level" in v for v in verify_convergence_manifest(bad_orca))
+    assert any(
+        "orca.yaml must be a non-empty mapping" in v for v in verify_convergence_manifest(bad_orca)
+    )
 
     null_lanes = _copy_audit_workspace(tmp_path / "null_lanes")
-    orca_cfg = yaml.safe_load((null_lanes / "orca.yaml").read_text("utf-8"))
-    orca_cfg["lanes"] = None
-    (null_lanes / "orca.yaml").write_text(yaml.safe_dump(orca_cfg, sort_keys=False), "utf-8")
+    lanes_cfg = yaml.safe_load((null_lanes / "convergence-lanes.yaml").read_text("utf-8"))
+    lanes_cfg["lanes"] = None
+    (null_lanes / "convergence-lanes.yaml").write_text(
+        yaml.safe_dump(lanes_cfg, sort_keys=False), "utf-8"
+    )
     assert any("Missing top-level lanes" in v for v in verify_convergence_manifest(null_lanes))
 
     no_adr = _copy_audit_workspace(tmp_path / "no_adr")
@@ -958,21 +979,27 @@ def test_manifest_edge_guards_missing_files_bad_orca_and_compose_checks(tmp_path
 def test_definitions_failure_and_env_override_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import polars as pl
+
     def _meta(res: object) -> dict[str, Any]:
         assert isinstance(res, MaterializeResult)
         assert res.metadata is not None
         return {k: v.value if isinstance(v, MetadataValue) else v for k, v in res.metadata.items()}
 
     # 1. trading_track_gate_asset: MAC_BROKER_PORTS=1 -> REVERT
+    monkeypatch.delenv("CONVERGENCE_TRADING_RECEIPT", raising=False)
+    monkeypatch.delenv("CONVERGENCE_GATE_RECEIPT", raising=False)
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     monkeypatch.setenv("MAC_BROKER_PORTS", "1")
     assert _meta(trading_track_gate_asset())["ratchet_action"] == "REVERT"
 
-    # 2. trading_track_gate_asset: absent TIER0_QUANT_ROOT -> tier0_bridge_present=False, KEEP
+    # 2. trading_track_gate_asset: absent TIER0_QUANT_ROOT -> fail-closed REVERT
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     monkeypatch.setenv("TIER0_QUANT_ROOT", str(tmp_path / "absent_tier0"))
     m_absent = _meta(trading_track_gate_asset())
     assert m_absent["tier0_bridge_present"] is False
-    assert m_absent["ratchet_action"] == "KEEP"
+    assert m_absent["ratchet_action"] == "REVERT"
+    assert any("pit_causal_wall_2026_10_15:DISCARD" in g for g in m_absent["failed_gates"])
 
     # 3. trading_track_gate_asset: broken TIER0_QUANT_ROOT -> tier0_bridge_present=True, REVERT
     broken_t0 = tmp_path / "broken_tier0"
@@ -981,6 +1008,33 @@ def test_definitions_failure_and_env_override_branches(
     m_broken = _meta(trading_track_gate_asset())
     assert m_broken["tier0_bridge_present"] is True
     assert m_broken["ratchet_action"] == "REVERT"
+
+    # 3b. trading_track_gate_asset: valid TIER0_QUANT_ROOT + pre-wall Parquet receipt -> KEEP
+    good_t0 = tmp_path / "good_tier0"
+    (good_t0 / "src" / "tier0_quant").mkdir(parents=True)
+    (good_t0 / "SOTA_RESEARCH_FRAMEWORKS_MANIFEST.json").write_text("{}", encoding="utf-8")
+    (good_t0 / "src" / "tier0_quant" / "data.py").write_text(
+        'PIT_WALL = "2026-10-15"\n', encoding="utf-8"
+    )
+    pre_pq = tmp_path / "pre_wall.parquet"
+    post_pq = tmp_path / "post_wall.parquet"
+    pl.DataFrame({"bar_date": ["2026-10-14", "2026-10-15"]}).write_parquet(pre_pq)
+    pl.DataFrame({"bar_date": ["2026-10-15", "2026-10-16"]}).write_parquet(post_pq)
+    t_rec = tmp_path / "trading_receipt.json"
+    t_gates = {
+        "hftbacktest_1x_2x_cost_parity": "PASS",
+        "cpcv_min_16_samples": "PASS",
+        "dsr_pbo_mintrl_true_trial_n": "PASS",
+        "hansen_spa_and_newey_west_hac": "PASS",
+        "decimal_rule612_and_drawdown_invariants": "PASS",
+    }
+    t_rec.write_text(json.dumps({"pit_parquet": str(pre_pq), "gates": t_gates}), encoding="utf-8")
+    monkeypatch.setenv("TIER0_QUANT_ROOT", str(good_t0))
+    monkeypatch.setenv("CONVERGENCE_TRADING_RECEIPT", str(t_rec))
+    assert _meta(trading_track_gate_asset())["ratchet_action"] == "KEEP"
+    # Post-wall Parquet fails closed to REVERT
+    t_rec.write_text(json.dumps({"pit_parquet": str(post_pq), "gates": t_gates}), encoding="utf-8")
+    assert _meta(trading_track_gate_asset())["ratchet_action"] == "REVERT"
 
     # 4. architecture_adr_gate_asset: .html UI asset and missing Atlas -> REVERT
     iso_repo = _copy_audit_workspace(tmp_path / "arch_repo")
@@ -991,13 +1045,35 @@ def test_definitions_failure_and_env_override_branches(
     assert m_arch["passed"] is False
     assert m_arch["ratchet_action"] == "REVERT"
 
-    # 5. general_research_ratchet_asset: persistent MLflow URI (2 -> 4) & crowded memory REVERT
-    mem_dir = tmp_path / "mem"
+    # 5. general_research_ratchet_asset: unbacked defaults REVERT & records REVERT in memory
+    unbacked_mem = tmp_path / "mem_unbacked"
     mlflow_uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
+    monkeypatch.setenv("CONVERGENCE_MEMORY_DIR", str(unbacked_mem))
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", mlflow_uri)
+    m0 = _meta(general_research_ratchet_asset())
+    assert m0["mlflow_trials"] == 2
+    assert m0["ratchet_action"] == "REVERT"
+    unbacked_recs = DualMemoryLedger(unbacked_mem).load(MemoryKind.EXPERIMENTATION)
+    assert len(unbacked_recs) == 1 and unbacked_recs[0].outcome == RatchetAction.REVERT
+
+    # 5b. With verified CONVERGENCE_GATE_RECEIPT -> KEEP, then crowded -> REVERT (2 -> 4 -> 6)
+    mem_dir = tmp_path / "mem_backed"
+    g_rec = tmp_path / "gate_receipt.json"
+    g_rec.write_text(
+        json.dumps(
+            {
+                "gates": {
+                    "grounded_literature_zero_phantom_citations": "PASS",
+                    "multi_trial_state_based_eval_pass": "PASS",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("CONVERGENCE_MEMORY_DIR", str(mem_dir))
-    monkeypatch.setenv("CONVERGENCE_MLFLOW_URI", mlflow_uri)
+    monkeypatch.setenv("CONVERGENCE_GATE_RECEIPT", str(g_rec))
     m1 = _meta(general_research_ratchet_asset())
-    assert m1["mlflow_trials"] == 2
+    assert m1["mlflow_trials"] == 4
     assert m1["ratchet_action"] == "KEEP"
 
     DualMemoryLedger(mem_dir).append(
@@ -1011,8 +1087,28 @@ def test_definitions_failure_and_env_override_branches(
         )
     )
     m2 = _meta(general_research_ratchet_asset())
-    assert m2["mlflow_trials"] == 4
+    assert m2["mlflow_trials"] == 6
     assert m2["ratchet_action"] == "REVERT"
+
+
+def test_count_mlflow_runs_paginates_all_pages() -> None:
+    class _Page(list[object]):
+        def __init__(self, items: list[object], token: str | None) -> None:
+            super().__init__(items)
+            self.token = token
+
+    class _FakeClient:
+        def search_runs(self, exp_ids: list[str], page_token: str | None = None) -> _Page:
+            assert exp_ids == ["exp-1"]
+            if page_token is None:
+                return _Page([1, 2, 3], "page-2")
+            if page_token.endswith("-2"):
+                return _Page([4, 5], None)
+            raise AssertionError(f"Unexpected cursor {page_token}")
+
+    from typing import cast
+
+    assert definitions_mod.count_mlflow_runs(cast(Any, _FakeClient()), "exp-1") == 5
 
 
 def test_telemetry_invalid_manifest_custom_providers_and_collector(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.2"
+__generated_with = "0.26.0"
 app = marimo.App(width="medium")
 
 
@@ -87,7 +87,9 @@ def _(TRACK_REGISTRY, mo, pl):
 @app.cell
 def _(load_and_validate_orca, mo, pl, re, repo_root, yaml):
     lane_summary, lane_violations = load_and_validate_orca(repo_root)
-    orca_cfg = yaml.safe_load((repo_root / "orca.yaml").read_text(encoding="utf-8")) or {}
+    lanes_cfg = (
+        yaml.safe_load((repo_root / "convergence-lanes.yaml").read_text(encoding="utf-8")) or {}
+    )
     lane_rows = [
         {
             "id": ln["id"],
@@ -98,7 +100,7 @@ def _(load_and_validate_orca, mo, pl, re, repo_root, yaml):
             "produces_for": ", ".join(ln.get("produces_for", [])),
             "research_hosts": ", ".join(ln.get("research_hosts", [])),
         }
-        for ln in orca_cfg.get("lanes", [])
+        for ln in lanes_cfg.get("lanes", [])
     ]
     lanes_df = pl.DataFrame(lane_rows)
 

@@ -9,6 +9,9 @@ export XERJ_DISABLE_FEEDBACK=true
 export CONVERGENCE_SHARED_XERJ=0
 export MAC_BROKER_PORTS="${MAC_BROKER_PORTS:-0}"
 
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
 echo "=== 1. Ruff lint (incl. Bandit S) & format check ==="
 uv run ruff check
 uv run ruff format --check
@@ -39,15 +42,27 @@ uv run zensical build --clean --strict
 echo "=== 8. Pytest suite (incl. Monty sandbox, Dagster, Inspect eval & isolation) ==="
 uv run pytest -v
 
-echo "=== 9. Secret hygiene (gitleaks) ==="
+echo "=== 9. Secret hygiene (gitleaks dir + git --redact) ==="
 if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks detect --source . --no-git
+  gitleaks dir --redact .
   if git rev-parse --verify HEAD >/dev/null 2>&1; then
-    gitleaks git .
+    gitleaks git --redact .
   fi
 else
   echo "[ERROR] gitleaks binary missing from PATH" >&2
   exit 1
 fi
 
-echo "[ALL 9 ISOLATED GATES PASSED]"
+echo "=== 10. SkillEvaluator Tier-1 gate (.agents/skills/*) ==="
+SKILL_COUNT=0
+for skill_dir in .agents/skills/*/; do
+  [ -d "$skill_dir" ] || continue
+  SKILL_COUNT=$((SKILL_COUNT + 1))
+  uv run skillevaluator tier1 "$skill_dir" --no-llm --output-dir "$TMP_DIR/skilleval/$(basename "$skill_dir")"
+done
+if [ "$SKILL_COUNT" -eq 0 ]; then
+  echo "[ERROR] No project skills found under .agents/skills/" >&2
+  exit 1
+fi
+
+echo "[ALL 10 ISOLATED GATES PASSED]"

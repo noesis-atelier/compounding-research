@@ -26,10 +26,97 @@ def _run_cli(args: list[str]) -> dict[str, Any]:
     return json.loads(proc.stdout)
 
 
-def test_campaign_runner_keep_mlflow_optuna_and_dual_memory(tmp_path: Path) -> None:
+def test_campaign_runner_fail_closed_unbacked_and_smoke_probe(tmp_path: Path) -> None:
     mlflow_db = tmp_path / "mlflow.db"
     optuna_db = tmp_path / "optuna.db"
     mem_dir = tmp_path / "memory"
+
+    unbacked = _run_cli(
+        [
+            "--topic",
+            "pytest-unbacked",
+            "--cluster",
+            "quadratic-search",
+            "--track",
+            "GENERAL_RESEARCH",
+            "--hypothesis",
+            "Unbacked run without external literature/eval receipts must fail closed.",
+            "--code",
+            "alpha * alpha + 1.0",
+            "--baseline",
+            "4.0",
+            "--trials",
+            "2",
+            "--tags",
+            "unbacked,probe",
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            str(optuna_db),
+            "--memory-dir",
+            str(mem_dir),
+        ]
+    )
+    assert unbacked["action"] == RatchetAction.REVERT.value
+    assert unbacked["promotion_eligible"] is False
+    assert any(
+        str(g).startswith("grounded_literature_zero_phantom_citations:DISCARD")
+        for g in unbacked["failed_gates"]
+    )
+    assert any(
+        str(g).startswith("multi_trial_state_based_eval_pass:DISCARD")
+        for g in unbacked["failed_gates"]
+    )
+
+    smoke = _run_cli(
+        [
+            "--topic",
+            "pytest-smoke",
+            "--cluster",
+            "quadratic-search",
+            "--track",
+            "GENERAL_RESEARCH",
+            "--hypothesis",
+            "Smoke probe mode explicitly marks non-promotable runs.",
+            "--code",
+            "alpha * alpha + 1.0",
+            "--baseline",
+            "4.0",
+            "--trials",
+            "1",
+            "--tags",
+            "smoke,probe",
+            "--smoke",
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            str(optuna_db),
+            "--memory-dir",
+            str(mem_dir),
+            "--no-ideation-record",
+        ]
+    )
+    assert smoke["mode"] == "smoke_probe"
+    assert smoke["promotion_eligible"] is False
+    assert smoke["action"] == RatchetAction.REVERT.value
+
+
+def test_campaign_runner_keep_with_verified_gate_receipt(tmp_path: Path) -> None:
+    mlflow_db = tmp_path / "mlflow.db"
+    optuna_db = tmp_path / "optuna.db"
+    mem_dir = tmp_path / "memory"
+    receipt_p = tmp_path / "gate_receipt.json"
+    receipt_p.write_text(
+        json.dumps(
+            {
+                "gates": {
+                    "grounded_literature_zero_phantom_citations": "PASS",
+                    "multi_trial_state_based_eval_pass": "PASS",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
 
     receipt = _run_cli(
         [
@@ -49,6 +136,8 @@ def test_campaign_runner_keep_mlflow_optuna_and_dual_memory(tmp_path: Path) -> N
             "3",
             "--tags",
             "monty,optuna,quadratic",
+            "--gate-receipt",
+            str(receipt_p),
             "--mlflow-uri",
             f"sqlite:///{mlflow_db.as_posix()}",
             "--optuna-db",
@@ -59,6 +148,7 @@ def test_campaign_runner_keep_mlflow_optuna_and_dual_memory(tmp_path: Path) -> N
     )
 
     assert receipt["action"] == RatchetAction.KEEP.value
+    assert receipt["promotion_eligible"] is True
     assert receipt["trial_number"] == 3
     assert float(str(receipt["candidate_score"])) > 4.0
     assert receipt["crowded"] is False

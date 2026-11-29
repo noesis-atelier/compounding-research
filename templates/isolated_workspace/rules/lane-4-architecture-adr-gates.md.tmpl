@@ -2,6 +2,7 @@
 paths:
   - workspace.toml
   - orca.yaml
+  - convergence-lanes.yaml
   - docs/adr/**
   - rules/**
   - scripts/workspace_audit.py
@@ -11,4 +12,4 @@ paths:
 
 1. Maintain `chmod 700`, `0` Git remotes, `.git/hooks/pre-push` fail-closed push block, and zero telemetry.
 2. Keep `docs/adr/ADR-*.md` strictly sequential in `1..12` with zero custom `.html`/`.js`/`.css` assets.
-3. Pass all `9` verification gates (`make check`) after every modification.
+3. Pass all `10` verification gates (`make check`, incl. `skillevaluator tier1 --no-llm`) after every modification.
