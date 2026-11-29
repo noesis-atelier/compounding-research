@@ -161,12 +161,12 @@
     "pyproject_toml": "82c7627b06cf7f60a8135121a25295ef55f0c6988437739693df1a954065eff3",
     "src_sha256": "042ac857c168f7db4f0880310ae81bde285ab2c42ef54546b419f9121b9c8234",
     "templates_sha256": "7bc034eba617b4f99fad0abf7d02fae1d166ad37dcb163a0977e0942fe1b1431",
-    "upstream_map_toml": "c5a7050ddb1fec83bcf3b3e0d5a29f7822a4d4ee8f552ebfabc92d129359a9a3",
+    "upstream_map_toml": "226e14e174581bbd61d9f9602074336d3f4b1605354f1a472c46aaeef0b5ac99",
     "upstream_md": "c9aa970d4bf40abd8592a06f97056badaf0ad8b00027e8d13157fb24e91e11ee",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "381dc99af20a2bef085ae3debf993490ceff506caea3434d9470ac65e32c6ffb"
   },
-  "manifest_sha256": "bb03d9b8d10622a9a29d1892871f6a985cdf14109bbaeee6e75b385ab35fbaeb",
+  "manifest_sha256": "f6ec844c15ed46e53058c988bbf3a2a2a12358038c04b2fd582929b81dd3e31e",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

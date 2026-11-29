@@ -243,3 +243,17 @@ upstream = "marimo"
 secondary_upstreams = ["polars", "duckdb", "pydantic-monty"]
 feature = "Reactive Marimo convergence workbench"
 max_loc = 250
+
+[files."notebooks/trading_research_incentives.py"]
+how = "build-on"
+upstream = "marimo"
+secondary_upstreams = ["polars", "ml4t-diagnostic"]
+feature = "ADR-0006 pre-registered envelope, DSR/MinTRL, proper scoring & ALFRED stress workbench"
+max_loc = 600
+
+[files."notebooks/options_volatility_design.py"]
+how = "build-on"
+upstream = "marimo"
+secondary_upstreams = ["polars", "nautilus_trader"]
+feature = "ADR-0007 SSVI no-arbitrage surface, 1st+2nd-order Greeks & 2D spot-vol tcbbo workbench"
+max_loc = 600

@@ -94,9 +94,18 @@ echo "=== 5. Deterministic manifest & convergence audit ==="
 "${UV_RUN[@]}" python scripts/seal_manifest.py --check
 "${UV_RUN[@]}" python scripts/convergence_audit.py
 
-echo "=== 6. Marimo workbench static check ==="
-"${UV_RUN[@]}" env XDG_CONFIG_HOME="$TMP_DIR/xdg-config" XDG_CACHE_HOME="$TMP_DIR/xdg-cache" \
-  marimo check --strict notebooks/convergence_workbench.py
+echo "=== 6. Marimo research notebooks static check ==="
+NB_COUNT=0
+for nb_file in notebooks/*.py; do
+  [ -f "$nb_file" ] || continue
+  NB_COUNT=$((NB_COUNT + 1))
+  "${UV_RUN[@]}" env XDG_CONFIG_HOME="$TMP_DIR/xdg-config" XDG_CACHE_HOME="$TMP_DIR/xdg-cache" \
+    marimo check --strict "$nb_file"
+done
+if [ "$NB_COUNT" -eq 0 ]; then
+  echo "[ERROR] No Marimo notebooks found under notebooks/" >&2
+  exit 1
+fi
 
 echo "=== 7. Zensical strict documentation portal build ==="
 ZENSICAL_STAGE="$TMP_DIR/zensical-portal"
