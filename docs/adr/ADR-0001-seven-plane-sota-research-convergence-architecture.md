@@ -8,6 +8,12 @@
 
 By late 2026, monolithic "AI Scientist" scripts and chat-driven multi-agent loops have repeatedly failed on three fronts: high sample inefficiency on expensive evaluators, context-window drift / repeat dead-end exploration, and reward-hacking when search agents share host permissions with evaluators.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Monolithic single-script "AI Scientist" or chat-driven multi-agent loops (`crewai`, `autogen-chat-loop`) sharing host permissions with evaluators — high sample inefficiency, context drift, and reward-hacking.
+- **Option 2 (Rejected):** Commercial or overlapping SaaS ML/eval suites (`wandb`, `deepeval`, `mlfinlab`, custom web UIs) — creates tool overlap bloat and proprietary lock-in.
+- **Option 3 (Chosen):** Strictly decoupled **7-Plane Convergence Architecture** (`P1`–`P7`) assigning `52/52` disjoint OSI-allowlisted upstream winners in `upstream-map.toml`.
+
 ## Decision
 
 Adopt a strictly decoupled **7-Plane Convergence Architecture** codified in `upstream-map.toml` (`52/52` active disjoint winners):

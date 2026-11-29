@@ -9,6 +9,12 @@
 
 Multi-model autonomous research spans distinct host agent runtimes (`Antigravity`, `Codex CLI`, `Claude Code`, `Gemini CLI`, `OpenCode`) across two machines (portable Mac M5 Max and stationary Linux/Noesis RTX 4090). Without a clear convergence contract for Plane `P3`, teams fall into two failure modes: building brittle custom RAG/vector wrappers that duplicate upstream search engines, or leaking vendor-private memory files across repositories and secrets boundaries.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Bespoke custom RAG/vector wrappers or overlapping graph MCP tools (`claude-mem`, `semble`, `codegraph`, `GitNexus`, `jcodemunch-mcp`) — violates `P3.rejected_overlaps` and duplicates upstream engines.
+- **Option 2 (Rejected):** Premature deployment of always-on distributed vector or temporal graph servers before empirical saturation — adds operational overhead without measured threshold exhaustion.
+- **Option 3 (Chosen):** Zero-wrapper active `P3` spine (`XERJ v1.0.0-rc.105` + `codebase-memory-mcp 0.12.1` + dual local Ollama embedders `4096d`/`768d` + strict native Codex/Claude/AGY boundaries) with explicit `Apache-2.0` earned-trigger `WATCH` thresholds (`graphiti-core`, `letta`, `mem0ai`, `lancedb`, `qdrant-client`).
+
 ## Decision
 
 Standardize Plane `P3` on an active **zero-wrapper dual memory + hybrid neural RAG + AST code-graph spine**, preserve strict native runtime boundaries, and gate heavier graph/vector backends behind explicit empirical `WATCH` triggers:

@@ -12,14 +12,14 @@
       "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md"
     ],
     "sha256": {
-      "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "dfae83a26579777455de069da243725fb73c0f9c8cd2ec1ea6be19d08998bd36",
-      "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md": "faaf86e7036c6c527d036369682b19d682db85459b39f568eedb9123562d2c3a",
-      "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md": "4447772a59a25b78226f259d7c321b06882ed09c62cbd9b34ff0aedad7e75c0d",
-      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md": "723e7bec249a6270175c1cdcd1671e2e7ac69791a9be5fae15fafa487807484f",
-      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "4973bace70e022ffd0e50d2825c4c5fe9ed547237f23b586a26f375ec6cfa501",
-      "ADR-0006-trading-research-incentives-and-proper-scoring.md": "f896456ac3d597a72ac13eac1103c6d1bc41de6165916c7dde944a769e05bdfc",
-      "ADR-0007-options-design-volatility-surface-and-greeks.md": "d515cadb6d91be9f969c5dd1ae770a1fc0bf9808b8e232708d96468d49be3544",
-      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "c0c2fbed8e40421515c8c39dae68a6f3a2ed348a978a412c442118a7e8c6fbe7"
+      "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "75f5d47eb6a8bfb94c2e967cdc5f60d08715811635cc9243225e4bceb2ae3f4e",
+      "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md": "65408c147db85fe00e2710125ad2f338ba83d2fc472fe772011c5699ee8593ea",
+      "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md": "694967bd0fb310347baca287e8059c263bb309c4ffee758ab07f863e139035b8",
+      "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md": "5306d196b14c685cc92897a859da94d5c9cbfbb9cba5846a4b3658cdb4b33ca7",
+      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "fafd1330eebf551b308831433172b93b9378f289b10415c0686671684fe3f866",
+      "ADR-0006-trading-research-incentives-and-proper-scoring.md": "67fa8f342c9951cee37f6914bc230a0430252e3f8c37029dced4b22c5c20fc57",
+      "ADR-0007-options-design-volatility-surface-and-greeks.md": "03c473a0dbbbd3814f94b78ce87cad84660e4bd9910ee48ae2142b0f26528227",
+      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "57b6c88d7fe481b129e03a09ff31ac8f12b161aca18979a516514f0b3d8f95e5"
     }
   },
   "budget": {
@@ -166,7 +166,7 @@
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "381dc99af20a2bef085ae3debf993490ceff506caea3434d9470ac65e32c6ffb"
   },
-  "manifest_sha256": "961c079ea50f49633e35caf2a9d35f805a23b5171382ab0df474fd2d49973fdb",
+  "manifest_sha256": "bb03d9b8d10622a9a29d1892871f6a985cdf14109bbaeee6e75b385ab35fbaeb",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

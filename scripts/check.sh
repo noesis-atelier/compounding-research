@@ -4,18 +4,83 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
-TMP_DIR="$(mktemp -d)"
+TMP_DIR=""
+for _tmp_base in "${TMPDIR:-}" /tmp /var/tmp; do
+  [ -n "$_tmp_base" ] || continue
+  _tmp_base="${_tmp_base%/}"
+  [ -d "$_tmp_base" ] || continue
+  if TMP_DIR="$(mktemp -d "${_tmp_base}/sota-check.XXXXXX" 2>/dev/null)"; then
+    break
+  fi
+done
+if [ -z "$TMP_DIR" ] || [ ! -d "$TMP_DIR" ]; then
+  echo "[ERROR] No writable temporary directory available (checked TMPDIR=${TMPDIR:-<unset>}, /tmp, /var/tmp)" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+export TMPDIR="$TMP_DIR"
+export TEMP="$TMP_DIR"
+export TMP="$TMP_DIR"
+export PYTHONDONTWRITEBYTECODE=1
+export RUFF_CACHE_DIR="$TMP_DIR/ruff-cache"
+export HYPOTHESIS_STORAGE_DIRECTORY="$TMP_DIR/hypothesis"
+export SYFT_CHECK_FOR_APP_UPDATE=false
+
+if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+  export UV_CACHE_DIR="$TMP_DIR/uv-cache"
+  UV_RUN=(uv run --no-sync)
+else
+  UV_RUN=(uv run)
+fi
+
+TRIVY_FS_EXTRA_ARGS=()
+TRIVY_CFG_EXTRA_ARGS=()
+if command -v trivy >/dev/null 2>&1; then
+  TRIVY_DEFAULT_CACHE="${TRIVY_CACHE_DIR:-}"
+  if [ -z "$TRIVY_DEFAULT_CACHE" ]; then
+    if [ "$(uname -s)" = "Darwin" ]; then
+      TRIVY_DEFAULT_CACHE="$HOME/Library/Caches/trivy"
+    else
+      TRIVY_DEFAULT_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/trivy"
+    fi
+  fi
+  _trivy_cache_writable=0
+  if [ -d "$TRIVY_DEFAULT_CACHE" ]; then
+    if touch "$TRIVY_DEFAULT_CACHE/.sota-check-write-probe" 2>/dev/null; then
+      rm -f "$TRIVY_DEFAULT_CACHE/.sota-check-write-probe" 2>/dev/null || true
+      _trivy_cache_writable=1
+    fi
+  elif mkdir -p "$TRIVY_DEFAULT_CACHE" 2>/dev/null; then
+    _trivy_cache_writable=1
+  fi
+  if [ "$_trivy_cache_writable" -eq 0 ]; then
+    TRIVY_STAGE_CACHE="$TMP_DIR/trivy-cache"
+    mkdir -p "$TRIVY_STAGE_CACHE"
+    if [ -d "$TRIVY_DEFAULT_CACHE/db" ]; then
+      cp -c -R "$TRIVY_DEFAULT_CACHE/db" "$TRIVY_STAGE_CACHE/db" 2>/dev/null \
+        || cp -R "$TRIVY_DEFAULT_CACHE/db" "$TRIVY_STAGE_CACHE/db"
+      TRIVY_FS_EXTRA_ARGS+=(--skip-db-update)
+    fi
+    if [ -d "$TRIVY_DEFAULT_CACHE/policy" ]; then
+      cp -c -R "$TRIVY_DEFAULT_CACHE/policy" "$TRIVY_STAGE_CACHE/policy" 2>/dev/null \
+        || cp -R "$TRIVY_DEFAULT_CACHE/policy" "$TRIVY_STAGE_CACHE/policy"
+      TRIVY_CFG_EXTRA_ARGS+=(--skip-check-update)
+    fi
+    chmod -R u+w "$TRIVY_STAGE_CACHE"
+    export TRIVY_CACHE_DIR="$TRIVY_STAGE_CACHE"
+  fi
+fi
+
 echo "=== 1. Ruff lint (incl. Bandit S) & format check ==="
-uv run ruff check
-uv run ruff format --check
+"${UV_RUN[@]}" ruff check
+"${UV_RUN[@]}" ruff format --check
 
 echo "=== 2. Static type check (ty) ==="
-uv run ty check
+"${UV_RUN[@]}" ty check
 
 echo "=== 3. Structural AST rules (ast-grep) ==="
-uv run ast-grep scan
+"${UV_RUN[@]}" ast-grep scan
 
 echo "=== 4. Shell script check (shellcheck) ==="
 if command -v shellcheck >/dev/null 2>&1; then
@@ -26,26 +91,64 @@ else
 fi
 
 echo "=== 5. Deterministic manifest & convergence audit ==="
-uv run python scripts/seal_manifest.py --check
-uv run python scripts/convergence_audit.py
+"${UV_RUN[@]}" python scripts/seal_manifest.py --check
+"${UV_RUN[@]}" python scripts/convergence_audit.py
 
 echo "=== 6. Marimo workbench static check ==="
-uv run marimo check --strict notebooks/convergence_workbench.py
+"${UV_RUN[@]}" env XDG_CONFIG_HOME="$TMP_DIR/xdg-config" XDG_CACHE_HOME="$TMP_DIR/xdg-cache" \
+  marimo check --strict notebooks/convergence_workbench.py
 
 echo "=== 7. Zensical strict documentation portal build ==="
-uv run zensical build --clean --strict
+ZENSICAL_STAGE="$TMP_DIR/zensical-portal"
+mkdir -p "$ZENSICAL_STAGE"
+cp "$REPO_ROOT/zensical.toml" "$ZENSICAL_STAGE/zensical.toml"
+cp -R "$REPO_ROOT/docs" "$ZENSICAL_STAGE/docs"
+chmod -R u+w "$ZENSICAL_STAGE"
+"${UV_RUN[@]}" zensical build --clean --strict -f "$ZENSICAL_STAGE/zensical.toml"
 
 echo "=== 8. Pytest suite (incl. Hypothesis, Monty sandbox, Dagster, Prometheus, Inspect eval) ==="
-uv run pytest -v
+"${UV_RUN[@]}" pytest -v \
+  -p no:cacheprovider \
+  --basetemp="$TMP_DIR/pytest_tmp"
 
 echo "=== 9. Secret hygiene (gitleaks dir + git --redact) ==="
-if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks dir --redact .
-  if git rev-parse --verify HEAD >/dev/null 2>&1; then
-    gitleaks git --redact .
-  fi
-else
+if ! command -v gitleaks >/dev/null 2>&1; then
   echo "[ERROR] gitleaks binary missing from PATH" >&2
+  exit 1
+fi
+gitleaks dir --redact .
+if ! command -v git >/dev/null 2>&1; then
+  echo "[ERROR] git binary missing from PATH" >&2
+  exit 1
+fi
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then
+  echo "[ERROR] Not inside a valid git work tree; refusing to skip gitleaks git" >&2
+  exit 1
+fi
+if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+  echo "[ERROR] git HEAD is missing or unreadable; refusing to skip gitleaks git" >&2
+  exit 1
+fi
+EXPECTED_COMMITS="$(git rev-list --count HEAD)"
+if ! [[ "$EXPECTED_COMMITS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "[ERROR] Expected >= 1 git commit for gitleaks git, got '${EXPECTED_COMMITS}'" >&2
+  exit 1
+fi
+GITLEAKS_LOG="$TMP_DIR/gitleaks-git.log"
+GITLEAKS_RC=0
+gitleaks git --redact . >"$GITLEAKS_LOG" 2>&1 || GITLEAKS_RC=$?
+cat "$GITLEAKS_LOG"
+if [ "$GITLEAKS_RC" -ne 0 ]; then
+  echo "[ERROR] gitleaks git failed (rc=$GITLEAKS_RC)" >&2
+  exit "$GITLEAKS_RC"
+fi
+if grep -Eiq '(^|[^0-9])0 commits? scanned|exit status 128' "$GITLEAKS_LOG"; then
+  echo "[ERROR] gitleaks git failed closed: git error or 0 commits scanned" >&2
+  exit 1
+fi
+SCANNED_COMMITS="$(sed -nE 's/.*[^0-9]([0-9]+) commits? scanned.*/\1/p' "$GITLEAKS_LOG" | tail -n 1)"
+if ! [[ "$SCANNED_COMMITS" =~ ^[1-9][0-9]*$ ]] || [ "$SCANNED_COMMITS" -lt "$EXPECTED_COMMITS" ]; then
+  echo "[ERROR] gitleaks git scanned '${SCANNED_COMMITS:-0}' commits (expected >= ${EXPECTED_COMMITS})" >&2
   exit 1
 fi
 
@@ -59,9 +162,9 @@ fi
 
 echo "=== 11. Container IaC & lockfile vulnerability scan (trivy config + trivy fs uv.lock) ==="
 if command -v trivy >/dev/null 2>&1; then
-  trivy config --exit-code 1 --severity CRITICAL,HIGH,MEDIUM docker/
-  trivy fs --scanners vuln --exit-code 1 --severity CRITICAL,HIGH uv.lock
-  trivy fs --scanners vuln --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH,MEDIUM uv.lock
+  trivy config --skip-version-check ${TRIVY_CFG_EXTRA_ARGS[@]+"${TRIVY_CFG_EXTRA_ARGS[@]}"} --exit-code 1 --severity CRITICAL,HIGH,MEDIUM docker/
+  trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --exit-code 1 --severity CRITICAL,HIGH uv.lock
+  trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH,MEDIUM uv.lock
 else
   echo "[ERROR] trivy binary missing from PATH" >&2
   exit 1
@@ -72,7 +175,7 @@ SKILL_COUNT=0
 for skill_dir in .agents/skills/*/; do
   [ -d "$skill_dir" ] || continue
   SKILL_COUNT=$((SKILL_COUNT + 1))
-  uv run skillevaluator tier1 "$skill_dir" --no-llm --output-dir "$TMP_DIR/skilleval/$(basename "$skill_dir")"
+  "${UV_RUN[@]}" skillevaluator tier1 "$skill_dir" --no-llm --output-dir "$TMP_DIR/skilleval/$(basename "$skill_dir")"
 done
 if [ "$SKILL_COUNT" -eq 0 ]; then
   echo "[ERROR] No project skills found under .agents/skills/" >&2
@@ -95,21 +198,33 @@ if [ "$OSV_RC" -gt 1 ]; then
   echo "[ERROR] osv-scanner runtime failure (rc=$OSV_RC)" >&2
   exit "$OSV_RC"
 fi
-uv run python - "$TMP_DIR/osv.json" <<'PY'
-import json, sys
+"${UV_RUN[@]}" python - "$TMP_DIR/osv.json" <<'PY'
+import json
+import math
+import sys
 
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-blocking = []
-unfixed_med_low = []
-seen = set()
+# Explicitly documented upstream-unfixed advisories with missing/unknown CVSS score:
+# Format: {(pkg_name, pkg_version, vuln_id): "justification"}
+DOCUMENTED_UNFIXED_UNKNOWN: dict[tuple[str, str, str], str] = {}
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh)
+
+blocking: list[str] = []
+unfixed_med_low: list[str] = []
+seen: set[tuple[str, str, str]] = set()
 for res in data.get("results", []):
     for pkg in res.get("packages", []):
         p = pkg.get("package", {})
-        name, ver = p.get("name", "?"), p.get("version", "?")
+        name, ver = str(p.get("name", "?")), str(p.get("version", "?"))
         groups = pkg.get("groups", [])
-        sev_map = {vid: g.get("max_severity", "") for g in groups for vid in g.get("ids", [])}
+        sev_map = {
+            vid: g.get("max_severity", "")
+            for g in groups
+            for vid in g.get("ids", [])
+        }
         for vuln in pkg.get("vulnerabilities", []):
-            vid = vuln.get("id", "?")
+            vid = str(vuln.get("id", "?"))
             key = (name, ver, vid)
             if key in seen:
                 continue
@@ -121,18 +236,45 @@ for res in data.get("results", []):
                 for e in r.get("events", [])
                 if "fixed" in e
             ]
-            raw_sev = sev_map.get(vid, "")
-            cvss = float(raw_sev) if raw_sev else 0.0
-            line = f"{name}=={ver} {vid} aliases={vuln.get('aliases', [])} cvss={cvss} fixed={fixed or 'NONE_UPSTREAM'}"
+            raw_sev = str(sev_map.get(vid, "") or "").strip()
+            cvss: float | None = None
+            if raw_sev:
+                try:
+                    parsed = float(raw_sev)
+                    if math.isfinite(parsed) and 0.0 <= parsed <= 10.0:
+                        cvss = parsed
+                except ValueError:
+                    cvss = None
+            sev_label = f"{cvss:.1f}" if cvss is not None else "UNKNOWN"
+            line = (
+                f"{name}=={ver} {vid} aliases={vuln.get('aliases', [])} "
+                f"cvss={sev_label} fixed={fixed or 'NONE_UPSTREAM'}"
+            )
             print(f"[OSV] {line}")
-            if fixed or cvss >= 7.0:
-                blocking.append(line)
+            if fixed:
+                blocking.append(f"FIXABLE: {line}")
+            elif cvss is None:
+                if key in DOCUMENTED_UNFIXED_UNKNOWN:
+                    unfixed_med_low.append(f"DOCUMENTED_UNKNOWN: {line}")
+                else:
+                    blocking.append(f"UNKNOWN_SEVERITY: {line}")
+            elif cvss >= 7.0:
+                blocking.append(f"HIGH_OR_CRITICAL: {line}")
             else:
                 unfixed_med_low.append(line)
 if blocking:
-    print(f"[OSV FAIL] {len(blocking)} blocking (fixable or High/Critical) vulnerabilities found", file=sys.stderr)
+    print(
+        f"[OSV FAIL] {len(blocking)} blocking (fixable, High/Critical, or UNKNOWN severity) "
+        "vulnerabilities found",
+        file=sys.stderr,
+    )
+    for item in blocking:
+        print(f"  - {item}", file=sys.stderr)
     raise SystemExit(1)
-print(f"[OSV OK] 0 blocking CVEs ({len(unfixed_med_low)} unfixed upstream medium/low advisory entries reported verbatim)")
+print(
+    f"[OSV OK] 0 blocking CVEs ({len(unfixed_med_low)} unfixed upstream medium/low advisory "
+    "entries reported verbatim)"
+)
 PY
 
 echo "[ALL 13 GATES PASSED]"

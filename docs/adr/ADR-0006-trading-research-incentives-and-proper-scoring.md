@@ -45,7 +45,11 @@ Mandate seven interlocked anti-reward-hacking and incentive-alignment controls f
    - Every `REVERT` records its normalized failure fingerprint, failed gates, and correlation cluster in `artifacts/memory/experimentation.jsonl` (indexed in `XERJ :9200` under `--prefix convergence`). Repeated dead-end fingerprints (`DualMemoryLedger.has_prior_failure_fingerprint`) or excessive pairwise return correlation against archived rejected clusters fail `novelty_anti_crowding_memory_check` before spending full backtest compute.
    - All simulation, storage, and paper-farm execution remain strictly delegated to `tier0-quant` / `Noesis` (`MAC_BROKER_PORTS=0` on portable Mac; live real-money broker ports hard-refused).
 
-## Considered Options & Upstream Alignment
+## Considered Options
+
+- **Option 1 (Rejected):** Raw Sharpe-only optimization with mutable/prunable run histories or bespoke reward wrappers — enables trial laundering, tail-risk hiding, and calm-regime carry overfitting.
+- **Option 2 (Rejected):** Duplicating backtest/scoring code inside `src/sota_convergence/` — breaches the `+0` LOC budget and `tier0-quant` delegation boundary.
+- **Option 3 (Chosen):** Pre-registered SHA-256 commitments, immutable oracle flags, monotonic `MLflow 3` trial count `N`, Triple-Barrier/Meta-Labeling, strictly proper `scoringrules==0.12.0` (`CRPS`/`Brier`/`Log`/`Energy`), ALFRED stress regimes (`VIXCLS >= 30`, `BAMLH0A0HYM2 >= 6`), and `experimentation.jsonl` anti-crowding checks delegated to `tier0-quant` / `Noesis`.
 
 | Component | Decision | Upstream / Provenance | License |
 | :--- | :--- | :--- | :--- |

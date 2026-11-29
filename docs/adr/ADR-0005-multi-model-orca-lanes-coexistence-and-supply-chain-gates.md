@@ -8,6 +8,12 @@
 
 Scaling autonomous research across multiple model vendors (`claude`, `codex`, `opencode`, `antigravity`), running side-by-side with `tier0-quant` on Mac M5 Max and Linux/Noesis, and hardening CI/sandbox security require deterministic lane DAG validation, port-offset coexistence, and supply-chain verification without exceeding bounded repository complexity.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Single-vendor self-reviewing agent loops with non-standard keys stuffed directly into `orca.yaml` — risks author/reviewer collusion and breaks Orca `1.4.280` upstream schema parity.
+- **Option 2 (Rejected):** Unpinned GitHub Actions, unparameterized host ports, and manual security spot-checks — causes port collisions with `tier0-quant` and silent supply-chain drift.
+- **Option 3 (Chosen):** Minimal upstream-parsed `orca.yaml` paired with validated `convergence-lanes.yaml` DAGs (exact pinned models and locked skills), `CONVERGENCE_PORT_OFFSET` + shared `XERJ :9200` coexistence, and 13-gate `scripts/check.sh` supply-chain enforcement.
+
 ## Decision
 
 Enforce four coupled governance contracts:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,16 @@ import yaml
 from sota_convergence.lanes import load_and_validate_orca, validate_orca_yaml_schema
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _make_tree_writable(root: Path) -> None:
+    for current, dirs, files in os.walk(root):
+        cur = Path(current)
+        cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+        for name in (*dirs, *files):
+            item = cur / name
+            if not item.is_symlink():
+                item.chmod(item.stat().st_mode | stat.S_IWUSR)
 
 
 def _copy_orca_workspace(tmp_path: Path) -> Path:
@@ -26,6 +39,7 @@ def _copy_orca_workspace(tmp_path: Path) -> Path:
     shutil.copytree(REPO_ROOT / "docker", tmp_path / "docker")
     shutil.copytree(REPO_ROOT / "rules", tmp_path / "rules")
     shutil.copytree(REPO_ROOT / ".agents", tmp_path / ".agents")
+    _make_tree_writable(tmp_path)
     return tmp_path
 
 
@@ -514,8 +528,6 @@ def test_orca_yaml_rejects_unparsed_bloat_masked_archive_and_unpinned_model(
 
 
 def test_orca_rejects_local_commit_sha_and_tampered_skill_file(tmp_path: Path) -> None:
-    import json
-
     root = _copy_orca_workspace(tmp_path / "skills_tamper")
     lock_p = root / "UPSTREAM_SKILLS_LOCK.json"
     lock = json.loads(lock_p.read_text(encoding="utf-8"))
@@ -529,3 +541,36 @@ def test_orca_rejects_local_commit_sha_and_tampered_skill_file(tmp_path: Path) -
     (root2 / first_skill["source_rel_path"]).write_text("# tampered\n", encoding="utf-8")
     _, v_hash = load_and_validate_orca(root2)
     assert any("skill hash" in v for v in v_hash)
+
+
+def test_orca_lanes_exact_pinned_models_and_skills_bijection() -> None:
+    lanes_doc = yaml.safe_load((REPO_ROOT / "convergence-lanes.yaml").read_text(encoding="utf-8"))
+    lock = json.loads((REPO_ROOT / "UPSTREAM_SKILLS_LOCK.json").read_text(encoding="utf-8"))
+    locked_skills = {entry["skill"] for entry in lock["skills"]}
+    disk_skills = {p.name for p in (REPO_ROOT / ".agents" / "skills").iterdir() if p.is_dir()}
+    assert locked_skills == disk_skills
+    assert len(locked_skills) == 4
+
+    pinned = {aid: cfg["model"] for aid, cfg in lanes_doc["agents"].items()}
+    assert pinned == {
+        "claude": "claude-fable-5-2",
+        "codex": "gpt-6.2-astra",
+        "opencode": "anthropic/claude-opus-5-5",
+        "antigravity": "gemini-4-neon-xhigh",
+    }
+    checked_refs = 0
+    for lane in lanes_doc["lanes"]:
+        assert len(lane["skills"]) == len(set(lane["skills"]))
+        assert set(lane["skills"]).issubset(locked_skills)
+        models = lane["models"]
+        assert models["primary"].split(":", 1)[0] == lane["agent"]
+        assert models["secondary"].split(":", 1)[0] == lane["secondary_agent"]
+        assert models["reviewer"].split(":", 1)[0] == lane["review_agent"]
+        for slot in ("primary", "secondary", "reviewer", "fallback"):
+            val = models[slot]
+            refs = [val] if isinstance(val, str) else list(val)
+            for ref in refs:
+                ag, mid = ref.split(":", 1)
+                assert mid == pinned[ag], f"{lane['id']} models.{slot} drifted: {ref!r}"
+                checked_refs += 1
+    assert checked_refs == 16

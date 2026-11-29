@@ -300,14 +300,36 @@ def _audit_skills_lock(repo_root: Path) -> list[str]:
     locked_names = {str(s["skill"]) for s in skills}
     if len(locked_names) != len(skills):
         errors.append("UPSTREAM_SKILLS_LOCK.json contains duplicate skill entries")
-    lanes_doc = (
-        yaml.safe_load((repo_root / "convergence-lanes.yaml").read_text(encoding="utf-8")) or {}
-    )
-    used_names = {str(sk) for ln in lanes_doc.get("lanes", []) for sk in ln.get("skills", [])}
+    sdir = repo_root / ".agents" / "skills"
+    disk_skills = {p.name for p in sdir.iterdir() if p.is_dir()} if sdir.is_dir() else set()
+    if disk_skills != locked_names:
+        errors.append(f".agents/skills mismatch: {sorted(disk_skills)} != {sorted(locked_names)}")
+    lanes_doc = yaml.safe_load((repo_root / "convergence-lanes.yaml").read_text("utf-8")) or {}
+    raw_lanes = lanes_doc.get("lanes") if isinstance(lanes_doc, dict) else None
+    lanes_list = [ln for ln in (raw_lanes or []) if isinstance(ln, dict)]
+    used_names = {str(sk) for ln in lanes_list for sk in (ln.get("skills") or [])}
     if orphans := sorted(locked_names - used_names):
-        errors.append(
-            f"Orphan skills in UPSTREAM_SKILLS_LOCK.json unused in convergence-lanes: {orphans}"
-        )
+        errors.append(f"Orphan skills in UPSTREAM_SKILLS_LOCK.json unused in lanes: {orphans}")
+    agents_cfg = lanes_doc.get("agents") if isinstance(lanes_doc, dict) else {}
+    pinned = {
+        str(a): str(c.get("model", "")).strip()
+        for a, c in (agents_cfg.items() if isinstance(agents_cfg, dict) else ())
+        if isinstance(c, dict) and str(c.get("model", "")).strip()
+    }
+    for ln in lanes_list:
+        lid, lskills = str(ln.get("id", "?")), [str(sk) for sk in (ln.get("skills") or [])]
+        if len(lskills) != len(set(lskills)):
+            errors.append(f"{lid}: duplicate skills in convergence-lanes.yaml")
+        models = ln.get("models") if isinstance(ln.get("models"), dict) else {}
+        sec_ag = str(ln.get("secondary_agent", "")).strip()
+        if str(models.get("secondary", "")).split(":", 1)[0].strip() != sec_ag:
+            errors.append(f"{lid}: models.secondary agent mismatches secondary_agent {sec_ag!r}")
+        for slot in ("primary", "secondary", "reviewer", "fallback"):
+            val = models.get(slot)
+            for ref in [val] if isinstance(val, str) else (val if isinstance(val, list) else []):
+                ag, sep, mid = str(ref).strip().partition(":")
+                if not sep or not (exp := pinned.get(ag)) or mid != exp:
+                    errors.append(f"{lid}: models.{slot} {ref!r} != pinned {ag}:{exp}")
     return errors
 
 
@@ -656,12 +678,9 @@ def validate_compose(repo_root: Path) -> list[str]:
         tmp_mount = "/" + "tmp"
         if sandbox.user != "1000:1000" or sandbox.ports or sandbox.tmpfs != [tmp_mount]:
             errors.append("evolution-sandbox must use user 1000:1000, tmpfs, and zero ports")
-        sandbox_vols = [str(v) for v in sandbox.volumes]
-        if "../topics:/workspace/topics:ro" not in sandbox_vols or any(
-            len(vp := v.split(":")) != 3 or vp[2] != "ro" or vp[0] == ".." for v in sandbox_vols
-        ):
+        if [str(v) for v in sandbox.volumes] != ["../topics:/workspace/topics:ro"]:
             errors.append(
-                "evolution-sandbox must mount ../topics:/workspace/topics:ro (no repo/:rw mounts)"
+                "evolution-sandbox volumes must equal ['../topics:/workspace/topics:ro'] exactly"
             )
 
     errors.extend(
@@ -690,6 +709,12 @@ def _audit_adr_and_ast_rules(repo_root: Path) -> list[str]:
         zen_text = zensical_path.read_text(encoding="utf-8")
         if missing_zen := [name for name in adrs if name not in zen_text]:
             errors.append(f"zensical.toml missing ADR nav entries: {missing_zen}")
+
+    for name in adrs:
+        adr_text = (adr_dir / name).read_text(encoding="utf-8")
+        req_secs = ("## Context", "## Considered Options", "## Decision", "## Consequences")
+        if miss_sec := [s for s in req_secs if s not in adr_text]:
+            errors.append(f"docs/adr/{name} missing MADR 4.0 section(s): {miss_sec}")
 
     rules_path = repo_root / "rules" / "convergence_ast_rules.yml"
     if not rules_path.is_file():

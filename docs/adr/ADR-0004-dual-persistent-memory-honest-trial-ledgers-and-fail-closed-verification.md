@@ -8,6 +8,12 @@
 
 Autonomous optimization loops degrade rapidly if they repeat previously disproven failure patterns, hide failed trials to inflate multiple-testing statistics, or accept unverified Python evaluations on the host OS.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Stateless prompt loops with prunable run logs and direct host `exec()`/`eval()` — repeats dead ends, launders multiple-testing trial count `N`, and allows host filesystem escape.
+- **Option 2 (Rejected):** Custom SQL/vector RAG wrapper and bespoke grading harness — violates `P3`/`P5` zero-overlap rules and adds fragile glue code.
+- **Option 3 (Chosen):** Interlocked `DualMemoryLedger` (`ideation.jsonl` + `experimentation.jsonl` indexed in `XERJ :9200`), fail-closed `evaluate_ratchet`, sub-millisecond Rust `pydantic-monty` isolation, and deterministic `Inspect AI` + `Hypothesis` verification.
+
 ## Decision
 
 Mandate three interlocked mechanisms in `sota_convergence.ratchet` and `evals/convergence_eval.py`:

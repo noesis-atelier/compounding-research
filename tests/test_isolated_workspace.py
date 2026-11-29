@@ -239,6 +239,14 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
             for c in agent_calls
         )
     finally:
+        if dest.exists():
+            for current, dirs, files in os.walk(dest):
+                cur = Path(current)
+                cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+                for name in (*dirs, *files):
+                    item = cur / name
+                    if not item.is_symlink():
+                        item.chmod(item.stat().st_mode | stat.S_IWUSR)
         cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
         if cbm_rt and Path(cbm_rt).exists():
             shutil.rmtree(cbm_rt, ignore_errors=True)

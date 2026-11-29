@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -125,6 +126,7 @@ def test_docker_compose_loopback_and_airgapped_sandbox() -> None:
     assert sandbox["cap_drop"] == ["ALL"]
     assert "no-new-privileges:true" in sandbox["security_opt"]
     assert sandbox["user"] == "1000:1000"
+    assert [str(v) for v in sandbox["volumes"]] == ["../topics:/workspace/topics:ro"]
     assert validate_compose(REPO_ROOT) == []
 
 
@@ -257,6 +259,16 @@ def test_r1_atlas_223_unique_slugs_and_pyproject_overlap_guard(tmp_path: Path) -
         assert _check_pyproject_overlaps(ws_pyproject, {banned_pkg}), ws_spec
 
 
+def _make_tree_writable(root: Path) -> None:
+    for current, dirs, files in os.walk(root):
+        cur = Path(current)
+        cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+        for name in (*dirs, *files):
+            item = cur / name
+            if not item.is_symlink():
+                item.chmod(item.stat().st_mode | stat.S_IWUSR)
+
+
 def _copy_audit_workspace(dest: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     for fname in (
@@ -287,6 +299,7 @@ def _copy_audit_workspace(dest: Path) -> Path:
             dest / folder,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
+    _make_tree_writable(dest)
     return dest
 
 
@@ -346,7 +359,9 @@ def test_r1_run_audit_rejects_atlas_duplicate_and_upstream_md_drift(tmp_path: Pa
 def _copy_compose_fixture(tmp_path: Path) -> Path:
     (tmp_path / "src").mkdir(exist_ok=True)
     (tmp_path / "topics").mkdir(exist_ok=True)
+    (tmp_path / "docs").mkdir(exist_ok=True)
     shutil.copytree(REPO_ROOT / "docker", tmp_path / "docker")
+    _make_tree_writable(tmp_path / "docker")
     return tmp_path / "docker" / "compose.convergence.yml"
 
 
@@ -431,6 +446,8 @@ def _copy_compose_fixture(tmp_path: Path) -> Path:
         "sandbox_networks_override",
         "prometheus_entrypoint_override",
         "grafana_entrypoint_override",
+        "sandbox_extra_ro_mount",
+        "sandbox_network_mode_bridge",
     ],
 )
 def test_validate_compose_rejects_defects(tmp_path: Path, mutation: str) -> None:
@@ -701,6 +718,10 @@ def test_validate_compose_rejects_defects(tmp_path: Path, mutation: str) -> None
         compose["services"]["prometheus"]["entrypoint"] = ["sh"]
     elif mutation == "grafana_entrypoint_override":
         compose["services"]["grafana"]["entrypoint"] = ["sh"]
+    elif mutation == "sandbox_extra_ro_mount":
+        compose["services"]["evolution-sandbox"]["volumes"].append("../docs:/workspace/docs:ro")
+    elif mutation == "sandbox_network_mode_bridge":
+        compose["services"]["evolution-sandbox"]["network_mode"] = "bridge"
 
     compose_path.write_text(yaml.safe_dump(compose, sort_keys=False), encoding="utf-8")
     assert validate_compose(tmp_path) != []
@@ -1268,13 +1289,166 @@ def test_wave3_trading_declarative_topics_and_monty_sandbox() -> None:
         assert score > float(cfg["baseline"])
 
 
-def test_zensical_strict_portal_build_succeeds() -> None:
+def test_zensical_strict_portal_build_succeeds(tmp_path: Path) -> None:
     zensical_bin = Path(sys.executable).with_name("zensical")
+    portal_dir = tmp_path / "zensical-portal"
+    portal_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO_ROOT / "zensical.toml", portal_dir / "zensical.toml")
+    shutil.copytree(REPO_ROOT / "docs", portal_dir / "docs")
+    _make_tree_writable(portal_dir)
     proc = subprocess.run(
-        [str(zensical_bin), "build", "--clean", "--strict"],
-        cwd=str(REPO_ROOT),
+        [
+            str(zensical_bin),
+            "build",
+            "--clean",
+            "--strict",
+            "-f",
+            str(portal_dir / "zensical.toml"),
+        ],
+        cwd=str(portal_dir),
         capture_output=True,
         text=True,
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert (portal_dir / "site" / "index.html").is_file()
+
+
+def test_wave6b_strict_sandbox_mount_lane_pins_and_madr4_audit(tmp_path: Path) -> None:
+    # 1. Exact lane model registry pin drift fails closed
+    drift_root = _copy_audit_workspace(tmp_path / "model_drift")
+    lanes_p = drift_root / "convergence-lanes.yaml"
+    lanes_doc = yaml.safe_load(lanes_p.read_text(encoding="utf-8"))
+    lanes_doc["lanes"][0]["models"]["primary"] = "claude:claude-unpinned-99"
+    lanes_doc["lanes"][1]["models"]["secondary"] = "antigravity:gemini-4-neon-xhigh"
+    lanes_doc["lanes"][2]["skills"].append(lanes_doc["lanes"][2]["skills"][0])
+    lanes_p.write_text(yaml.safe_dump(lanes_doc, sort_keys=False), encoding="utf-8")
+    drift_errs = run_audit(drift_root)
+    assert any("models.primary" in e and "pinned" in e for e in drift_errs)
+    assert any("secondary_agent" in e for e in drift_errs)
+    assert any("duplicate skills" in e for e in drift_errs)
+
+    # 2. Unlocked rogue skill directory on disk fails closed
+    rogue_root = _copy_audit_workspace(tmp_path / "rogue_skill")
+    rogue_dir = rogue_root / ".agents" / "skills" / "rogue-skill"
+    rogue_dir.mkdir(parents=True)
+    (rogue_dir / "SKILL.md").write_text("---\nname: rogue-skill\n---\n", encoding="utf-8")
+    rogue_errs = run_audit(rogue_root)
+    assert any(".agents/skills mismatch" in e for e in rogue_errs)
+
+    # 3. Missing MADR 4.0 ## Considered Options fails closed
+    adr_root = _copy_audit_workspace(tmp_path / "madr_missing")
+    adr1 = (
+        adr_root / "docs" / "adr" / "ADR-0001-seven-plane-sota-research-convergence-architecture.md"
+    )
+    adr1_text = adr1.read_text(encoding="utf-8").replace("## Considered Options", "## Notes")
+    adr1.write_text(adr1_text, encoding="utf-8")
+    adr_errs = run_audit(adr_root)
+    assert any(
+        "missing MADR 4.0 section(s)" in e and "## Considered Options" in e for e in adr_errs
+    )
+
+
+def test_wave6b_check_sh_osv_classifier_fails_closed_on_unknown_severity(tmp_path: Path) -> None:
+    check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
+    m = re.search(r"<<'PY'\n(.*?)\nPY\n", check_text, flags=re.DOTALL)
+    assert m is not None, "Embedded OSV Python classifier not found in scripts/check.sh"
+    classifier_py = tmp_path / "osv_classifier.py"
+    classifier_py.write_text(m.group(1), encoding="utf-8")
+
+    def _run_case(
+        name: str, sev: str, fixed_ver: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        events: list[dict[str, str]] = [{"introduced": "0"}]
+        if fixed_ver:
+            events.append({"fixed": fixed_ver})
+        payload = {
+            "results": [
+                {
+                    "packages": [
+                        {
+                            "package": {"name": "demo-pkg", "version": "1.0.0"},
+                            "groups": [{"ids": ["GHSA-test-0001"], "max_severity": sev}],
+                            "vulnerabilities": [
+                                {
+                                    "id": "GHSA-test-0001",
+                                    "aliases": ["CVE-2026-0001"],
+                                    "affected": [{"ranges": [{"events": events}]}],
+                                }
+                            ],
+                        }
+                    ]
+                }
+            ]
+        }
+        osv_json = tmp_path / f"{name}.json"
+        osv_json.write_text(json.dumps(payload), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(classifier_py), str(osv_json)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # Missing or non-numeric severity MUST surface UNKNOWN and fail closed (rc=1)
+    for bad_sev_case, raw_sev in (("empty", ""), ("non_numeric", "N/A"), ("nan", "NaN")):
+        res = _run_case(bad_sev_case, raw_sev)
+        assert res.returncode == 1, f"{bad_sev_case} unexpectedly passed: {res.stdout}"
+        assert "cvss=UNKNOWN" in res.stdout
+        assert "cvss=0.0" not in res.stdout
+        assert "UNKNOWN_SEVERITY" in res.stderr
+
+    # Unfixed medium/low with known numeric CVSS (< 7.0) passes with verbatim log
+    ok_res = _run_case("unfixed_med", "5.2")
+    assert ok_res.returncode == 0, ok_res.stderr
+    assert "cvss=5.2" in ok_res.stdout
+    assert "[OSV OK]" in ok_res.stdout
+
+    # High/Critical (>= 7.0) or fixable low (< 7.0) fails closed (rc=1)
+    assert _run_case("high_unfixed", "7.5").returncode == 1
+    assert _run_case("fixable_low", "3.1", fixed_ver="1.0.1").returncode == 1
+
+
+def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
+    text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
+    for required in (
+        "export PYTHONDONTWRITEBYTECODE=1",
+        'export HYPOTHESIS_STORAGE_DIRECTORY="$TMP_DIR/hypothesis"',
+        'export RUFF_CACHE_DIR="$TMP_DIR/ruff-cache"',
+        'zensical build --clean --strict -f "$ZENSICAL_STAGE/zensical.toml"',
+        "-p no:cacheprovider",
+        '--basetemp="$TMP_DIR/pytest_tmp"',
+        "git rev-parse --is-inside-work-tree",
+        "0 commits? scanned|exit status 128",
+        "SCANNED_COMMITS",
+        "UNKNOWN_SEVERITY",
+    ):
+        assert required in text, (
+            f"scripts/check.sh missing required RO/fail-closed token: {required}"
+        )
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS sibling tier0-quant skip guard test")
+def test_wave6b_sibling_tier0_quant_test_skips_when_sandbox_blocked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import tests.test_e2e_convergence as e2e_mod
+
+    inst = e2e_mod.TestTier3CrossFeatureCombinations()
+
+    # 1. Missing sibling path skips explicitly instead of failing
+    monkeypatch.setattr(e2e_mod, "TIER0_QUANT_ROOT", tmp_path / "missing-tier0-quant")
+    with pytest.raises(pytest.skip.Exception, match="absent"):
+        inst.test_tier3_mac_local_tier0_quant_sibling_reference()
+
+    # 2. Unreadable sibling path (PermissionError) skips explicitly instead of crashing
+    blocked = tmp_path / "blocked-tier0-quant"
+    blocked.mkdir()
+    (blocked / "UPSTREAM_SKILLS_LOCK.json").write_text("{}", encoding="utf-8")
+    (blocked / "UPSTREAM_SKILLS_LOCK.json").chmod(0o000)
+    try:
+        monkeypatch.setattr(e2e_mod, "TIER0_QUANT_ROOT", blocked)
+        with pytest.raises(pytest.skip.Exception, match="unreadable"):
+            inst.test_tier3_mac_local_tier0_quant_sibling_reference()
+    finally:
+        (blocked / "UPSTREAM_SKILLS_LOCK.json").chmod(0o644)

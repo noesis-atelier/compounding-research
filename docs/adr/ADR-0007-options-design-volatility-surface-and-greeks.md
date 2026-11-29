@@ -11,6 +11,12 @@
 
 To converge options research cleanly without bloating `src/sota_convergence/` (`+0` Python LOC) or duplicating `tier0-quant`'s execution engine, `sota-research-convergence` codifies the authoritative options mathematical architecture and conditional upstream stack here.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Mid-price Black-Scholes valuation using abandoned `py-vollib-vectorized==0.1.1` and unconstrained spline IV interpolation — introduces calendar/butterfly arbitrage, stale Numba/Python 3.10 lock-in, and phantom multi-leg alpha.
+- **Option 2 (Rejected):** Duplicating options simulation engines and OPRA datasets inside `sota-research-convergence` — violates `+0` `src/sota_convergence/` LOC and `tier0-quant` ownership boundaries.
+- **Option 3 (Chosen):** Arbitrage-free `svi-py==1.2.0` SSVI/eSSVI + `QuantLib==1.44` + `pyvolr==0.1.7` + `databento==0.91.0` (`OPRA.PILLAR` `tcbbo`/`cmbp-1`/`definition`) delegated strictly to `tier0-quant` / `Noesis` with 1st+2nd-order Greek risk budgets and 2D spot-vol Margin/CVaR stress gates.
+
 ## Decision
 
 Adopt a six-part **Arbitrage-Free Options Design & Greeks Convergence Contract** (paired with `topics/options-volatility-design/` and delegated strictly to `tier0-quant` / `Noesis` for simulation, data storage, and paper execution):

@@ -8,6 +8,12 @@
 
 Research convergence applies across quantitatively distinct domains: financial strategy falsification, software/repository architecture governance, and general-purpose scientific or systems research. Mixing trading execution inside a general convergence repo would bloat LOC caps and risk live-endpoint coupling.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Merging trading execution and backtest engines directly into `sota-research-convergence` — breaches the `<= 1,200` LOC budget, duplicates `tier0-quant`, and risks live-broker coupling.
+- **Option 2 (Rejected):** Maintaining separate, disconnected verification harnesses per domain — fragments manifest sealing, telemetry, and fail-closed ratchet semantics.
+- **Option 3 (Chosen):** Three declarative typed `TrackContract` definitions (`TRADING` delegating execution to `tier0-quant`, `ARCHITECTURE_ADR`, and `GENERAL_RESEARCH`) sharing one ultra-lean governance spine in `sota_convergence.tracks.TRACK_REGISTRY`.
+
 ## Decision
 
 Define three clean, typed `TrackContract` definitions inside `sota_convergence.tracks.TRACK_REGISTRY`:

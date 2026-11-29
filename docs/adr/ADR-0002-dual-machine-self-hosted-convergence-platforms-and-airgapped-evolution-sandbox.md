@@ -8,6 +8,12 @@
 
 Hosting a modern convergence stack requires real self-hosted infrastructure for experiment tracking, asset orchestration, interactive notebooks, ADR publishing, RAG memory, and telemetry—while protecting workstation security and ensuring portable laptops never open trading broker ports.
 
+## Considered Options
+
+- **Option 1 (Rejected):** Cloud-only SaaS hosting or unisolated host-network execution — leaks private research telemetry, breaks Mac/Noesis parity, and risks host privilege escalation during evolutionary code search.
+- **Option 2 (Rejected):** Custom web portals built with `fastapi`/`streamlit`/`gradio` — violates `P6.rejected_overlaps` and bloats repository LOC with bespoke UI maintenance.
+- **Option 3 (Chosen):** Parity-checked **Dual-Machine Self-Hosted Topology** (`docker/compose.convergence.yml` loopback-only portals + air-gapped `evolution-sandbox` with `network_mode: "none"` and exact `../topics:/workspace/topics:ro` mount, paired with native Mac `scripts/convergence_host.sh` enforcing `MAC_BROKER_PORTS=0`).
+
 ## Decision
 
 Provide **two parity-checked self-hosted topologies**:
