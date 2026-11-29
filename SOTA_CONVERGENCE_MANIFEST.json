@@ -1,19 +1,25 @@
 {
   "adrs": {
-    "count": 5,
+    "count": 8,
     "files": [
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md",
       "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md",
       "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md",
       "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md",
-      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md"
+      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md",
+      "ADR-0006-trading-research-incentives-and-proper-scoring.md",
+      "ADR-0007-options-design-volatility-surface-and-greeks.md",
+      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md"
     ],
     "sha256": {
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "dfae83a26579777455de069da243725fb73c0f9c8cd2ec1ea6be19d08998bd36",
       "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md": "faaf86e7036c6c527d036369682b19d682db85459b39f568eedb9123562d2c3a",
       "ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md": "4447772a59a25b78226f259d7c321b06882ed09c62cbd9b34ff0aedad7e75c0d",
       "ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md": "723e7bec249a6270175c1cdcd1671e2e7ac69791a9be5fae15fafa487807484f",
-      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "4973bace70e022ffd0e50d2825c4c5fe9ed547237f23b586a26f375ec6cfa501"
+      "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "4973bace70e022ffd0e50d2825c4c5fe9ed547237f23b586a26f375ec6cfa501",
+      "ADR-0006-trading-research-incentives-and-proper-scoring.md": "f896456ac3d597a72ac13eac1103c6d1bc41de6165916c7dde944a769e05bdfc",
+      "ADR-0007-options-design-volatility-surface-and-greeks.md": "d515cadb6d91be9f969c5dd1ae770a1fc0bf9808b8e232708d96468d49be3544",
+      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "c0c2fbed8e40421515c8c39dae68a6f3a2ed348a978a412c442118a7e8c6fbe7"
     }
   },
   "budget": {
@@ -148,8 +154,8 @@
     "mac_host_script_sha256": "bd4da3deb22edc117c3e4419743fe94ac6a384782df53d9a0daa73422fd2f750"
   },
   "inputs_sha256": {
-    "atlas_md": "c6e853241667cda412823e635d530bfda80523bdbdb91efdb75b4cb16586f475",
-    "convergence_lanes_yaml": "657fdea2bac83d228ce0d465769b7cc257ee5e24cd9742b96e4692464de25a7a",
+    "atlas_md": "e74b9d1a4ed31e4894005160806c173b43eed7c6519e9dab31b3e4c3606b8617",
+    "convergence_lanes_yaml": "ac6220c0114f22804f228860365c326400f73d4e0ba21ff52724d88bcd80a7d5",
     "dockerfiles_sha256": "40eb7150a3d423f463140e10569badda20cbfa922c5797014e4e23b3112a6c02",
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "pyproject_toml": "82c7627b06cf7f60a8135121a25295ef55f0c6988437739693df1a954065eff3",
@@ -160,7 +166,7 @@
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "381dc99af20a2bef085ae3debf993490ceff506caea3434d9470ac65e32c6ffb"
   },
-  "manifest_sha256": "5169bb0e6832c22124c7f140ddf74fc70c90b171e19855abc84153323e0072ee",
+  "manifest_sha256": "961c079ea50f49633e35caf2a9d35f805a23b5171382ab0df474fd2d49973fdb",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

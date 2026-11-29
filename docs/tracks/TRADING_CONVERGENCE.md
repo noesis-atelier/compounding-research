@@ -12,3 +12,14 @@
   - Exact `Decimal` Reg-NMS Rule-612 stop quantization (`<= 2.00%` initial cap) and `-1.50%` session-latched drawdown fuse.
 - **Anti-Crowding Memory:** Every rejected strategy fingerprint and correlation cluster is written to `artifacts/memory/experimentation.jsonl` for `XERJ` retrieval so `SkyDiscover`/`ShinkaEvolve` avoids repeating crowded failures.
 - **Hard Boundaries:** Portable Mac hosts `0` broker ports (`MAC_BROKER_PORTS=0`). Live real-money broker endpoints remain permanently out of scope here.
+
+## Incentive Alignment, Proper Scoring & Options Design Extensions
+
+- **Trading Research Incentives & Strictly Proper Scoring ([ADR-0006](../adr/ADR-0006-trading-research-incentives-and-proper-scoring.md), `topics/trading-research-incentives/`):**
+  - Pre-register hypothesis, evaluator, cost-model, and cutoff SHA-256 hashes in `Dagster` + `MLflow 3` prior to trial launch; immutable oracle boundary forbids search agents from modifying evals, costs, or the `<= 2026-10-15` PIT cutoff.
+  - Increment cumulative `MLflow 3` trial `N` on every run (including crashes and reverts) feeding `ml4t-diagnostic` (`DSR`/`PBO`/`MinTRL`) and `skfolio` CPCV; separate primary directional discovery from Triple-Barrier + Meta-Labeling calibration.
+  - Gate probabilistic calibration with strictly proper scoring rules (`scoringrules==0.12.0` `Apache-2.0`: `CRPS`, `Brier`, `Log`, `Energy`) and walk-forward regime stress windows (`ruptures`/`skchange` + ALFRED vintage `VIXCLS >= 30` and `BAMLH0A0HYM2 >= 6`).
+- **Arbitrage-Free Options Design, Vol Surface & Higher-Order Greeks ([ADR-0007](../adr/ADR-0007-options-design-volatility-surface-and-greeks.md), `topics/options-volatility-design/`):**
+  - Delegate execution and OPRA storage strictly to `tier0-quant` / `Noesis` (`NautilusTrader v2` `OptionContract`/`OptionSpread`/`OptionGreeks`/`GreeksCalculator` + `Polars`/`DuckDB` `OPRA.PILLAR` `tcbbo`/`cmbp-1`/`definition` via `databento==0.91.0` `Apache-2.0`).
+  - Calibrate static no-arbitrage SSVI/eSSVI surfaces (`svi-py==1.2.0` `MIT`: calendar monotonicity + Durrleman `g(k) >= 0`), backed by `QuantLib==1.44` (`BSD-3-Clause`) Dupire Local Vol / Heston / FD American pricing and `pyvolr==0.1.7` (`MIT OR Apache-2.0`) Rust BS/IV (Rough Bergomi conditional frontier only; `py-vollib-vectorized==0.1.1` explicitly rejected).
+  - Enforce 1st+2nd-order Greek budgets (`Delta`, `Gamma`, `Vega`, `Theta`, `Vanna`, `Charm`, `Volga`), 2D spot-vol Margin/CVaR stress grids, and multi-leg `1x`/`2x` `tcbbo` slippage plus pin/early-assignment controls inside `tier0-quant`'s immutable `-1.50%` session drawdown fuse and `MAC_BROKER_PORTS=0`.

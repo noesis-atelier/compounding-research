@@ -1,0 +1,52 @@
+schema_version = "1.0.0"
+topic = "options-volatility-design"
+cluster = "options-vol-surface-greeks"
+track = "TRADING"
+hypothesis = "Arbitrage-free SSVI/eSSVI surface calibration (svi-py==1.2.0: calendar monotonicity + Durrleman g(k)>=0) paired with QuantLib==1.44 Dupire/Heston/FD American pricing, pyvolr==0.1.7 Rust BS/IV, 1st+2nd-order Greek budgets (Delta/Gamma/Vega/Theta/Vanna/Charm/Volga), and 2D spot-vol Margin/CVaR stress eliminates phantom options alpha under 1x/2x OPRA.PILLAR tcbbo costs <= 2026-10-15."
+code = "1.0 / (1.0 + (0.25 / alpha))"
+baseline = 0.70
+trials = 3
+tags = ["trading", "options-design", "ssvi-no-arbitrage", "higher-order-greeks", "prewall-2026-10-15"]
+
+[governance]
+adr_refs = ["ADR-0003", "ADR-0006", "ADR-0007"]
+reference_repo = "tier0-quant"
+single_active_broker_host = "Noesis"
+mac_broker_ports = 0
+pit_cutoff = "2026-10-15"
+sandbox_mount = "../topics:/workspace/topics:ro"
+session_drawdown_fuse_pct = -1.50
+rule612_stop_cap_pct = 2.00
+
+[vol_surface]
+calibration_models = ["SSVI", "eSSVI"]
+svi_upstream_watch = "svi-py==1.2.0"
+svi_upstream_slug = "marwinsteiner/pysvi"
+pricing_upstream_watch = "QuantLib==1.44"
+pricing_upstream_slug = "lballabio/QuantLib"
+fast_iv_upstream_watch = "pyvolr==0.1.7"
+fast_iv_upstream_slug = "yipjunkai/pyvolr"
+opra_upstream_watch = "databento==0.91.0"
+opra_upstream_slug = "databento/databento-python"
+opra_dataset = "OPRA.PILLAR"
+opra_schemas = ["tcbbo", "cmbp-1", "definition"]
+conditional_frontier_models = ["RoughBergomi"]
+rejected_upstreams = ["py-vollib-vectorized==0.1.1"]
+enforce_calendar_monotonicity = true
+enforce_durrleman_butterfly_nonnegative = true
+
+[greeks_and_execution]
+first_order_greeks = ["Delta", "Gamma", "Vega", "Theta"]
+second_order_greeks = ["Vanna", "Charm", "Volga"]
+spot_vol_2d_stress_metrics = ["margin_utilization", "cvar"]
+multi_leg_tcbbo_cost_tiers = ["1x", "2x"]
+pin_and_early_assignment_controls = true
+
+[evidence_portals]
+mlflow = "http://127.0.0.1:5250/"
+optuna = "http://127.0.0.1:8280/"
+dagster = "http://127.0.0.1:3200/"
+inspect = "http://127.0.0.1:7775/"
+marimo = "http://127.0.0.1:2918/"
+zensical = "http://127.0.0.1:8210/"
+xerj = "http://127.0.0.1:9200/"

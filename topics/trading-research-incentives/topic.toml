@@ -1,0 +1,43 @@
+schema_version = "1.0.0"
+topic = "trading-research-incentives"
+cluster = "trading-incentives-proper-scoring"
+track = "TRADING"
+hypothesis = "Pre-registered SHA-256 commitments, honest cumulative trial N accounting, triple-barrier/meta-labeling separation, strictly proper CRPS/Brier scoring rules (scoringrules==0.12.0), and ALFRED regime stress gates (VIXCLS>=30, BAMLH0A0HYM2>=6) eliminate reward-hacking on pre-wall PIT data <= 2026-10-15."
+code = "1.0 - ((0.5 / (alpha + 1.0)) ** 2)"
+baseline = 0.75
+trials = 3
+tags = ["trading", "proper-scoring", "anti-reward-hacking", "triple-barrier", "prewall-2026-10-15"]
+
+[governance]
+adr_refs = ["ADR-0003", "ADR-0004", "ADR-0006"]
+reference_repo = "tier0-quant"
+single_active_broker_host = "Noesis"
+mac_broker_ports = 0
+pit_cutoff = "2026-10-15"
+sandbox_mount = "../topics:/workspace/topics:ro"
+pre_register_sha256_required = true
+immutable_oracle_required = true
+monotonic_trial_n_incl_crashes = true
+anti_crowding_ledger = "artifacts/memory/experimentation.jsonl"
+
+[proper_scoring]
+upstream_watch = "scoringrules==0.12.0"
+upstream_slug = "frazane/scoringrules"
+license = "Apache-2.0"
+rules = ["crps", "brier", "log", "energy"]
+triple_barrier_meta_labeling = true
+
+[regime_stress]
+changepoint_upstreams = ["deepcharles/ruptures", "NorskRegnesentral/skchange"]
+alfred_pit_only = true
+vixcls_stress_min = 30.0
+hy_oas_bamlh0a0hym2_stress_min = 6.0
+
+[evidence_portals]
+mlflow = "http://127.0.0.1:5250/"
+optuna = "http://127.0.0.1:8280/"
+dagster = "http://127.0.0.1:3200/"
+inspect = "http://127.0.0.1:7775/"
+marimo = "http://127.0.0.1:2918/"
+zensical = "http://127.0.0.1:8210/"
+xerj = "http://127.0.0.1:9200/"

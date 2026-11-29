@@ -1,6 +1,6 @@
-# Starred & Beyond SOTA Convergence Atlas (`217` Disjoint Repositories)
+# Starred & Beyond SOTA Convergence Atlas (`223` Disjoint Repositories)
 
-This Atlas serves as the single authoritative provenance catalog for `sota-research-convergence`. Every repository is partitioned into **6 mutually exclusive classification buckets** across **7 orthogonal architectural planes (`P1`–`P7`)**, reconciling all `52` active winners (`UPSTREAM.md` 1-to-1 bijection), all `18` `~/Documents/upstream/PINS.md` Track-A shelf repositories, `48` starred high-conviction watch anchors, `48` late-2026 beyond-starred frontier expansion candidates, `47` retired/banned overlaps, and `12` refused safety or license-firewall hazards (`0` duplicate slugs, `0` unpinned placeholders, `0` custom HTML/JS).
+This Atlas serves as the single authoritative provenance catalog for `sota-research-convergence`. Every repository is partitioned into **6 mutually exclusive classification buckets** across **7 orthogonal architectural planes (`P1`–`P7`)**, reconciling all `52` active winners (`UPSTREAM.md` 1-to-1 bijection), all `18` `~/Documents/upstream/PINS.md` Track-A shelf repositories, `48` starred high-conviction watch anchors, `54` late-2026 beyond-starred frontier expansion candidates, `47` retired/banned overlaps, and `12` refused safety or license-firewall hazards (`0` duplicate slugs, `0` unpinned placeholders, `0` custom HTML/JS).
 
 ---
 
@@ -11,10 +11,10 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | **`ACTIVE_WINNER`** | `52` | Disjoint active single-winners across `P1`–`P7` (`3+2+6+4+7+11+19`), 1-to-1 with `upstream-map.toml` & `UPSTREAM.md` Section 1 |
 | **`TRACK_A_PINNED_REF`** | `10` | Remaining Track-A delegated `~/Documents/upstream/PINS.md` repos (`7` pins sit in `ACTIVE_WINNER`, `1` `vectorbt` sits in `RETIRED_OVERLAP` = `18/18` reconciled) |
 | **`EARNED_TRIGGER_WATCH`** | `48` | Starred high-conviction frontier anchors across `P1`–`P7` promoted only when empirical upgrade triggers fire |
-| **`BEYOND_STARRED_FRONTIER`** | `48` | Verified non-archived late-2026 beyond-starred frontier expansion candidates in Section 3b (`0` unstarred active winners in Section 3a) |
+| **`BEYOND_STARRED_FRONTIER`** | `54` | Verified non-archived late-2026 beyond-starred frontier expansion candidates in Section 3b (`0` unstarred active winners in Section 3a) |
 | **`RETIRED_OVERLAP`** | `47` | Superseded or overlapping tools blocked by `rejected_overlaps` and `ast-grep` rules |
 | **`REFUSED_HAZARD`** | `12` | Unsandboxed host-execution, non-PIT, live-bot, or non-OSI (`BSL-1.1`, `ELv2`, custom) license-firewall exclusions |
-| **Total Unique Slugs** | **`217`** | **Strictly disjoint (`0` duplicates across all 6 buckets)** |
+| **Total Unique Slugs** | **`223`** | **Strictly disjoint (`0` duplicates across all 6 buckets)** |
 
 ---
 
@@ -24,11 +24,11 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | :--- | :--- | :--- | :--- |
 | **P1** | `skydiscover`, `shinka-evolve`, `autoresearch-ratchet` | `openevolve` | Adaptive evolutionary island search + novelty rejection + single-surface keep/revert ratchet inside `network_mode: none`; promote `openevolve` only for multi-language kernel discovery |
 | **P2** | `dspy`, `gepa` | `verifiers` | Declarative signatures + trace-reflective Pareto optimization logged to cumulative `MLflow` trial `N`; avoids manual prompt guessing |
-| **P3** | `paper-qa`, `openscholar`, `xerj`, `zensical`, `codebase-memory-mcp`, `mcp` | `context7` | Grounded literature synthesis, `XERJ :9200` dual memory, strict `Zensical :8010` portal, persistent AST code graph (`codebase-memory-mcp`), and official `mcp` stdio SDK (`mkdocs`/`bespoke-rag-store` banned) |
-| **P4** | `nautilus_trader`, `hftbacktest`, `polars`, `duckdb` | `iceberg`, `Daft`, `ibis`, `RustQuant`, `aeron`, `simple-binary-encoding`, `LOBS5` | Trading execution parity delegated strictly to `tier0-quant` (`<= 2026-10-15`); columnar ETL/SQL via `polars` + `duckdb` (`rdagent`, `finrl`, `yfinance`, `backtrader`, `vectorbt`, `zipline` banned) |
+| **P3** | `paper-qa`, `openscholar`, `xerj`, `zensical`, `codebase-memory-mcp`, `mcp` | `context7`, `qdrant-client` | Grounded literature synthesis, `XERJ :9200` dual memory, strict `Zensical :8010` portal, persistent AST code graph (`codebase-memory-mcp`), and official `mcp` stdio SDK (`mkdocs`/`bespoke-rag-store` banned) |
+| **P4** | `nautilus_trader`, `hftbacktest`, `polars`, `duckdb` | `iceberg`, `Daft`, `ibis`, `RustQuant`, `aeron`, `simple-binary-encoding`, `LOBS5`, `QuantLib`, `svi-py`, `pyvolr`, `databento-python` | Trading execution parity delegated strictly to `tier0-quant` (`<= 2026-10-15`); columnar ETL/SQL via `polars` + `duckdb` (`rdagent`, `finrl`, `yfinance`, `backtrader`, `vectorbt`, `zipline` banned) |
 | **P5** | `inspect-ai`, `harbor`, `pydantic-monty`, `microsandbox`, `openhands`, `promptfoo`, `skillevaluator` | `SWE-bench`, `garak`, `firecracker`, `gvisor`, `libkrun`, `terminal-bench-1`, `cocoon` | Rust-isolated `pydantic-monty`, `libkrun` `microsandbox`, `Harbor` state grading, `Inspect AI :7575`, `Promptfoo` red-team matrix, and `SkillEvaluator` (`deepeval`, `crewai`, `autogen` banned) |
 | **P6** | `dagster`, `mlflow`, `optuna`, `marimo`, `prometheus`, `prometheus-client`, `grafana`, `opentelemetry-sdk`, `uv`, `orca`, `pydantic` | `nix`, `pixi`, `python-build-standalone`, `fastmcp`, `pydantic-ai`, `opencode`, `codex-action`, `run-gemini-cli`, `langfuse`, `restate` (`BSL-1.1` watch), `dbos-transact-py`, `tempo`, `pyroscope`, `VictoriaMetrics`, `dagger`, `evidence`, `ag-grid`, `finos-workspace-plugins` | Self-hosted loopback portals (`:3000`, `:5000/:5050`, `:8080`, `:2718`, `:9090`, `:3001`), deterministic `uv`, multi-model `orca`, frozen `pydantic` contracts (`wandb`, `prefect`, `streamlit`, `dash`, `fastapi`, `poetry`, `claude-squad` banned) |
-| **P7** | `skfolio`, `ml4t-diagnostic`, `arch`, `statsmodels`, `hypothesis`, `pytest`, `ruff`, `ty`, `ast-grep`, `gitleaks`, `shellcheck`, `doubleml`, `mapie`, `z3`, `crosshair`, `trivy`, `osv-scanner`, `syft`, `zizmor` | `cuopt`, `Ax`, `arviz`, `pytabkit`, `evidently`, `skchange`, `toto`, `shapiq`, `semgrep`, `cosign`, `deptry`, `kani`, `opa`, `slsa-verifier` | 6-gate quantitative falsification, causal/conformal (`doubleml`, `mapie`), SMT/symbolic (`z3`, `crosshair`), static/AST hygiene (`ruff`, `ty`, `ast-grep`, `shellcheck`), and supply-chain gates (`trivy`, `osv-scanner`, `syft`, `zizmor`, `gitleaks`) |
+| **P7** | `skfolio`, `ml4t-diagnostic`, `arch`, `statsmodels`, `hypothesis`, `pytest`, `ruff`, `ty`, `ast-grep`, `gitleaks`, `shellcheck`, `doubleml`, `mapie`, `z3`, `crosshair`, `trivy`, `osv-scanner`, `syft`, `zizmor` | `cuopt`, `Ax`, `arviz`, `pytabkit`, `evidently`, `skchange`, `toto`, `shapiq`, `scoringrules`, `semgrep`, `cosign`, `deptry`, `kani`, `opa`, `slsa-verifier` | 6-gate quantitative falsification, causal/conformal (`doubleml`, `mapie`), SMT/symbolic (`z3`, `crosshair`), static/AST hygiene (`ruff`, `ty`, `ast-grep`, `shellcheck`), and supply-chain gates (`trivy`, `osv-scanner`, `syft`, `zizmor`, `gitleaks`) |
 
 ---
 
@@ -48,6 +48,7 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | :--- | :--- | :--- | :--- |
 | **P1** | [algorithmicsuperintelligence/openevolve](https://github.com/algorithmicsuperintelligence/openevolve) | Multi-language evolutionary kernel search | Multi-language kernel optimization inside `evolution-sandbox` |
 | **P3** | [upstash/context7](https://github.com/upstash/context7) | Version-exact live library documentation MCP | Docs grounding gaps across rapidly moving SDKs |
+| **P3** | [qdrant/qdrant-client](https://github.com/qdrant/qdrant-client) | High-dimensional filtered hybrid vector retrieval client (`qdrant-client==1.20.0`, `Apache-2.0`) | Filtered `4096d` HNSW retrieval on Noesis exceeding embedded `XERJ`/`LanceDB` per `ADR-0008` |
 | **P4** | [apache/iceberg](https://github.com/apache/iceberg) | ACID time-travel lakehouse table format | Multi-petabyte PIT snapshot governance |
 | **P4** | [Eventual-Inc/Daft](https://github.com/Eventual-Inc/Daft) | Distributed Rust-backed multimodal dataframe engine | Multi-node Parquet/Arrow scaling beyond single-host `polars` |
 | **P4** | [ibis-project/ibis](https://github.com/ibis-project/ibis) | Portable backend-agnostic dataframe SQL IR | Cross-engine query federation over `duckdb` + `polars` |
@@ -55,6 +56,10 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | **P4** | [aeron-io/aeron](https://github.com/aeron-io/aeron) | Deterministic ultra-low-latency IPC/UDP messaging | Sub-millisecond feed-to-engine transport benchmarks |
 | **P4** | [aeron-io/simple-binary-encoding](https://github.com/aeron-io/simple-binary-encoding) | Zero-copy SBE wire encoding | Binary market-data codec parity testing |
 | **P4** | [peernagy/LOBS5](https://github.com/peernagy/LOBS5) | State-space limit order book generative simulator | Synthetic L2 order-flow stress testing |
+| **P4** | [lballabio/QuantLib](https://github.com/lballabio/QuantLib) | C++/Python quantitative pricing engine (`QuantLib==1.44`, `BSD-3-Clause`) | Dupire Local Vol, Heston & FD American options calibration inside `tier0-quant` per `ADR-0007` |
+| **P4** | [marwinsteiner/pysvi](https://github.com/marwinsteiner/pysvi) | SSVI/eSSVI arbitrage-free volatility surface calibration (`svi-py==1.2.0`, `MIT`) | Static no-arbitrage surface validation (calendar monotonicity + Durrleman `g(k) >= 0`) per `ADR-0007` |
+| **P4** | [yipjunkai/pyvolr](https://github.com/yipjunkai/pyvolr) | Rust/Rayon vectorized Black-Scholes IV & Greeks (`pyvolr==0.1.7`, `MIT OR Apache-2.0`) | High-throughput OPRA chain IV inversion replacing abandoned `py-vollib-vectorized` per `ADR-0007` |
+| **P4** | [databento/databento-python](https://github.com/databento/databento-python) | Official Databento Python SDK (`databento==0.91.0`, `Apache-2.0`) | `OPRA.PILLAR` consolidated `tcbbo`/`cmbp-1`/`definition` pre-wall ingestion in `tier0-quant` per `ADR-0007` |
 | **P5** | [SWE-bench/SWE-bench](https://github.com/SWE-bench/SWE-bench) | Real-world repository patch resolution benchmark | Automated repo-patch regression grading |
 | **P5** | [NVIDIA/garak](https://github.com/NVIDIA/garak) | LLM vulnerability & prompt-injection scanner | Adversarial red-team probing beyond `promptfoo` matrices |
 | **P5** | [firecracker-microvm/firecracker](https://github.com/firecracker-microvm/firecracker) | KVM lightweight microVM isolation | Noesis remote multi-tenant untrusted execution bursts |
@@ -88,6 +93,7 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | **P7** | [NorskRegnesentral/skchange](https://github.com/NorskRegnesentral/skchange) | Fast numba/scikit-learn change-point detection | Structural regime break detection |
 | **P7** | [DataDog/toto](https://github.com/DataDog/toto) | Zero-shot foundation time-series forecasting | Non-trading time-series benchmark baseline |
 | **P7** | [mmschlk/shapiq](https://github.com/mmschlk/shapiq) | Exact & approximated Shapley interaction values | Higher-order feature interaction falsification |
+| **P7** | [frazane/scoringrules](https://github.com/frazane/scoringrules) | Strictly proper probabilistic scoring rules (`scoringrules==0.12.0`, `Apache-2.0`) | CRPS, Brier, Log & Energy calibration gates for Track A meta-labeling & vol forecasts per `ADR-0006` |
 | **P7** | [semgrep/semgrep](https://github.com/semgrep/semgrep) | Cross-file taint & static security analysis | Cross-module dataflow taint checks beyond `ast-grep` |
 | **P7** | [sigstore/cosign](https://github.com/sigstore/cosign) | Keyless OCI container & artifact signing | Signed release attestation on Noesis |
 | **P7** | [osprey-oss/deptry](https://github.com/osprey-oss/deptry) | Unused/missing/transitive dependency hygiene CLI | Dependency graph hygiene verification |

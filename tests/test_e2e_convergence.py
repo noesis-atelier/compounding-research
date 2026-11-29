@@ -569,7 +569,7 @@ class TestTier1FeatureCoverage:
             assert slug.split("/", 1)[1] not in all_rejected
 
         all_bucket_slugs = [slug for slugs in buckets.values() for slug in slugs]
-        assert len(all_bucket_slugs) == len(set(all_bucket_slugs)) == 217
+        assert len(all_bucket_slugs) == len(set(all_bucket_slugs)) == 223
         assert len(buckets["ACTIVE_WINNER"]) == 52
 
         active_block = atlas_text.split("### Active Converged Winners (`ACTIVE_WINNER`)", 1)[
@@ -1912,7 +1912,7 @@ class TestTier3CrossFeatureCombinations:
         assert "BSL-1.1" in atlas_text and "ELv2" in atlas_text
         buckets = _extract_atlas_buckets(atlas_text)
         all_bucket_slugs = [slug for slugs in buckets.values() for slug in slugs]
-        assert len(all_bucket_slugs) == len(set(all_bucket_slugs)) == 217
+        assert len(all_bucket_slugs) == len(set(all_bucket_slugs)) == 223
         assert len(buckets["ACTIVE_WINNER"]) == 52
 
         active_block = atlas_text.split("### Active Converged Winners (`ACTIVE_WINNER`)", 1)[

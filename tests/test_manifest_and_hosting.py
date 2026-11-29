@@ -77,7 +77,7 @@ def test_prometheus_collector_populates_registry() -> None:
     registry = CollectorRegistry()
     snapshot = collect_convergence_metrics(REPO_ROOT, registry=registry)
     assert snapshot["manifest_valid"] == 1
-    assert snapshot["adr_count"] == 5
+    assert snapshot["adr_count"] == 8
     assert snapshot["plane_winners_total"] >= 20
     metric_names = {family.name for family in registry.collect()}
     assert {
@@ -204,7 +204,7 @@ def test_inspect_ai_governance_eval_passes_100_percent(tmp_path: Path) -> None:
     assert len(logs) == 1
     assert logs[0].status == "success"
     assert logs[0].results is not None
-    assert logs[0].results.completed_samples == 10
+    assert logs[0].results.completed_samples == 11
     assert logs[0].results.scores[0].metrics["mean"].value == pytest.approx(1.0)
 
 
@@ -228,13 +228,13 @@ def test_r1_52_winners_bijection_and_audit_passes() -> None:
     assert run_audit(REPO_ROOT) == []
 
 
-def test_r1_atlas_217_unique_slugs_and_pyproject_overlap_guard(tmp_path: Path) -> None:
+def test_r1_atlas_223_unique_slugs_and_pyproject_overlap_guard(tmp_path: Path) -> None:
     atlas_text = (REPO_ROOT / "docs" / "STARRED_AND_BEYOND_ATLAS.md").read_text(encoding="utf-8")
     slugs = re.findall(
         r"\[([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)\]\(https://github\.com/\1\)", atlas_text
     )
-    assert len(slugs) == 217
-    assert len({s.lower() for s in slugs}) == 217
+    assert len(slugs) == 223
+    assert len({s.lower() for s in slugs}) == 223
 
     bad_pyproject = tmp_path / "pyproject.toml"
     banned_pkg = "wan" + "db"
@@ -1170,3 +1170,111 @@ def test_marimo_workbench_non_empty_jsonl_duckdb_polars_cell(tmp_path: Path) -> 
 
 def test_convergence_eval_unknown_probe() -> None:
     assert _run_probe("unknown") == "UNKNOWN_PROBE"
+
+
+def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
+    manifest = build_convergence_manifest(REPO_ROOT)
+    assert manifest["adrs"]["count"] == 8
+    assert manifest["src_loc"]["total"] <= 1200
+    assert manifest["src_loc"]["total"] == 1197
+
+    expected_adrs = {
+        "ADR-0006-trading-research-incentives-and-proper-scoring.md": (
+            "scoringrules==0.12.0",
+            "VIXCLS >= 30",
+            "BAMLH0A0HYM2 >= 6",
+            "experimentation.jsonl",
+            "MAC_BROKER_PORTS=0",
+        ),
+        "ADR-0007-options-design-volatility-surface-and-greeks.md": (
+            "svi-py==1.2.0",
+            "QuantLib==1.44",
+            "pyvolr==0.1.7",
+            "databento==0.91.0",
+            "OPRA.PILLAR",
+            "py-vollib-vectorized==0.1.1",
+            "Vanna",
+            "Charm",
+            "Volga",
+            "-1.50%",
+        ),
+        "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": (
+            "XERJ v1.0.0-rc.105",
+            "thenlper/gte-small",
+            "codebase-memory-mcp 0.12.1",
+            "nemotron-3.5-embed:8b-q8_0",
+            "embeddinggemma-2",
+            "graphiti-core",
+            "letta",
+            "mem0ai",
+            "lancedb",
+            "qdrant-client",
+        ),
+    }
+    catalog_text = (REPO_ROOT / "docs" / "adr" / "CATALOG.md").read_text(encoding="utf-8")
+    zensical_text = (REPO_ROOT / "zensical.toml").read_text(encoding="utf-8")
+    for fname, markers in expected_adrs.items():
+        assert fname in manifest["adrs"]["files"]
+        assert fname in catalog_text
+        assert fname in zensical_text
+        body = (REPO_ROOT / "docs" / "adr" / fname).read_text(encoding="utf-8")
+        for marker in markers:
+            assert marker in body, f"{fname} missing required marker {marker!r}"
+
+    atlas_text = (REPO_ROOT / "docs" / "STARRED_AND_BEYOND_ATLAS.md").read_text(encoding="utf-8")
+    frontier_block = atlas_text.split("### 3b.", 1)[1].split("## 4.", 1)[0]
+    for slug in (
+        "frazane/scoringrules",
+        "lballabio/QuantLib",
+        "marwinsteiner/pysvi",
+        "yipjunkai/pyvolr",
+        "databento/databento-python",
+        "qdrant/qdrant-client",
+    ):
+        assert f"[{slug}](https://github.com/{slug})" in frontier_block
+
+    lanes_cfg = yaml.safe_load((REPO_ROOT / "convergence-lanes.yaml").read_text(encoding="utf-8"))
+    lane3 = next(ln for ln in lanes_cfg["lanes"] if ln["id"] == "lane-3-trading-falsification")
+    lane3_cond = {item["framework"] for item in lane3["conditional_sota_frameworks"]}
+    assert {
+        "frazane/scoringrules",
+        "lballabio/QuantLib",
+        "marwinsteiner/pysvi",
+        "yipjunkai/pyvolr",
+        "databento/databento-python",
+    }.issubset(lane3_cond)
+
+
+def test_wave3_trading_declarative_topics_and_monty_sandbox() -> None:
+    from sota_convergence.ratchet import run_monty_sandbox
+
+    expected_topics = {
+        "trading-research-incentives": ("ADR-0006", "scoringrules==0.12.0"),
+        "options-volatility-design": ("ADR-0007", "svi-py==1.2.0"),
+    }
+    for slug, (adr_id, marker) in expected_topics.items():
+        tdir = REPO_ROOT / "topics" / slug
+        readme = (tdir / "README.md").read_text(encoding="utf-8")
+        cfg = tomllib.loads((tdir / "topic.toml").read_text(encoding="utf-8"))
+        assert marker in readme
+        assert cfg["topic"] == slug
+        assert cfg["track"] == ConvergenceTrack.TRADING.value
+        assert cfg["governance"]["pit_cutoff"] == "2026-10-15"
+        assert cfg["governance"]["mac_broker_ports"] == 0
+        assert cfg["governance"]["reference_repo"] == "tier0-quant"
+        assert cfg["governance"]["sandbox_mount"] == "../topics:/workspace/topics:ro"
+        assert adr_id in cfg["governance"]["adr_refs"]
+        score = float(run_monty_sandbox(cfg["code"], inputs={"alpha": 4, "trial_idx": 0}))
+        assert score > float(cfg["baseline"])
+
+
+def test_zensical_strict_portal_build_succeeds() -> None:
+    zensical_bin = Path(sys.executable).with_name("zensical")
+    proc = subprocess.run(
+        [str(zensical_bin), "build", "--clean", "--strict"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout

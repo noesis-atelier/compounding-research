@@ -21,6 +21,9 @@ nav = [
     { "ADR-0003: Three-Track Practice Architecture" = "adr/ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md" },
     { "ADR-0004: Dual Memory & Fail-Closed Ratchet" = "adr/ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md" },
     { "ADR-0005: Multi-Model Lanes & Supply-Chain Gates" = "adr/ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md" },
+    { "ADR-0006: Trading Incentives & Proper Scoring" = "adr/ADR-0006-trading-research-incentives-and-proper-scoring.md" },
+    { "ADR-0007: Options Design, Vol Surface & Greeks" = "adr/ADR-0007-options-design-volatility-surface-and-greeks.md" },
+    { "ADR-0008: Cognitive Memory, Hybrid RAG & Code-Graph" = "adr/ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md" },
   ] },
 ]
 
