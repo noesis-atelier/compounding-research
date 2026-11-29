@@ -183,8 +183,9 @@ def _run_probe(probe_id: str) -> str:
     if probe_id == "trading_topics_and_adrs":
         slugs = ("trading-research-incentives", "options-volatility-design")
         adrs = {p.name for p in discover_adrs(repo_root / "docs" / "adr")}
-        adrs_ok = len(adrs) == 8 and all(
-            any(f.startswith(n) for f in adrs) for n in ("ADR-0006", "ADR-0007", "ADR-0008")
+        adrs_ok = len(adrs) == 9 and all(
+            any(f.startswith(n) for f in adrs)
+            for n in ("ADR-0006", "ADR-0007", "ADR-0008", "ADR-0009")
         )
         topics_ok = True
         for slug in slugs:

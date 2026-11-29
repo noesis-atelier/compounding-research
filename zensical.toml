@@ -24,6 +24,7 @@ nav = [
     { "ADR-0006: Trading Incentives & Proper Scoring" = "adr/ADR-0006-trading-research-incentives-and-proper-scoring.md" },
     { "ADR-0007: Options Design, Vol Surface & Greeks" = "adr/ADR-0007-options-design-volatility-surface-and-greeks.md" },
     { "ADR-0008: Cognitive Memory, Hybrid RAG & Code-Graph" = "adr/ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md" },
+    { "ADR-0009: Shared Lab Runner & Tier-0 Security Gate" = "adr/ADR-0009-shared-lab-runner-and-cross-org-security-gate.md" },
   ] },
 ]
 

@@ -78,7 +78,7 @@ def test_prometheus_collector_populates_registry() -> None:
     registry = CollectorRegistry()
     snapshot = collect_convergence_metrics(REPO_ROOT, registry=registry)
     assert snapshot["manifest_valid"] == 1
-    assert snapshot["adr_count"] == 8
+    assert snapshot["adr_count"] == 9
     assert snapshot["plane_winners_total"] >= 20
     metric_names = {family.name for family in registry.collect()}
     assert {
@@ -1207,11 +1207,17 @@ def test_convergence_eval_unknown_probe() -> None:
 
 def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
     manifest = build_convergence_manifest(REPO_ROOT)
-    assert manifest["adrs"]["count"] == 8
+    assert manifest["adrs"]["count"] == 9
     assert manifest["src_loc"]["total"] <= 1200
     assert manifest["src_loc"]["total"] == 1197
 
     expected_adrs = {
+        "ADR-0009-shared-lab-runner-and-cross-org-security-gate.md": (
+            "sota_lab_runner",
+            "tier0-security.yml",
+            "noesis-atelier/.github",
+            "MAC_BROKER_PORTS=0",
+        ),
         "ADR-0006-trading-research-incentives-and-proper-scoring.md": (
             "scoringrules==0.12.0",
             "VIXCLS >= 30",
