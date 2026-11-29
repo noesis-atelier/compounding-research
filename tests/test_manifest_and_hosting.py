@@ -1349,12 +1349,21 @@ def test_wave6b_strict_sandbox_mount_lane_pins_and_madr4_audit(tmp_path: Path) -
     )
 
 
+def _extract_gate13_verifier(check_text: str) -> str:
+    m = re.search(
+        r'^"\$\{UV_RUN\[@\]\}" python -c \'\n([^\']*)\n\' '
+        r'"\$TMP_DIR/osv\.json" "\$OSV_RC" "\$TMP_DIR/sbom\.cdx\.json" "\$REPO_ROOT/uv\.lock"$',
+        check_text,
+        flags=re.MULTILINE,
+    )
+    assert m is not None, "Embedded Gate 13 inline Python verifier not found in scripts/check.sh"
+    return m.group(1)
+
+
 def test_wave6b_check_sh_osv_classifier_fails_closed_on_unknown_severity(tmp_path: Path) -> None:
     check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
-    m = re.search(r"<<'PY'\n(.*?)\nPY\n", check_text, flags=re.DOTALL)
-    assert m is not None, "Embedded OSV Python classifier not found in scripts/check.sh"
     classifier_py = tmp_path / "osv_classifier.py"
-    classifier_py.write_text(m.group(1), encoding="utf-8")
+    classifier_py.write_text(_extract_gate13_verifier(check_text), encoding="utf-8")
 
     def _run_case(
         name: str, sev: str, fixed_ver: str | None = None
@@ -1414,6 +1423,7 @@ def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
     for required in (
         "export PYTHONDONTWRITEBYTECODE=1",
         'export HYPOTHESIS_STORAGE_DIRECTORY="$TMP_DIR/hypothesis"',
+        'export INSPECT_TRACE_FILE="$TMP_DIR/inspect-trace.log"',
         'export RUFF_CACHE_DIR="$TMP_DIR/ruff-cache"',
         'zensical build --clean --strict -f "$ZENSICAL_STAGE/zensical.toml"',
         "-p no:cacheprovider",
@@ -1431,16 +1441,17 @@ def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
         assert required in text, (
             f"scripts/check.sh missing required RO/fail-closed token: {required}"
         )
+    assert not re.search(r"(^|[^<])<<", text), (
+        "scripts/check.sh must not use bash heredocs/herestrings (macOS /bin/bash 3.2 Seatbelt)"
+    )
 
 
 def test_wave8_gate13_osv_classifier_fails_closed_on_empty_or_malformed_results(
     tmp_path: Path,
 ) -> None:
     check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
-    m = re.search(r"<<'PY'\n(.*?)\nPY\n", check_text, flags=re.DOTALL)
-    assert m is not None, "Embedded OSV Python classifier not found in scripts/check.sh"
     classifier_py = tmp_path / "osv_classifier.py"
-    classifier_py.write_text(m.group(1), encoding="utf-8")
+    classifier_py.write_text(_extract_gate13_verifier(check_text), encoding="utf-8")
 
     def _invoke(name: str, raw_text: str, osv_rc: str) -> subprocess.CompletedProcess[str]:
         osv_json = tmp_path / f"{name}.json"
@@ -1737,10 +1748,8 @@ def test_gate13_syft_sbom_vs_uv_lock_exact_parity_fails_closed(tmp_path: Path) -
         '"$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock"' in check_text
     ), "scripts/check.sh Gate 13 must pass both sbom.cdx.json and uv.lock to verifier"
 
-    m = re.search(r"<<'PY'\n(.*?)\nPY\n", check_text, flags=re.DOTALL)
-    assert m is not None, "Embedded Gate 13 Python verifier not found in scripts/check.sh"
     verifier_py = tmp_path / "gate13_verifier.py"
-    verifier_py.write_text(m.group(1), encoding="utf-8")
+    verifier_py.write_text(_extract_gate13_verifier(check_text), encoding="utf-8")
 
     osv_clean = tmp_path / "osv_clean.json"
     osv_clean.write_text(json.dumps({"results": []}), encoding="utf-8")

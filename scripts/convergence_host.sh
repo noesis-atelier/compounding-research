@@ -181,13 +181,31 @@ is_xerj_identity() {
   esac
 }
 
+_seatbelt_python_bin() {
+  if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    printf '%s\n' "$REPO_ROOT/.venv/bin/python"
+  elif command -v python >/dev/null 2>&1; then
+    command -v python
+  elif command -v python3 >/dev/null 2>&1; then
+    command -v python3
+  fi
+}
+
 is_owned_pid() {
-  local pid="$1" svc="$2" cmd_line="" ps_rc=0
+  local pid="$1" svc="$2" cmd_line="" ps_rc=0 py_bin=""
   kill -0 "$pid" 2>/dev/null || return 1
   if ! command -v ps >/dev/null 2>&1; then
     return 2
   fi
   cmd_line="$(ps -p "$pid" -o command= 2>/dev/null)" || ps_rc=$?
+  if [ "$ps_rc" -eq 126 ]; then
+    # macOS Seatbelt blocks execve() of setuid /bin/ps (rc=126); inspect via Darwin sysctl/psutil.
+    py_bin="$(_seatbelt_python_bin)"
+    if [ -n "$py_bin" ]; then
+      ps_rc=0
+      cmd_line="$("$py_bin" -c 'import sys, psutil; p = psutil.Process(int(sys.argv[1])); print(" ".join(p.cmdline()))' "$pid" 2>/dev/null)" || ps_rc=$?
+    fi
+  fi
   if [ "$ps_rc" -ne 0 ] || [ -z "$cmd_line" ]; then
     if kill -0 "$pid" 2>/dev/null; then
       return 2
@@ -211,8 +229,17 @@ is_owned_pid() {
 }
 
 descendant_pids() {
-  local root_pid="$1"
-  ps -eo pid=,ppid= 2>/dev/null | awk -v root="$root_pid" '
+  local root_pid="$1" ps_out="" ps_rc=0 py_bin=""
+  ps_out="$(ps -eo pid=,ppid= 2>/dev/null)" || ps_rc=$?
+  if [ "$ps_rc" -eq 126 ]; then
+    py_bin="$(_seatbelt_python_bin)"
+    if [ -n "$py_bin" ]; then
+      "$py_bin" -c 'import sys, psutil; print("\n".join(str(c.pid) for c in psutil.Process(int(sys.argv[1])).children(recursive=True)))' "$root_pid" 2>/dev/null || true
+    fi
+    return 0
+  fi
+  [ "$ps_rc" -eq 0 ] || return 0
+  printf '%s\n' "$ps_out" | awk -v root="$root_pid" '
     { children[$2] = children[$2] " " $1 }
     END {
       q[1] = root; head = 1; tail = 1
@@ -248,15 +275,13 @@ stop_services() {
           kill -TERM "$pid" 2>/dev/null || true
           tracked_pids="$tracked_pids $pid"
           if [ -n "$descendants" ]; then
-            while IFS= read -r cpid; do
+            for cpid in $descendants; do
               case "$cpid" in
                 ''|*[!0-9]*) continue ;;
               esac
               kill -TERM "$cpid" 2>/dev/null || true
               tracked_pids="$tracked_pids $cpid"
-            done <<EOF
-$descendants
-EOF
+            done
           fi
           rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
         elif [ "$own_rc" -eq 2 ]; then

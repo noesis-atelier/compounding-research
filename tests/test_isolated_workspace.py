@@ -91,12 +91,24 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
 
         git_bin = shutil.which("git")
         assert git_bin is not None
+        git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "HOME": str(tmp_path),
+            "XDG_CONFIG_HOME": str(tmp_path),
+        }
         remotes = subprocess.run(
-            [git_bin, "-C", str(dest), "remote"], capture_output=True, text=True, check=True
+            [git_bin, "-C", str(dest), "remote"],
+            env=git_env,
+            capture_output=True,
+            text=True,
+            check=True,
         )
         assert remotes.stdout.strip() == ""
         status = subprocess.run(
             [git_bin, "-C", str(dest), "status", "--short"],
+            env=git_env,
             capture_output=True,
             text=True,
             check=True,
@@ -355,3 +367,82 @@ def test_provision_workspace_respects_custom_tmpdir_and_never_touches_root_tmp(
                         item = cur / name
                         if not item.is_symlink():
                             item.chmod(item.stat().st_mode | stat.S_IWUSR)
+
+
+def test_provision_workspace_git_init_isolates_host_home_and_gitconfig(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    poisoned_home = tmp_path / "poisoned-home"
+    poisoned_home.mkdir()
+    (poisoned_home / ".gitconfig").write_text(
+        "[commit]\n\tgpgsign = true\n"
+        "[gpg]\n\tprogram = /nonexistent/gpg-binary\n"
+        "[core]\n\thooksPath = /nonexistent/hooks-dir\n"
+        "[user]\n\tname = Host Leak\n\temail = host@leak.invalid\n",
+        encoding="utf-8",
+    )
+    poisoned_home.chmod(0o555)
+
+    scratch_tmp = tmp_path / "scratch-tmp"
+    scratch_tmp.mkdir()
+    dest = tmp_path / "private-research" / "git-iso-lab"
+
+    monkeypatch.setenv("HOME", str(poisoned_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(poisoned_home / "xdg"))
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "nonexistent-git-dir"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "nonexistent-work-tree"))
+    monkeypatch.setenv("TMPDIR", str(scratch_tmp))
+    monkeypatch.setenv("TEMP", str(scratch_tmp))
+    monkeypatch.setenv("TMP", str(scratch_tmp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    try:
+        info = provision_workspace(
+            slug="git-iso-lab",
+            offset=462,
+            title="Git Iso Lab",
+            focus="Verify git init/add/commit ignores host HOME, gitconfig, and GIT_* env.",
+            initial_topic="git-iso-baseline",
+            cluster="isolated-cluster",
+            dest=dest,
+            sync_env=False,
+            init_git=True,
+            register_orca=False,
+        )
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        iso_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "HOME": str(scratch_tmp),
+            "XDG_CONFIG_HOME": str(scratch_tmp),
+        }
+        author = subprocess.run(
+            [git_bin, "-C", str(dest), "log", "-1", "--format=%an <%ae>"],
+            env=iso_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert author.stdout.strip() == "Isolated Researcher <local@isolated.invalid>"
+        status = subprocess.run(
+            [git_bin, "-C", str(dest), "status", "--short"],
+            env=iso_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert status.stdout.strip() == ""
+    finally:
+        poisoned_home.chmod(0o755)
+        if dest.exists():
+            for current, dirs, files in os.walk(dest):
+                cur = Path(current)
+                cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+                for name in (*dirs, *files):
+                    item = cur / name
+                    if not item.is_symlink():
+                        item.chmod(item.stat().st_mode | stat.S_IWUSR)
+        cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
+        if cbm_rt and Path(cbm_rt).exists():
+            shutil.rmtree(cbm_rt, ignore_errors=True)

@@ -29,6 +29,7 @@ export TMP="$TMP_DIR"
 export PYTHONDONTWRITEBYTECODE=1
 export RUFF_CACHE_DIR="$TMP_DIR/ruff-cache"
 export HYPOTHESIS_STORAGE_DIRECTORY="$TMP_DIR/hypothesis"
+export INSPECT_TRACE_FILE="$TMP_DIR/inspect-trace.log"
 export SYFT_CHECK_FOR_APP_UPDATE=false
 
 if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
@@ -121,8 +122,19 @@ chmod -R u+w "$ZENSICAL_STAGE"
 
 echo "=== 8. Pytest suite (incl. Hypothesis, Monty sandbox, Dagster, Prometheus, Inspect eval) ==="
 PYTEST_LOG="$TMP_DIR/pytest.log"
+PYTEST_HOME="$TMP_DIR/pytest-home"
+mkdir -p "$PYTEST_HOME"
 PYTEST_RC=0
-"${UV_RUN[@]}" pytest -v \
+PATH="$HOME/.local/bin:$PATH" "${UV_RUN[@]}" env \
+  HOME="$PYTEST_HOME" \
+  XDG_CONFIG_HOME="$PYTEST_HOME/.config" \
+  XDG_CACHE_HOME="$PYTEST_HOME/.cache" \
+  XDG_DATA_HOME="$PYTEST_HOME/.local/share" \
+  XDG_STATE_HOME="$PYTEST_HOME/.local/state" \
+  MISE_DATA_DIR="${MISE_DATA_DIR:-$HOME/.local/share/mise}" \
+  MISE_CONFIG_DIR="${MISE_CONFIG_DIR:-$HOME/.config/mise}" \
+  MISE_CACHE_DIR="$TMP_DIR/mise-cache" \
+  pytest -v \
   -p no:cacheprovider \
   --basetemp="$TMP_DIR/pytest_tmp" 2>&1 | tee "$PYTEST_LOG" || PYTEST_RC=$?
 if [ "$PYTEST_RC" -ne 0 ]; then
@@ -217,11 +229,37 @@ else
 fi
 
 echo "=== 12. SkillEvaluator Tier-1 gate (.agents/skills/*) ==="
+SKILLEVAL_ENV=()
+_uv_tools_dir="${UV_TOOL_DIR:-$HOME/.local/share/uv/tools}"
+_uv_tools_writable=0
+if [ -d "$_uv_tools_dir" ]; then
+  if touch "$_uv_tools_dir/.sota-check-write-probe" 2>/dev/null; then
+    rm -f "$_uv_tools_dir/.sota-check-write-probe" 2>/dev/null || true
+    _uv_tools_writable=1
+  fi
+elif mkdir -p "$_uv_tools_dir" 2>/dev/null; then
+  _uv_tools_writable=1
+fi
+if [ "$_uv_tools_writable" -eq 0 ]; then
+  SKILLEVAL_HOME="$TMP_DIR/skilleval-home"
+  mkdir -p \
+    "$SKILLEVAL_HOME/.local/share/uv/tools" \
+    "$SKILLEVAL_HOME/Library/Caches/uv" \
+    "$SKILLEVAL_HOME/.cache/uv"
+  if [ -d "$HOME/.local/share/uv/python" ]; then
+    ln -s "$HOME/.local/share/uv/python" "$SKILLEVAL_HOME/.local/share/uv/python"
+  fi
+  if [ -d "$HOME/.local/share/skillevaluator" ]; then
+    ln -s "$HOME/.local/share/skillevaluator" "$SKILLEVAL_HOME/.local/share/skillevaluator"
+  fi
+  SKILLEVAL_ENV=(env HOME="$SKILLEVAL_HOME")
+fi
 SKILL_COUNT=0
 for skill_dir in .agents/skills/*/; do
   [ -d "$skill_dir" ] || continue
   SKILL_COUNT=$((SKILL_COUNT + 1))
-  "${UV_RUN[@]}" skillevaluator tier1 "$skill_dir" --no-llm --output-dir "$TMP_DIR/skilleval/$(basename "$skill_dir")"
+  PATH="$HOME/.local/bin:$PATH" "${UV_RUN[@]}" ${SKILLEVAL_ENV[@]+"${SKILLEVAL_ENV[@]}"} \
+    skillevaluator tier1 "$skill_dir" --no-llm --output-dir "$TMP_DIR/skilleval/$(basename "$skill_dir")"
 done
 if [ "$SKILL_COUNT" -eq 0 ]; then
   echo "[ERROR] No project skills found under .agents/skills/" >&2
@@ -248,7 +286,7 @@ if [ "$OSV_RC" -gt 1 ]; then
   echo "[ERROR] osv-scanner runtime failure (rc=$OSV_RC)" >&2
   exit "$OSV_RC"
 fi
-"${UV_RUN[@]}" python - "$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock" <<'PY'
+"${UV_RUN[@]}" python -c '
 import json
 import math
 import re
@@ -314,7 +352,7 @@ if len(sys.argv) >= 5:
     components = sbom_data.get("components") if isinstance(sbom_data, dict) else None
     if not isinstance(components, list):
         print(
-            "[SBOM FAIL] Malformed CycloneDX SBOM JSON: expected top-level list 'components'",
+            "[SBOM FAIL] Malformed CycloneDX SBOM JSON: expected top-level list \"components\"",
             file=sys.stderr,
         )
         raise SystemExit(1)
@@ -377,7 +415,7 @@ except (OSError, json.JSONDecodeError) as exc:
 
 if not isinstance(data, dict) or not isinstance(data.get("results"), list):
     print(
-        "[OSV FAIL] Malformed OSV JSON report: expected top-level object with list 'results'",
+        "[OSV FAIL] Malformed OSV JSON report: expected top-level object with list \"results\"",
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -390,7 +428,7 @@ pkg_count = 0
 for res in results:
     if not isinstance(res, dict) or not isinstance(res.get("packages"), list):
         print(
-            "[OSV FAIL] Malformed OSV result entry: expected object with list 'packages'",
+            "[OSV FAIL] Malformed OSV result entry: expected object with list \"packages\"",
             file=sys.stderr,
         )
         raise SystemExit(1)
@@ -401,7 +439,7 @@ for res in results:
             or not isinstance(pkg.get("vulnerabilities"), list)
         ):
             print(
-                "[OSV FAIL] Malformed OSV package entry: expected dict 'package' and list 'vulnerabilities'",
+                "[OSV FAIL] Malformed OSV package entry: expected dict \"package\" and list \"vulnerabilities\"",
                 file=sys.stderr,
             )
             raise SystemExit(1)
@@ -450,9 +488,11 @@ for res in results:
                 except ValueError:
                     cvss = None
             sev_label = f"{cvss:.1f}" if cvss is not None else "UNKNOWN"
+            aliases = vuln.get("aliases", [])
+            fixed_label = fixed or "NONE_UPSTREAM"
             line = (
-                f"{name}=={ver} {vid} aliases={vuln.get('aliases', [])} "
-                f"cvss={sev_label} fixed={fixed or 'NONE_UPSTREAM'}"
+                f"{name}=={ver} {vid} aliases={aliases} "
+                f"cvss={sev_label} fixed={fixed_label}"
             )
             print(f"[OSV] {line}")
             if fixed:
@@ -487,6 +527,6 @@ print(
     f"[OSV OK] 0 blocking CVEs ({len(unfixed_med_low)} unfixed upstream medium/low advisory "
     "entries reported verbatim)"
 )
-PY
+' "$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock"
 
 echo "[ALL 13 GATES PASSED] pytest: ${PYTEST_SUMMARY}"

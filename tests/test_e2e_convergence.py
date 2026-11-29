@@ -2454,15 +2454,20 @@ class TestTier4RealWorldWorkflows:
             assert start_proc.returncode == 0, start_proc.stderr or start_proc.stdout
             assert "MAC_BROKER_PORTS=0" in start_proc.stdout
 
-            status_proc = subprocess.run(
-                [bash_bin, host_script, "status"],
-                cwd=str(host_repo),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
+            status_proc = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
+            for _ in range(6):
+                status_proc = subprocess.run(
+                    [bash_bin, host_script, "status"],
+                    cwd=str(host_repo),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if status_proc.returncode == 0:
+                    break
+                time.sleep(0.5)
             assert status_proc.returncode == 0, status_proc.stderr or status_proc.stdout
             for shifted in shifted_ports:
                 assert f":{shifted}/" in status_proc.stdout

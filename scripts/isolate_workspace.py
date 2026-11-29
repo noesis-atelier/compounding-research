@@ -167,33 +167,52 @@ def _render_repl(meta: dict[str, Any], dest_real: Path, repo_root: Path) -> dict
     }
 
 
+def _isolated_git_env(base_env: dict[str, str], git_home: Path) -> dict[str, str]:
+    env = {k: v for k, v in base_env.items() if not k.startswith("GIT_")}
+    env.update(
+        {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "HOME": str(git_home),
+            "XDG_CONFIG_HOME": str(git_home),
+        }
+    )
+    return env
+
+
 def _init_private_git(dest_real: Path, slug: str, clean_env: dict[str, str]) -> None:
     if not (git_bin := shutil.which("git")):
         raise RuntimeError("git binary missing from PATH")
-    _run([git_bin, "init", "-b", "main"], cwd=dest_real, env=clean_env)
-    pre_push = dest_real / ".git" / "hooks" / "pre-push"
-    pre_push.write_text(
-        "#!/usr/bin/env bash\n"
-        'echo "[PRIVACY BLOCK] Outbound git push is forbidden in this isolated lab." >&2\n'
-        "exit 1\n",
-        encoding="utf-8",
-    )
-    os.chmod(pre_push, stat.S_IRWXU)
-    chk = subprocess.run(  # noqa: S603
-        [git_bin, "-C", str(dest_real), "config", "user.name"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if not chk.stdout.strip():
-        _run([git_bin, "-C", str(dest_real), "config", "user.name", "Isolated Researcher"])
-        _run([git_bin, "-C", str(dest_real), "config", "user.email", "local@isolated.invalid"])
-    _run([git_bin, "add", "-A"], cwd=dest_real, env=clean_env)
-    _run(
-        [git_bin, "commit", "-m", f"chore: initialize isolated convergence lab ({slug})"],
-        cwd=dest_real,
-        env=clean_env,
-    )
+    with tempfile.TemporaryDirectory(prefix="sota-git-") as git_home_str:
+        git_env = _isolated_git_env(clean_env, Path(git_home_str))
+        _run([git_bin, "init", "-b", "main"], cwd=dest_real, env=git_env)
+        pre_push = dest_real / ".git" / "hooks" / "pre-push"
+        pre_push.write_text(
+            "#!/usr/bin/env bash\n"
+            'echo "[PRIVACY BLOCK] Outbound git push is forbidden in this isolated lab." >&2\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        os.chmod(pre_push, stat.S_IRWXU)
+        _run(
+            [git_bin, "-C", str(dest_real), "config", "user.name", "Isolated Researcher"],
+            env=git_env,
+        )
+        _run(
+            [git_bin, "-C", str(dest_real), "config", "user.email", "local@isolated.invalid"],
+            env=git_env,
+        )
+        _run(
+            [git_bin, "-C", str(dest_real), "config", "commit.gpgsign", "false"],
+            env=git_env,
+        )
+        _run([git_bin, "add", "-A"], cwd=dest_real, env=git_env)
+        _run(
+            [git_bin, "commit", "-m", f"chore: initialize isolated convergence lab ({slug})"],
+            cwd=dest_real,
+            env=git_env,
+        )
 
 
 def provision_workspace(
