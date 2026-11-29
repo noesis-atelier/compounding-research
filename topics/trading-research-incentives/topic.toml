@@ -10,7 +10,7 @@ tags = ["trading", "proper-scoring", "anti-reward-hacking", "triple-barrier", "p
 
 [governance]
 adr_refs = ["ADR-0003", "ADR-0004", "ADR-0006"]
-reference_repo = "tier0-quant"
+reference_repo = "noesis"
 single_active_broker_host = "Noesis"
 mac_broker_ports = 0
 pit_cutoff = "2026-10-15"

@@ -114,6 +114,9 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
             check=True,
         )
         assert status.stdout.strip() == ""
+        for name in ("CLAUDE.md", "GEMINI.md"):
+            assert (dest / name).read_bytes() == b"@AGENTS.md\n"
+        assert not (dest / ".claude/rules").exists()
         pre_push = dest / ".git" / "hooks" / "pre-push"
         assert os.access(pre_push, os.X_OK)
         push_blk = subprocess.run([str(pre_push)], capture_output=True, text=True, check=False)

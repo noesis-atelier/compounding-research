@@ -276,6 +276,10 @@ def _copy_audit_workspace(dest: Path) -> Path:
         "uv.lock",
         "upstream-map.toml",
         "UPSTREAM.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "GEMINI.md",
+        "prek.toml",
         "orca.yaml",
         "convergence-lanes.yaml",
         "SOTA_CONVERGENCE_MANIFEST.json",
@@ -514,7 +518,7 @@ def test_validate_compose_rejects_defects(tmp_path: Path, mutation: str) -> None
     elif mutation == "sandbox_full_repo_mount":
         compose["services"]["evolution-sandbox"]["volumes"] = ["..:/workspace:ro"]
     elif mutation == "string_build_escape":
-        compose["services"]["evolution-sandbox"]["build"] = "../../tier0-quant"
+        compose["services"]["evolution-sandbox"]["build"] = "../../noesis"
     elif mutation == "depends_on_healthy_without_healthcheck":
         compose["services"]["optuna-dashboard"]["depends_on"] = {
             "mlflow": {"condition": "service_healthy"}
@@ -1022,27 +1026,27 @@ def test_definitions_failure_and_env_override_branches(
     monkeypatch.setenv("MAC_BROKER_PORTS", "1")
     assert _meta(trading_track_gate_asset())["ratchet_action"] == "REVERT"
 
-    # 2. trading_track_gate_asset: absent TIER0_QUANT_ROOT -> fail-closed REVERT
+    # 2. trading_track_gate_asset: absent NOESIS_ROOT -> fail-closed REVERT
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
-    monkeypatch.setenv("TIER0_QUANT_ROOT", str(tmp_path / "absent_tier0"))
+    monkeypatch.setenv("NOESIS_ROOT", str(tmp_path / "absent_tier0"))
     m_absent = _meta(trading_track_gate_asset())
     assert m_absent["tier0_bridge_present"] is False
     assert m_absent["ratchet_action"] == "REVERT"
     assert any("pit_causal_wall_2026_10_15:DISCARD" in g for g in m_absent["failed_gates"])
 
-    # 3. trading_track_gate_asset: broken TIER0_QUANT_ROOT -> tier0_bridge_present=True, REVERT
+    # 3. trading_track_gate_asset: broken NOESIS_ROOT -> tier0_bridge_present=True, REVERT
     broken_t0 = tmp_path / "broken_tier0"
     broken_t0.mkdir()
-    monkeypatch.setenv("TIER0_QUANT_ROOT", str(broken_t0))
+    monkeypatch.setenv("NOESIS_ROOT", str(broken_t0))
     m_broken = _meta(trading_track_gate_asset())
     assert m_broken["tier0_bridge_present"] is True
     assert m_broken["ratchet_action"] == "REVERT"
 
-    # 3b. trading_track_gate_asset: valid TIER0_QUANT_ROOT + pre-wall Parquet receipt -> KEEP
+    # 3b. trading_track_gate_asset: valid NOESIS_ROOT + pre-wall Parquet receipt -> KEEP
     good_t0 = tmp_path / "good_tier0"
-    (good_t0 / "src" / "tier0_quant").mkdir(parents=True)
-    (good_t0 / "SOTA_RESEARCH_FRAMEWORKS_MANIFEST.json").write_text("{}", encoding="utf-8")
-    (good_t0 / "src" / "tier0_quant" / "data.py").write_text(
+    (good_t0 / "src" / "tier0_sota").mkdir(parents=True)
+    (good_t0 / "ARCHITECTURE_MANIFEST.json").write_text("{}", encoding="utf-8")
+    (good_t0 / "src" / "tier0_sota" / "discovery.py").write_text(
         'PIT_WALL = "2026-10-15"\n', encoding="utf-8"
     )
     pre_pq = tmp_path / "pre_wall.parquet"
@@ -1058,7 +1062,7 @@ def test_definitions_failure_and_env_override_branches(
         "decimal_rule612_and_drawdown_invariants": "PASS",
     }
     t_rec.write_text(json.dumps({"pit_parquet": str(pre_pq), "gates": t_gates}), encoding="utf-8")
-    monkeypatch.setenv("TIER0_QUANT_ROOT", str(good_t0))
+    monkeypatch.setenv("NOESIS_ROOT", str(good_t0))
     monkeypatch.setenv("CONVERGENCE_TRADING_RECEIPT", str(t_rec))
     assert _meta(trading_track_gate_asset())["ratchet_action"] == "KEEP"
     # Post-wall Parquet fails closed to REVERT
@@ -1290,7 +1294,7 @@ def test_wave3_trading_declarative_topics_and_monty_sandbox() -> None:
         assert cfg["track"] == ConvergenceTrack.TRADING.value
         assert cfg["governance"]["pit_cutoff"] == "2026-10-15"
         assert cfg["governance"]["mac_broker_ports"] == 0
-        assert cfg["governance"]["reference_repo"] == "tier0-quant"
+        assert cfg["governance"]["reference_repo"] == "noesis"
         assert cfg["governance"]["sandbox_mount"] == "../topics:/workspace/topics:ro"
         assert adr_id in cfg["governance"]["adr_refs"]
         score = float(run_monty_sandbox(cfg["code"], inputs={"alpha": 4, "trial_idx": 0}))
@@ -1359,8 +1363,8 @@ def test_wave6b_strict_sandbox_mount_lane_pins_and_madr4_audit(tmp_path: Path) -
 
 def _extract_gate13_verifier(check_text: str) -> str:
     m = re.search(
-        r'^"\$\{UV_RUN\[@\]\}" python -c \'\n([^\']*)\n\' '
-        r'"\$TMP_DIR/osv\.json" "\$OSV_RC" "\$TMP_DIR/sbom\.cdx\.json" "\$REPO_ROOT/uv\.lock"$',
+        r'^ *"\$\{UV_RUN\[@\]\}" python -c \'\n([^\']*)\n\' '
+        r'"\$TMP_DIR/osv\.json" "\$OSV_RC" "\$TMP_DIR/sbom\.cdx\.json" "\$lockfile"$',
         check_text,
         flags=re.MULTILINE,
     )
@@ -1611,8 +1615,8 @@ def test_wave8_github_workflows_strict_hardening_and_parity() -> None:
     assert "uv run --no-sync zensical build --clean --strict" in docs_text
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS sibling tier0-quant skip guard test")
-def test_wave6b_sibling_tier0_quant_test_skips_when_sandbox_blocked(
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS sibling noesis skip guard test")
+def test_wave6b_sibling_noesis_test_skips_when_sandbox_blocked(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import tests.test_e2e_convergence as e2e_mod
@@ -1620,21 +1624,21 @@ def test_wave6b_sibling_tier0_quant_test_skips_when_sandbox_blocked(
     inst = e2e_mod.TestTier3CrossFeatureCombinations()
 
     # 1. Missing sibling path skips explicitly instead of failing
-    monkeypatch.setattr(e2e_mod, "TIER0_QUANT_ROOT", tmp_path / "missing-tier0-quant")
+    monkeypatch.setattr(e2e_mod, "NOESIS_ROOT", tmp_path / "missing-noesis")
     with pytest.raises(pytest.skip.Exception, match="absent"):
-        inst.test_tier3_mac_local_tier0_quant_sibling_reference()
+        inst.test_tier3_mac_local_noesis_sibling_reference()
 
     # 2. Unreadable sibling path (PermissionError) skips explicitly instead of crashing
-    blocked = tmp_path / "blocked-tier0-quant"
+    blocked = tmp_path / "blocked-noesis"
     blocked.mkdir()
-    (blocked / "UPSTREAM_SKILLS_LOCK.json").write_text("{}", encoding="utf-8")
-    (blocked / "UPSTREAM_SKILLS_LOCK.json").chmod(0o000)
+    (blocked / "ARCHITECTURE_MANIFEST.json").write_text("{}", encoding="utf-8")
+    (blocked / "ARCHITECTURE_MANIFEST.json").chmod(0o000)
     try:
-        monkeypatch.setattr(e2e_mod, "TIER0_QUANT_ROOT", blocked)
+        monkeypatch.setattr(e2e_mod, "NOESIS_ROOT", blocked)
         with pytest.raises(pytest.skip.Exception, match="unreadable"):
-            inst.test_tier3_mac_local_tier0_quant_sibling_reference()
+            inst.test_tier3_mac_local_noesis_sibling_reference()
     finally:
-        (blocked / "UPSTREAM_SKILLS_LOCK.json").chmod(0o644)
+        (blocked / "ARCHITECTURE_MANIFEST.json").chmod(0o644)
 
 
 def test_mac_host_script_stop_fails_closed_when_ps_blocked_or_empty(tmp_path: Path) -> None:
@@ -1749,9 +1753,7 @@ def test_check_sh_final_banner_reports_exact_pytest_summary_counts(tmp_path: Pat
 
 def test_gate13_syft_sbom_vs_uv_lock_exact_parity_fails_closed(tmp_path: Path) -> None:
     check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
-    assert (
-        '"$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock"' in check_text
-    ), "scripts/check.sh Gate 13 must pass both sbom.cdx.json and uv.lock to verifier"
+    assert 'LOCKFILES=("$REPO_ROOT/uv.lock" "$TMP_DIR/conviction/uv.lock")' in check_text
 
     verifier_py = tmp_path / "gate13_verifier.py"
     verifier_py.write_text(_extract_gate13_verifier(check_text), encoding="utf-8")
@@ -1849,3 +1851,27 @@ def test_gate13_syft_sbom_vs_uv_lock_exact_parity_fails_closed(tmp_path: Path) -
     )
     assert missing_arg_res.returncode == 1
     assert "[SBOM FAIL]" in missing_arg_res.stderr
+
+
+@pytest.mark.parametrize("root", [".", "templates/isolated_workspace"])
+def test_audit_rejects_runtime_rule_directory(tmp_path: Path, root: str) -> None:
+    repo = _copy_audit_workspace(tmp_path)
+    forbidden = repo / root / ".claude/rules"
+    forbidden.mkdir(parents=True, exist_ok=True)
+    assert any(".claude/rules" in msg for msg in run_audit(repo))
+
+
+@pytest.mark.parametrize(
+    ("name", "settings"),
+    [
+        (".claude/settings.json", '{"hooks":{"PreToolUse":[]}}'),
+        (".gemini/settings.json", '{"hooks":{"BeforeTool":[]}}'),
+        (".codex/config.toml", "[features]\nhooks = true\n"),
+    ],
+)
+def test_audit_refuses_project_hook_configuration(tmp_path: Path, name: str, settings: str) -> None:
+    repo = _copy_audit_workspace(tmp_path)
+    path = repo / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(settings)
+    assert any(name in msg and "hooks" in msg for msg in run_audit(repo))

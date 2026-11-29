@@ -516,7 +516,7 @@ def _():
 
 @app.cell
 def _():
-    # Defined-risk iron condor sized strictly inside tier0-quant's -1.50% session drawdown fuse
+    # Defined-risk iron condor sized strictly inside noesis's -1.50% session drawdown fuse
     iron_condor = (
         OptionLeg(
             "put", strike=90.0, maturity=45.0 / 365.0, quantity=2.0, bid=0.58, ask=0.62, iv=0.26

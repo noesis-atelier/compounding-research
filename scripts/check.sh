@@ -221,10 +221,16 @@ else
 fi
 
 echo "=== 11. Container IaC & lockfile vulnerability scan (trivy config + trivy fs uv.lock) ==="
+# Trivy and Syft identify uv lockfiles by basename.
+mkdir -p "$TMP_DIR/conviction"
+cp scripts/export_conviction_rank.py.lock "$TMP_DIR/conviction/uv.lock"
+LOCKFILES=("$REPO_ROOT/uv.lock" "$TMP_DIR/conviction/uv.lock")
 if command -v trivy >/dev/null 2>&1; then
   trivy config --skip-version-check ${TRIVY_CFG_EXTRA_ARGS[@]+"${TRIVY_CFG_EXTRA_ARGS[@]}"} --exit-code 1 --severity CRITICAL,HIGH,MEDIUM docker/
-  trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --exit-code 1 --severity CRITICAL,HIGH uv.lock
-  trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH,MEDIUM uv.lock
+  for lockfile in "${LOCKFILES[@]}"; do
+    trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --exit-code 1 --severity CRITICAL,HIGH "$lockfile"
+    trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH,MEDIUM "$lockfile"
+  done
 else
   echo "[ERROR] trivy binary missing from PATH" >&2
   exit 1
@@ -277,18 +283,19 @@ if ! command -v osv-scanner >/dev/null 2>&1; then
   echo "[ERROR] osv-scanner binary missing from PATH" >&2
   exit 1
 fi
-syft file:uv.lock -o "cyclonedx-json=$TMP_DIR/sbom.cdx.json" >/dev/null
-if [ ! -s "$TMP_DIR/sbom.cdx.json" ]; then
-  echo "[ERROR] syft produced an empty or missing CycloneDX SBOM" >&2
-  exit 1
-fi
-OSV_RC=0
-osv-scanner scan source --format json -L "$TMP_DIR/sbom.cdx.json" >"$TMP_DIR/osv.json" || OSV_RC=$?
-if [ "$OSV_RC" -gt 1 ]; then
-  echo "[ERROR] osv-scanner runtime failure (rc=$OSV_RC)" >&2
-  exit "$OSV_RC"
-fi
-"${UV_RUN[@]}" python -c '
+for lockfile in "${LOCKFILES[@]}"; do
+  syft "file:$lockfile" -o "cyclonedx-json=$TMP_DIR/sbom.cdx.json" >/dev/null
+  if [ ! -s "$TMP_DIR/sbom.cdx.json" ]; then
+    echo "[ERROR] syft produced an empty or missing CycloneDX SBOM" >&2
+    exit 1
+  fi
+  OSV_RC=0
+  osv-scanner scan source --format json -L "$TMP_DIR/sbom.cdx.json" >"$TMP_DIR/osv.json" || OSV_RC=$?
+  if [ "$OSV_RC" -gt 1 ]; then
+    echo "[ERROR] osv-scanner runtime failure (rc=$OSV_RC)" >&2
+    exit "$OSV_RC"
+  fi
+  "${UV_RUN[@]}" python -c '
 import json
 import math
 import re
@@ -529,6 +536,7 @@ print(
     f"[OSV OK] 0 blocking CVEs ({len(unfixed_med_low)} unfixed upstream medium/low advisory "
     "entries reported verbatim)"
 )
-' "$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$REPO_ROOT/uv.lock"
+' "$TMP_DIR/osv.json" "$OSV_RC" "$TMP_DIR/sbom.cdx.json" "$lockfile"
+done
 
 echo "[ALL 13 GATES PASSED] pytest: ${PYTEST_SUMMARY}"

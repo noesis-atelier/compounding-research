@@ -1,0 +1,87 @@
+"""Exercise the research export through its stdin/stdout CLI."""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "export_conviction_rank.py"
+WALL = 1_792_108_799_999_999_999
+SIGNAL = {
+    "symbol": "QQQ",
+    "as_of_ns": WALL,
+    "sec_accepted_ns": WALL,
+    "entry_price": "100.00",
+    "research_conviction_score": "88.01234567890123456789",
+}
+
+
+def export(raw: str, ports: str | None = "0") -> subprocess.CompletedProcess[str]:
+    uv = shutil.which("uv")
+    assert uv
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "UV_CACHE_DIR") if k in os.environ}
+    if ports is not None:
+        env["MAC_BROKER_PORTS"] = ports
+    return subprocess.run(
+        [uv, "run", "--locked", "--script", str(SCRIPT)],
+        input=raw,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_export_preserves_decimal_and_noesis_rank_at_inclusive_wall() -> None:
+    lower = SIGNAL | {"symbol": "SPY", "research_conviction_score": "10"}
+    # An unquoted JSON decimal must reach Pydantic without a binary-float round trip.
+    raw = json.dumps([lower, SIGNAL]).replace(
+        '"88.01234567890123456789"', "88.01234567890123456789"
+    )
+    result = export(raw)
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["schema_version"] == "tier0.conviction-universe-rank.v1"
+    assert payload["generated_at_ns"] == WALL
+    assert payload["enforce_prewall"] and payload["paper_only"]
+    assert not payload["live_execution_enabled"]
+    assert payload["ranked_count"] == 2
+    first, second = payload["entries"]
+    assert [(first["rank"], first["symbol"]), (second["rank"], second["symbol"])] == [
+        (1, "QQQ"),
+        (2, "SPY"),
+    ]
+    assert first["research_conviction_score"] == "88.01234567890123456789"
+    assert first["sec_accepted_ns"] == WALL
+    assert first["leverage_resolution"]["unprotected_shares_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"sec_accepted_ns": WALL, "as_of_ns": WALL - 1}, "lookahead"),
+        ({"as_of_ns": WALL + 1}, "Post-wall"),
+        ({"prewall_cutoff_date": "2026-10-16"}, "Post-wall"),
+        ({"prewall_cutoff_date": "2026-10-14"}, "Post-wall"),
+        ({"sec_accepted_ns": None}, "sec_accepted_ns"),
+        ({"enforce_prewall": False}, "enforce_prewall"),
+        ({"paper_only": False}, "paper_only"),
+        ({"live_execution_enabled": True}, "live_execution_enabled"),
+        ({"unknown_field": "sensitive-value"}, "unknown_field"),
+    ],
+)
+def test_export_rejects_entire_batch(changes: dict, error: str) -> None:
+    result = export(json.dumps([SIGNAL, SIGNAL | changes]))
+    assert result.returncode != 0 and not result.stdout
+    assert error in result.stderr
+    assert "sensitive-value" not in result.stderr
+
+
+@pytest.mark.parametrize("ports", [None, "1"])
+def test_export_requires_zero_broker_ports(ports: str | None) -> None:
+    result = export(json.dumps([SIGNAL]), ports)
+    assert result.returncode != 0 and not result.stdout
+    assert "MAC_BROKER_PORTS" in result.stderr

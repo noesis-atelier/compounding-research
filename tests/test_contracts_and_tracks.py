@@ -20,7 +20,7 @@ def test_all_three_tracks_registered_with_required_invariants() -> None:
     assert set(TRACK_REGISTRY) == set(ConvergenceTrack)
 
     trading = TRACK_REGISTRY[ConvergenceTrack.TRADING]
-    assert trading.reference_repo == "tier0-quant"
+    assert trading.reference_repo == "noesis"
     assert "pit_causal_wall_2026_10_15" in trading.mandatory_gates
     assert any("2026-10-15" in item for item in trading.immutable_oracle)
     assert any("MIN_CPCV_SAMPLES = 16" in item for item in trading.immutable_oracle)

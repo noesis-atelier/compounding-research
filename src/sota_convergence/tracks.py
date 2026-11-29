@@ -11,7 +11,7 @@ TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
         track=ConvergenceTrack.TRADING,
         title="Quantitative Trading & Pre-Wall Statistical Falsification",
         mutable_surface=(
-            "tier0-quant candidate discovery hypotheses & feature specifications",
+            "noesis candidate discovery hypotheses & feature specifications",
             "NautilusTrader v2 declarative strategy parameters (bounded dataclasses.replace)",
         ),
         immutable_oracle=(
@@ -39,9 +39,9 @@ TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
         fail_closed_invariants=(
             "Zero post-wall reads past 2026-10-15.",
             "paper_live_deployed stays False until all 6 falsification gates pass on both legs.",
-            "Portable Mac runs 0 broker ports (MAC_BROKER_PORTS=0); execution in tier0-quant.",
+            "Portable Mac runs 0 broker ports (MAC_BROKER_PORTS=0); execution in noesis.",
         ),
-        reference_repo="tier0-quant",
+        reference_repo="noesis",
     ),
     ConvergenceTrack.ARCHITECTURE_ADR: TrackContract(
         track=ConvergenceTrack.ARCHITECTURE_ADR,

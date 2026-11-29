@@ -207,7 +207,7 @@ how = "integrate"
 upstream = "ruff"
 secondary_upstreams = ["ast-grep", "orca", "pydantic"]
 feature = "Fail-closed repository governance audit across planes, ADRs, LOC, tracks, Atlas & lanes"
-max_loc = 780
+max_loc = 815
 
 [files."scripts/seal_manifest.py"]
 how = "integrate"
@@ -257,3 +257,16 @@ upstream = "marimo"
 secondary_upstreams = ["polars", "nautilus_trader"]
 feature = "ADR-0007 SSVI no-arbitrage surface, 1st+2nd-order Greeks & 2D spot-vol tcbbo workbench"
 max_loc = 600
+
+[verification_runner.prek]
+repository = "https://github.com/j178/prek"
+revision = "5070d935fbb405eeeb28f95a7e745d2e65120492"
+version = "0.5.12"
+license = "MIT"
+
+[files."scripts/export_conviction_rank.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "Read-only SEC-backed rank export using the pinned Noesis ADR-0035 model and ranker"
+contract = "https://github.com/seathatflowsinourveins/noesis/blob/e20ddc4534953afe50128beb8bf410a3c68ae9a8/src/tier0_sota/conviction.py"
+max_loc = 100

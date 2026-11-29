@@ -41,7 +41,7 @@ Security posture of `evolution-sandbox`:
 
 ## 2. Portable Mac M5 Max Loopback Host (`scripts/convergence_host.sh`)
 
-Manages **7 native portals** directly inside the `uv` Python 3.13 environment without requiring Docker Desktop, and coexists cleanly alongside live `tier0-quant` portals:
+Manages **7 native portals** directly inside the `uv` Python 3.13 environment without requiring Docker Desktop, and coexists cleanly alongside live `noesis` portals:
 
 ```bash
 CONVERGENCE_PORT_OFFSET=100 bash scripts/convergence_host.sh start

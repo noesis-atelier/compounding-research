@@ -737,6 +737,44 @@ def _audit_adr_and_ast_rules(repo_root: Path) -> list[str]:
     return errors
 
 
+def _audit_runtime_instructions(repo_root: Path) -> list[str]:
+    errors: list[str] = []
+    forbidden = (
+        ".claude/rules",
+        ".claude/hooks",
+        ".claude/CLAUDE.md",
+        ".agents/rules",
+        ".gemini/hooks",
+        ".codex/hooks.json",
+        ".omp/AGENTS.md",
+        ".omp/mcp.json",
+        ".omp/hooks",
+        ".omp/hooks.json",
+        "RULES.md",
+    )
+    for directory, suffix in ((".", ""), ("templates/isolated_workspace", ".tmpl")):
+        root = repo_root / directory
+        for rel in forbidden:
+            path = root / (rel + suffix if Path(rel).suffix else rel)
+            if path.exists() or path.is_symlink():
+                errors.append(f"Forbidden runtime artifact: {path.relative_to(repo_root)}")
+        for name, parse in (
+            (".claude/settings.json", json.loads),
+            (".gemini/settings.json", json.loads),
+            (".codex/config.toml", tomllib.loads),
+        ):
+            path = root / (name + suffix)
+            if path.is_file():
+                config = parse(path.read_text("utf-8"))
+                if "hooks" in config or "hooks" in config.get("features", {}):
+                    errors.append(f"Remove project hooks from {path.relative_to(repo_root)}")
+        for name in ("CLAUDE.md", "GEMINI.md"):
+            path = root / (name + suffix)
+            if not path.is_file() or path.read_bytes() != b"@AGENTS.md\n":
+                errors.append(f"{path.relative_to(repo_root)} must contain only @AGENTS.md")
+    return errors
+
+
 def run_audit(repo_root: Path) -> list[str]:
     """Run all fail-closed convergence governance audits and return violation list."""
     violations = verify_convergence_manifest(repo_root) + validate_compose(repo_root)
@@ -744,6 +782,7 @@ def run_audit(repo_root: Path) -> list[str]:
     winners = {w for e in upstream_map.get("planes", {}).values() for w in e.get("winners", [])}
     md_errors, winner_slugs = _audit_upstream_md(repo_root, upstream_map)
     violations.extend(md_errors)
+    violations.extend(_audit_runtime_instructions(repo_root))
     violations.extend(_audit_files_matrix(repo_root, upstream_map, winners))
     violations.extend(_audit_atlas(repo_root, upstream_map, winner_slugs))
     violations.extend(_audit_skills_lock(repo_root))

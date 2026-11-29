@@ -30,7 +30,7 @@ Standardize Plane `P3` on an active **zero-wrapper dual memory + hybrid neural R
 2. **Native Multi-Runtime Memory & Orchestration Boundaries:**
    - Leverage each runtime's built-in persistence primitives directly with zero custom hook/sidecar overlays:
      - **Codex CLI (`0.172.0`):** Native `memories` and `[agents]` multi-agent runtime.
-     - **Claude Code:** Native `autoMemory`, project `CLAUDE.md`/`.claude/rules/`, `pyright-lsp`, and `Agent Teams`.
+     - **Claude Code:** Native `autoMemory`, project `CLAUDE.md` importing `AGENTS.md`, `pyright-lsp`, and `Agent Teams`.
      - **Antigravity (AGY):** Native per-conversation brain/artifact directory and official MCP server integration (`codebase-memory-mcp`, `xerj`, `mcp`).
    - **Vendor-Neutral Shared Memory:** Only Git-tracked MADR 4.0 ADRs, `DualMemoryLedger` JSONL records, `XERJ :9200` indices, and `codebase-memory-mcp` graphs cross runtime boundaries. Runtime-private internal stores (e.g., `~/.codex`, `~/.claude`, AGY brain, `~/.gemini/config/config.json`) remain isolated and strictly excluded from repo commits and secret scans.
 

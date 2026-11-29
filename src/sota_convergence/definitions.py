@@ -157,16 +157,16 @@ def dual_memory_snapshot_asset() -> MaterializeResult:
 
 @asset(group_name="convergence_tracks", deps=[dual_memory_snapshot_asset])
 def trading_track_gate_asset() -> MaterializeResult:
-    """Fail-closed Trading PIT wall, MAC_BROKER_PORTS=0, and delegated tier0-quant bridge."""
+    """Verify the Noesis discovery boundary, PIT receipt and zero broker ports."""
     root, contract = _repo_root(), TRACK_REGISTRY[sc.ConvergenceTrack.TRADING]
     _, lane_v = load_and_validate_orca(root)
-    t0 = Path(_env("TIER0_QUANT_ROOT", str(root.parent / "tier0-quant")))
-    t0_present, data_py = t0.is_dir(), t0 / "src" / "tier0_quant" / "data.py"
+    t0 = Path(_env("NOESIS_ROOT", str(root.parent / "noesis")))
+    t0_present, discovery = t0.is_dir(), t0 / "src" / "tier0_sota" / "discovery.py"
     t0_ok = (
         t0_present
-        and (t0 / "SOTA_RESEARCH_FRAMEWORKS_MANIFEST.json").is_file()
-        and data_py.is_file()
-        and "2026-10-15" in data_py.read_text("utf-8")
+        and (t0 / "ARCHITECTURE_MANIFEST.json").is_file()
+        and discovery.is_file()
+        and "2026-10-15" in discovery.read_text("utf-8")
     )
     rec, sm = _load_receipt("CONVERGENCE_TRADING_RECEIPT")
     pit_pq = Path(str(rec["pit_parquet"])) if rec.get("pit_parquet") else None

@@ -480,7 +480,7 @@ def _():
         [
             mo.md(
                 "## Deflated Sharpe Ratio & MinTRL Sweep "
-                f"(highlighting `tier0-quant` `hlz_trials_logged = {TIER0_HLZ_TRIALS_BASELINE}`)"
+                f"(highlighting `noesis` `hlz_trials_logged = {TIER0_HLZ_TRIALS_BASELINE}`)"
             ),
             mo.ui.table(dsr_df),
         ]

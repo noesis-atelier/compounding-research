@@ -19,8 +19,8 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | **P3** | `zensical` | [zensical/zensical](https://github.com/zensical/zensical) | MIT | Strict static docs portal (`v0.1.4`, `:8010`) hosting bounded MADR 4.0 ADRs, Atlas & tracks |
 | **P3** | `codebase-memory-mcp` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | MIT | Persistent AST/call-graph code intelligence MCP (`v0.12.1`) |
 | **P3** | `mcp` | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) | MIT | Official Model Context Protocol Python SDK (`FastMCP` direct stdio transport) |
-| **P4** | `nautilus_trader` | [nautechsystems/nautilus_trader](https://github.com/nautechsystems/nautilus_trader) | LGPL-3.0-or-later | Single-engine `Sim == Paper == Live` trading parity (delegated to active public successor `noesis`; archived baseline `tier0-quant`) |
-| **P4** | `hftbacktest` | [nkaz001/hftbacktest](https://github.com/nkaz001/hftbacktest) | MIT | Vectorized Rust L1/L2 queue-modeling replay (delegated to active public successor `noesis`; archived baseline `tier0-quant`) |
+| **P4** | `nautilus_trader` | [nautechsystems/nautilus_trader](https://github.com/nautechsystems/nautilus_trader) | LGPL-3.0-or-later | Single-engine `Sim == Paper == Live` trading parity (delegated to active public successor `noesis`) |
+| **P4** | `hftbacktest` | [nkaz001/hftbacktest](https://github.com/nkaz001/hftbacktest) | MIT | Vectorized Rust L1/L2 queue-modeling replay (delegated to active public successor `noesis`) |
 | **P4** | `polars` | [pola-rs/polars](https://github.com/pola-rs/polars) | MIT | Zero-copy Arrow columnar ETL & PIT feature tables |
 | **P4** | `duckdb` | [duckdb/duckdb](https://github.com/duckdb/duckdb) | MIT | Embedded analytical SQL engine for pre-wall Parquet & ledger queries |
 | **P5** | `inspect-ai` | [UKGovernmentBEIS/inspect_ai](https://github.com/UKGovernmentBEIS/inspect_ai) | MIT | Task-based safety/governance evaluation framework (`v0.3.292`) & `Inspect View` (`:7575`) |
@@ -68,11 +68,11 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | Project / Pattern | Reason Refused | Safe Alternative Used |
 | :--- | :--- | :--- |
 | `microsoft/RD-Agent` | Executes LLM-generated code on host shell without air-gap or DSR/PBO gate | Extract search concepts only; run `SkyDiscover`/`ShinkaEvolve` inside `evolution-sandbox` (`network_mode: none`) + `pydantic-monty` |
-| `AI4Finance-Foundation/FinRL` / `FinGPT` | RL toy gyms fail 2x NBBO costs and lack pre-wall CPCV/DSR falsification | Delegate trading evaluation strictly to `noesis` (archived baseline `tier0-quant`; `NautilusTrader v2` + `hftbacktest`) |
+| `AI4Finance-Foundation/FinRL` / `FinGPT` | RL toy gyms fail 2x NBBO costs and lack pre-wall CPCV/DSR falsification | Delegate trading evaluation strictly to `noesis` (`NautilusTrader v2` + `hftbacktest`) |
 | `CrewAI` / conversational `AutoGen` / `deepeval` | Unbounded token-burning chat loops or overlapping eval harnesses | Deterministic `Dagster` assets + `Orca` lanes + `Inspect AI` / `Harbor` / `Promptfoo` |
 | `wandb` / `clearml` / `neptune` / `prefect` | Cloud/overlapping experiment trackers or orchestrators duplicating `MLflow 3` & `Dagster` | Self-hosted loopback `MLflow 3` (`:5000` / `:5050`) + `Dagster` (`:3000`) |
 | `streamlit` / `dash` / `gradio` / custom `FastAPI` / `Flask` / `Starlette` UI | Hand-written or overlapping web UI servers | Official `Marimo` (`:2718`), `Zensical` (`:8010`), `Grafana` (`:3001`), `Optuna` (`:8080`), `Inspect View` (`:7575`) |
-| `yfinance` / `backtrader` / `vectorbt` / `zipline` / `mlfinlab` / `pypfopt` / `riskfolio-lib` | Non-PIT retail data, duplicated backtest loops, or unpinned portfolio overlaps | `noesis` / archived `tier0-quant` pre-wall Parquet lake + `NautilusTrader v2` + `skfolio` + `ml4t-diagnostic` |
+| `yfinance` / `backtrader` / `vectorbt` / `zipline` / `mlfinlab` / `pypfopt` / `riskfolio-lib` | Non-PIT retail data, duplicated backtest loops, or unpinned portfolio overlaps | `noesis` pre-wall Parquet lake + `NautilusTrader v2` + `skfolio` + `ml4t-diagnostic` |
 | `poetry` / `pipenv` / `conda` / `pip-tools` | Overlapping Python environment/package managers | Single deterministic `astral-sh/uv` resolver & `uv.lock` |
 | `claude-squad` / `Archon` | Overlapping multi-agent worktree managers | Official `stablyai/orca` lane & worktree orchestrator (`orca.yaml` + `convergence-lanes.yaml`) |
 | `black` / `isort` / `flake8` / `bandit` / `mypy` / `pyright` | Slow overlapping formatters, linters, and type checkers | `astral-sh/ruff` (incl. Bandit `S` + import sorting) + `astral-sh/ty` + `ast-grep` |
@@ -85,3 +85,9 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 1. **OSI Permissive & Weak-Copyleft Active Runtime Policy:** All active Python libraries and runtime dependencies must carry OSI-approved permissive or weak-copyleft licenses (`MIT`, `Apache-2.0`, `BSD-3-Clause`, `MPL-2.0`, `NCSA`, `LGPL-3.0-or-later`). Source-available or custom non-OSI licenses (`BSL-1.1`, `ELv2`, `SSPL-1.0`, `Proprietary`) are strictly forbidden in active runtime imports.
 2. **Process-Isolated Copyleft Tools:** `grafana` (`AGPL-3.0`) runs strictly as an isolated loopback service container (`127.0.0.1:3001`) and is never imported or linked as a Python library. `shellcheck` (`GPL-3.0`) runs strictly as an external static-analysis CLI on `scripts/*.sh`.
 3. **Zero-Trust Sandbox & Broker Isolation:** `evolution-sandbox` enforces `network_mode: none`, `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `user: "1000:1000"`, and narrowed `../topics:/workspace/topics:ro`. Mac host portals strictly enforce `MAC_BROKER_PORTS=0` (`single_active_broker_host: Noesis`).
+
+## Verification runner and Track A wire contract
+
+The repository configures prek 0.5.12 (MIT) in `prek.toml`. Its built-in checks validate TOML, JSON and merge markers. Python lint and formatting use the project's locked Ruff. [prek source at the verified revision](https://github.com/j178/prek/tree/5070d935fbb405eeeb28f95a7e745d2e65120492)
+
+The research exporter uses the Pydantic v2 input model, ranking function and output serializer from Noesis commit `e20ddc4534953afe50128beb8bf410a3c68ae9a8`. The exporter's separate uv script lock keeps the Noesis dependency tree outside the general research environment. [Noesis ADR-0035](https://github.com/seathatflowsinourveins/noesis/blob/e20ddc4534953afe50128beb8bf410a3c68ae9a8/docs/adr/ADR-0035.md)

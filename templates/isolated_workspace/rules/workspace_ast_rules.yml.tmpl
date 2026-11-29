@@ -44,4 +44,4 @@ severity: error
 message: Cross-project paths and shared :9200 XERJ references are forbidden in isolated Python code.
 rule:
   kind: string
-  regex: '(?i)(tier0-quant|dot-github|market-data|127\.0\.0\.1:9200|localhost:9200)'
+  regex: '(?i)(noesis|tier0-[a-z]+|dot-github|market-data|127\.0\.0\.1:9200|localhost:9200)'

@@ -1,0 +1,26 @@
+minimum_prek_version = "0.5.12"
+
+[[repos]]
+repo = "builtin"
+hooks = [
+    { id = "check-merge-conflict" },
+    { id = "check-json" },
+    { id = "check-toml" },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "ruff-check"
+name = "Ruff lint"
+language = "system"
+entry = "uv run --locked ruff check"
+types_or = ["python", "pyi"]
+
+[[repos.hooks]]
+id = "ruff-format"
+name = "Ruff format check"
+language = "system"
+entry = "uv run --locked ruff format --check"
+types_or = ["python", "pyi"]

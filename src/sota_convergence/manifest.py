@@ -17,6 +17,12 @@ ADR_FILENAME_RE = re.compile(r"^ADR-(\d{4})-[a-z0-9-]+\.md$")
 _PARAM_PORT_RE = re.compile(r"^127\.0\.0\.1:\$\{CONVERGENCE_[A-Z0-9_]+_PORT:-(\d+)\}:(\d+)$")
 _BROKER_PORTS = {4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8}
 _SEALED_INPUTS = (
+    ("agents_md", "AGENTS.md"),
+    ("claude_md", "CLAUDE.md"),
+    ("gemini_md", "GEMINI.md"),
+    ("prek_toml", "prek.toml"),
+    ("conviction_export", "scripts/export_conviction_rank.py"),
+    ("conviction_lock", "scripts/export_conviction_rank.py.lock"),
     ("upstream_map_toml", "upstream-map.toml"),
     ("upstream_md", "UPSTREAM.md"),
     ("atlas_md", "docs/STARRED_AND_BEYOND_ATLAS.md"),
@@ -122,8 +128,8 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
     src_py = [p for p in src_dir.rglob("*.py") if "__pycache__" not in p.parts]
     inputs["src_sha256"] = _sha256_tree(repo_root, src_py)
     payload: dict[str, Any] = {
-        "schema_version": "1.1.0",
-        "repo_name": "sota-research-convergence",
+        "schema_version": "2.0.0",
+        "repo_name": "compounding-research",
         "budget": upstream_map.get("budget", {}),
         "src_loc": {"total": sum(src_counts.values()), "modules": src_counts},
         "adrs": {
@@ -199,17 +205,11 @@ def verify_convergence_manifest(repo_root: Path) -> list[str]:
         v.append("Missing evolution-sandbox service in docker/compose.convergence.yml")
     else:
         checks = (
-            (
-                sb.get("profiles") == ["sandbox"],
-                "evolution-sandbox must declare profiles: [sandbox]",
-            ),
+            (sb.get("profiles") == ["sandbox"], "evolution-sandbox requires profiles: [sandbox]"),
             (sb.get("network_mode") == "none", "evolution-sandbox must enforce network_mode: none"),
             (bool(sb.get("read_only")), "evolution-sandbox must enforce read_only: true"),
             ("ALL" in sb.get("cap_drop", []), "evolution-sandbox must drop ALL Linux capabilities"),
-            (
-                sb.get("user") == "1000:1000",
-                "evolution-sandbox must run as non-root user 1000:1000",
-            ),
+            (sb.get("user") == "1000:1000", "evolution-sandbox requires non-root user 1000:1000"),
             (not sb.get("ports"), "evolution-sandbox must not publish host ports"),
         )
         v.extend(msg for ok, msg in checks if not ok)

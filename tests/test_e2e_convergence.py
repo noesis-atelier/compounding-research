@@ -62,7 +62,7 @@ from sota_convergence.telemetry import collect_convergence_metrics
 from sota_convergence.tracks import ALL_SEVEN_PLANES, TRACK_REGISTRY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TIER0_QUANT_ROOT = Path("/Users/noeron/Documents/tier0-quant")
+NOESIS_ROOT = Path(os.environ.get("NOESIS_ROOT", REPO_ROOT.parent / "noesis"))
 
 R1_EXPECTED_PLANE_TOOLS: dict[str, tuple[str, ...]] = {
     "P3": ("codebase-memory-mcp", "mcp"),
@@ -220,6 +220,10 @@ def _copy_repo_for_mutation(tmp_path: Path) -> Path:
         "uv.lock",
         "upstream-map.toml",
         "UPSTREAM.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "GEMINI.md",
+        "prek.toml",
         "orca.yaml",
         "convergence-lanes.yaml",
         "SOTA_CONVERGENCE_MANIFEST.json",
@@ -356,7 +360,7 @@ def _assert_mac_host_coexistence_preflight(script_path: Path) -> None:
     stop_code = re.sub(r"(?m)(?:^|\s)#.*$", "", stop_body)
     unsafe_stop = re.search(r"\b(?:lsof|port_pids)\b", stop_code) or "kill $pids" in stop_code
     assert not unsafe_stop, (
-        "Unsafe stop_services(): port-wide kill hazard against live tier0-quant / :9200 XERJ"
+        "Unsafe stop_services(): port-wide kill hazard against live noesis / :9200 XERJ"
     )
     xerj_autoindex_pat = (
         r'(?:xerj|"\$xerj_bin"|"\$\{xerj_bin\}"|\$xerj_bin|\$\{xerj_bin\})'
@@ -409,7 +413,7 @@ def _assert_dagster_metadata(res: Any) -> None:
     assert float(gen_meta["candidate_score"]) > 4.0
 
     trading_meta = _dagster_asset_metadata(res, "trading_track_gate_asset")
-    assert trading_meta["reference_repo"] == "tier0-quant"
+    assert trading_meta["reference_repo"] == "noesis"
     assert trading_meta["pit_wall"] == "<= 2026-10-15"
     assert trading_meta["mandatory_gates"] == len(
         TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
@@ -675,7 +679,7 @@ class TestTier1FeatureCoverage:
                 assert str(cond.get("trigger", "")).strip()
             if track == ConvergenceTrack.TRADING:
                 gated_by = str(lane.get("gated_by", "")).strip()
-                assert "tier0_quant_prewall_2026_10_15" in gated_by
+                assert "noesis_prewall_2026_10_15" in gated_by
                 assert "MAC_BROKER_PORTS == 0" in gated_by
             assert len(lane["handoff_artifacts"]) >= 1
             assert lane["handoff_gate"] in TRACK_REGISTRY[track].mandatory_gates
@@ -745,7 +749,7 @@ class TestTier1FeatureCoverage:
     @pytest.mark.parametrize(
         ("track", "expected_repo", "expected_planes", "expected_gate_count"),
         [
-            (ConvergenceTrack.TRADING, "tier0-quant", ALL_SEVEN_PLANES, 7),
+            (ConvergenceTrack.TRADING, "noesis", ALL_SEVEN_PLANES, 7),
             (
                 ConvergenceTrack.ARCHITECTURE_ADR,
                 "sota-research-convergence",
@@ -895,7 +899,7 @@ class TestTier2BoundaryAndFailClosed:
             )
             for g in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
         )
-        assert TRACK_REGISTRY[ConvergenceTrack.TRADING].reference_repo == "tier0-quant"
+        assert TRACK_REGISTRY[ConvergenceTrack.TRADING].reference_repo == "noesis"
         assert (
             "pit_causal_wall_2026_10_15" in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
         )
@@ -1236,10 +1240,16 @@ class TestTier2BoundaryAndFailClosed:
         )
         for rel in (
             ".venv",
+            "scripts/export_conviction_rank.py",
+            "scripts/export_conviction_rank.py.lock",
             "src",
             "notebooks",
             "upstream-map.toml",
             "UPSTREAM.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "prek.toml",
             "UPSTREAM_SKILLS_LOCK.json",
             "orca.yaml",
             "convergence-lanes.yaml",
@@ -1742,7 +1752,7 @@ class TestTier3CrossFeatureCombinations:
         upstream_map = _load_upstream_map(REPO_ROOT)
         trading = TRACK_REGISTRY[ConvergenceTrack.TRADING]
         assert trading.hosted_planes == ALL_SEVEN_PLANES
-        assert trading.reference_repo == "tier0-quant"
+        assert trading.reference_repo == "noesis"
         assert set(manifest["planes"].keys()) == set(upstream_map["planes"].keys())
         orca = _load_orca(REPO_ROOT)
         trading_lanes = [
@@ -1971,34 +1981,34 @@ class TestTier3CrossFeatureCombinations:
 
     @pytest.mark.skipif(
         sys.platform != "darwin",
-        reason="Mac-local sibling /Users/noeron/Documents/tier0-quant workspace check",
+        reason="Mac-local Noesis checkout",
     )
-    def test_tier3_mac_local_tier0_quant_sibling_reference(self) -> None:
-        manifest_path = TIER0_QUANT_ROOT / "UPSTREAM_SKILLS_LOCK.json"
-        atlas_path = TIER0_QUANT_ROOT / "docs" / "STARRED_AND_BEYOND_ATLAS.md"
+    def test_tier3_mac_local_noesis_sibling_reference(self) -> None:
+        manifest_path = NOESIS_ROOT / "ARCHITECTURE_MANIFEST.json"
+        pit_adr = NOESIS_ROOT / "docs/adr/ADR-0003.md"
         try:
-            if not TIER0_QUANT_ROOT.exists():
-                pytest.skip(f"Sibling tier0-quant workspace absent at {TIER0_QUANT_ROOT}")
+            if not NOESIS_ROOT.exists():
+                pytest.skip(f"Sibling noesis workspace absent at {NOESIS_ROOT}")
             if manifest_path.is_file():
                 manifest_path.read_bytes()
-            data_py = TIER0_QUANT_ROOT / "src" / "tier0_quant" / "data.py"
+            data_py = NOESIS_ROOT / "src" / "tier0_sota" / "discovery.py"
             if data_py.is_file():
                 data_py.read_text(encoding="utf-8")
         except OSError as exc:
-            pytest.skip(f"Sibling tier0-quant workspace unreadable in sandbox: {exc}")
+            pytest.skip(f"Sibling noesis workspace unreadable in sandbox: {exc}")
         assert manifest_path.exists()
-        assert atlas_path.exists()
+        assert pit_adr.is_file()
 
-    def test_tier3_trading_track_read_only_tier0_quant_and_pit_contract(self) -> None:
+    def test_tier3_trading_track_read_only_noesis_and_pit_contract(self) -> None:
         trading = TRACK_REGISTRY[ConvergenceTrack.TRADING]
-        assert trading.reference_repo == "tier0-quant"
+        assert trading.reference_repo == "noesis"
         assert "pit_causal_wall_2026_10_15" in trading.mandatory_gates
         assert "mac_broker_ports_zero" in trading.mandatory_gates
         with DagsterInstance.ephemeral() as instance:
             res = materialize(_dagster_assets(), instance=instance)
         assert res.success is True
         trading_meta = _dagster_asset_metadata(res, "trading_track_gate_asset")
-        assert trading_meta["reference_repo"] == "tier0-quant"
+        assert trading_meta["reference_repo"] == "noesis"
         assert trading_meta["pit_wall"] == "<= 2026-10-15"
         assert trading_meta["mandatory_gates"] == 7
 
@@ -2098,12 +2108,12 @@ class TestTier4RealWorldWorkflows:
         )
         assert ledger.has_prior_failure_fingerprint(("evalfail", "overreg")) is True
 
-    def test_tier4_workflow_2_trading_pit_wall_and_tier0_quant_bridge(self, tmp_path: Path) -> None:
+    def test_tier4_workflow_2_trading_pit_wall_and_noesis_bridge(self, tmp_path: Path) -> None:
         with DagsterInstance.ephemeral() as instance:
             dag_res = materialize(_dagster_assets(), instance=instance)
         assert dag_res.success is True
         trading_meta = _dagster_asset_metadata(dag_res, "trading_track_gate_asset")
-        assert trading_meta["reference_repo"] == "tier0-quant"
+        assert trading_meta["reference_repo"] == "noesis"
         assert trading_meta["pit_wall"] == "<= 2026-10-15"
         assert trading_meta["mandatory_gates"] == 7
 
@@ -2410,10 +2420,16 @@ class TestTier4RealWorldWorkflows:
         )
         for rel in (
             ".venv",
+            "scripts/export_conviction_rank.py",
+            "scripts/export_conviction_rank.py.lock",
             "src",
             "notebooks",
             "upstream-map.toml",
             "UPSTREAM.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "prek.toml",
             "UPSTREAM_SKILLS_LOCK.json",
             "orca.yaml",
             "convergence-lanes.yaml",

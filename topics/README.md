@@ -7,7 +7,7 @@ Start any new **General-Purpose Research**, **Architecture / ADR**, or **Trading
 make topic TOPIC=my-topic
 
 # 2. Customize topics/my-topic/README.md and topics/my-topic/topic.toml
-# 3. Ensure local portals are running (OFFSET=200 coexists with tier0-quant and make check)
+# 3. Ensure local portals are running (OFFSET=200 coexists with noesis and make check)
 make status || make up
 
 # 4. Run a fail-closed campaign logged to MLflow, Optuna & DualMemoryLedger

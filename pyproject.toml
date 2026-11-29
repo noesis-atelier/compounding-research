@@ -1,7 +1,7 @@
 [project]
 name = "sota-research-convergence"
 version = "0.1.0"
-description = "Dual-machine self-hosted 7-plane SOTA research convergence framework across trading falsification, architecture/ADR governance, and general-purpose autonomous research."
+description = "Any-topic compounding research with reproducible trial ledgers, architecture governance, and a read-only Noesis research handoff."
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "dagster==1.13.31",

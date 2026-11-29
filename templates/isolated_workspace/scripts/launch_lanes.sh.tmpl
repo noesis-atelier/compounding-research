@@ -58,7 +58,7 @@ LANE4_AGENT="antigravity"
 LANE4_MODEL="gemini-4-neon-xhigh"
 LANE4_EFFORT="xhigh"
 
-LANE1_SPEC="Read AGENTS.md, CLAUDE.md, and rules/lane-1-literature-memory.md for topic '$TOPIC'. Query ONLY private XERJ ($XERJ_URL) and artifacts/memory/*.jsonl, update topics/$TOPIC/README.md, and run make index."
+LANE1_SPEC="Read AGENTS.md and rules/lane-1-literature-memory.md for topic '$TOPIC'. Query ONLY private XERJ ($XERJ_URL) and artifacts/memory/*.jsonl, update topics/$TOPIC/README.md, and run make index."
 LANE2_SPEC="Read AGENTS.md and rules/lane-2-evolution-sandbox.md for topic '$TOPIC'. Stress-test topics/$TOPIC/topic.toml inside pydantic-monty, run make campaign TOPIC=$TOPIC && make eval, and report adversarial findings."
 LANE4_SPEC="Read AGENTS.md and rules/lane-4-architecture-adr-gates.md for topic '$TOPIC'. Run make materialize && make check and verify zero privacy, AST, or ADR violations."
 

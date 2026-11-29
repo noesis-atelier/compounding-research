@@ -25,7 +25,7 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | **P1** | `skydiscover`, `shinka-evolve`, `autoresearch-ratchet` | `openevolve` | Adaptive evolutionary island search + novelty rejection + single-surface keep/revert ratchet inside `network_mode: none`; promote `openevolve` only for multi-language kernel discovery |
 | **P2** | `dspy`, `gepa` | `verifiers` | Declarative signatures + trace-reflective Pareto optimization logged to cumulative `MLflow` trial `N`; avoids manual prompt guessing |
 | **P3** | `paper-qa`, `openscholar`, `xerj`, `zensical`, `codebase-memory-mcp`, `mcp` | `context7`, `qdrant-client` | Grounded literature synthesis, `XERJ :9200` dual memory, strict `Zensical :8010` portal, persistent AST code graph (`codebase-memory-mcp`), and official `mcp` stdio SDK (`mkdocs`/`bespoke-rag-store` banned) |
-| **P4** | `nautilus_trader`, `hftbacktest`, `polars`, `duckdb` | `iceberg`, `Daft`, `ibis`, `RustQuant`, `aeron`, `simple-binary-encoding`, `LOBS5`, `QuantLib`, `svi-py`, `pyvolr`, `databento-python` | Trading execution parity delegated strictly to `tier0-quant` (`<= 2026-10-15`); columnar ETL/SQL via `polars` + `duckdb` (`rdagent`, `finrl`, `yfinance`, `backtrader`, `vectorbt`, `zipline` banned) |
+| **P4** | `nautilus_trader`, `hftbacktest`, `polars`, `duckdb` | `iceberg`, `Daft`, `ibis`, `RustQuant`, `aeron`, `simple-binary-encoding`, `LOBS5`, `QuantLib`, `svi-py`, `pyvolr`, `databento-python` | Trading execution parity delegated strictly to `noesis` (`<= 2026-10-15`); columnar ETL/SQL via `polars` + `duckdb` (`rdagent`, `finrl`, `yfinance`, `backtrader`, `vectorbt`, `zipline` banned) |
 | **P5** | `inspect-ai`, `harbor`, `pydantic-monty`, `microsandbox`, `openhands`, `promptfoo`, `skillevaluator` | `SWE-bench`, `garak`, `firecracker`, `gvisor`, `libkrun`, `terminal-bench-1`, `cocoon` | Rust-isolated `pydantic-monty`, `libkrun` `microsandbox`, `Harbor` state grading, `Inspect AI :7575`, `Promptfoo` red-team matrix, and `SkillEvaluator` (`deepeval`, `crewai`, `autogen` banned) |
 | **P6** | `dagster`, `mlflow`, `optuna`, `marimo`, `prometheus`, `prometheus-client`, `grafana`, `opentelemetry-sdk`, `uv`, `orca`, `pydantic` | `nix`, `pixi`, `python-build-standalone`, `fastmcp`, `pydantic-ai`, `opencode`, `codex-action`, `run-gemini-cli`, `langfuse`, `restate` (`BSL-1.1` watch), `dbos-transact-py`, `tempo`, `pyroscope`, `VictoriaMetrics`, `dagger`, `evidence`, `ag-grid`, `finos-workspace-plugins` | Self-hosted loopback portals (`:3000`, `:5000/:5050`, `:8080`, `:2718`, `:9090`, `:3001`), deterministic `uv`, multi-model `orca`, frozen `pydantic` contracts (`wandb`, `prefect`, `streamlit`, `dash`, `fastapi`, `poetry`, `claude-squad` banned) |
 | **P7** | `skfolio`, `ml4t-diagnostic`, `arch`, `statsmodels`, `hypothesis`, `pytest`, `ruff`, `ty`, `ast-grep`, `gitleaks`, `shellcheck`, `doubleml`, `mapie`, `z3`, `crosshair`, `trivy`, `osv-scanner`, `syft`, `zizmor` | `cuopt`, `Ax`, `arviz`, `pytabkit`, `evidently`, `skchange`, `toto`, `shapiq`, `scoringrules`, `semgrep`, `cosign`, `deptry`, `kani`, `opa`, `slsa-verifier` | 6-gate quantitative falsification, causal/conformal (`doubleml`, `mapie`), SMT/symbolic (`z3`, `crosshair`), static/AST hygiene (`ruff`, `ty`, `ast-grep`, `shellcheck`), and supply-chain gates (`trivy`, `osv-scanner`, `syft`, `zizmor`, `gitleaks`) |
@@ -52,14 +52,14 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | **P4** | [apache/iceberg](https://github.com/apache/iceberg) | ACID time-travel lakehouse table format | Multi-petabyte PIT snapshot governance |
 | **P4** | [Eventual-Inc/Daft](https://github.com/Eventual-Inc/Daft) | Distributed Rust-backed multimodal dataframe engine | Multi-node Parquet/Arrow scaling beyond single-host `polars` |
 | **P4** | [ibis-project/ibis](https://github.com/ibis-project/ibis) | Portable backend-agnostic dataframe SQL IR | Cross-engine query federation over `duckdb` + `polars` |
-| **P4** | [avhz/RustQuant](https://github.com/avhz/RustQuant) | Rust quantitative finance & stochastic pricing primitives | Verified Rust pricing extensions inside `tier0-quant` |
+| **P4** | [avhz/RustQuant](https://github.com/avhz/RustQuant) | Rust quantitative finance & stochastic pricing primitives | Verified Rust pricing extensions inside `noesis` |
 | **P4** | [aeron-io/aeron](https://github.com/aeron-io/aeron) | Deterministic ultra-low-latency IPC/UDP messaging | Sub-millisecond feed-to-engine transport benchmarks |
 | **P4** | [aeron-io/simple-binary-encoding](https://github.com/aeron-io/simple-binary-encoding) | Zero-copy SBE wire encoding | Binary market-data codec parity testing |
 | **P4** | [peernagy/LOBS5](https://github.com/peernagy/LOBS5) | State-space limit order book generative simulator | Synthetic L2 order-flow stress testing |
-| **P4** | [lballabio/QuantLib](https://github.com/lballabio/QuantLib) | C++/Python quantitative pricing engine (`QuantLib==1.44`, `BSD-3-Clause`) | Dupire Local Vol, Heston & FD American options calibration inside `tier0-quant` per `ADR-0007` |
+| **P4** | [lballabio/QuantLib](https://github.com/lballabio/QuantLib) | C++/Python quantitative pricing engine (`QuantLib==1.44`, `BSD-3-Clause`) | Dupire Local Vol, Heston & FD American options calibration inside `noesis` per `ADR-0007` |
 | **P4** | [marwinsteiner/pysvi](https://github.com/marwinsteiner/pysvi) | SSVI/eSSVI arbitrage-free volatility surface calibration (`svi-py==1.2.0`, `MIT`) | Static no-arbitrage surface validation (calendar monotonicity + Durrleman `g(k) >= 0`) per `ADR-0007` |
 | **P4** | [yipjunkai/pyvolr](https://github.com/yipjunkai/pyvolr) | Rust/Rayon vectorized Black-Scholes IV & Greeks (`pyvolr==0.1.7`, `MIT OR Apache-2.0`) | High-throughput OPRA chain IV inversion replacing abandoned `py-vollib-vectorized` per `ADR-0007` |
-| **P4** | [databento/databento-python](https://github.com/databento/databento-python) | Official Databento Python SDK (`databento==0.91.0`, `Apache-2.0`) | `OPRA.PILLAR` consolidated `tcbbo`/`cmbp-1`/`definition` pre-wall ingestion in `tier0-quant` per `ADR-0007` |
+| **P4** | [databento/databento-python](https://github.com/databento/databento-python) | Official Databento Python SDK (`databento==0.91.0`, `Apache-2.0`) | `OPRA.PILLAR` consolidated `tcbbo`/`cmbp-1`/`definition` pre-wall ingestion in `noesis` per `ADR-0007` |
 | **P5** | [SWE-bench/SWE-bench](https://github.com/SWE-bench/SWE-bench) | Real-world repository patch resolution benchmark | Automated repo-patch regression grading |
 | **P5** | [NVIDIA/garak](https://github.com/NVIDIA/garak) | LLM vulnerability & prompt-injection scanner | Adversarial red-team probing beyond `promptfoo` matrices |
 | **P5** | [firecracker-microvm/firecracker](https://github.com/firecracker-microvm/firecracker) | KVM lightweight microVM isolation | Noesis remote multi-tenant untrusted execution bursts |
@@ -179,9 +179,9 @@ Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nauti
 
 ??? info "Expand 10 Track-A Delegated Shelf Pins"
 
-    | Repository | Track-A Role (`tier0-quant`) |
+    | Repository | Track-A Role (`noesis`) |
     | :--- | :--- |
-    | [alpacahq/alpaca-py](https://github.com/alpacahq/alpaca-py) | Alpaca paper-only REST/WebSocket SDK (`tier0-quant`) |
+    | [alpacahq/alpaca-py](https://github.com/alpacahq/alpaca-py) | Alpaca paper-only REST/WebSocket SDK (`noesis`) |
     | [alpacahq/alpaca-mcp-server](https://github.com/alpacahq/alpaca-mcp-server) | Official Alpaca MCP bridge (paper endpoint only) |
     | [gmatrunich/nautilus-alpaca](https://github.com/gmatrunich/nautilus-alpaca) | `NautilusTrader` Alpaca adapter reference |
     | [dgunning/edgartools](https://github.com/dgunning/edgartools) | SEC EDGAR `accepted_ns <= as_of_ns` PIT filings parser |
@@ -239,7 +239,7 @@ Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nauti
     | **P3** | [ml4t/skills](https://github.com/ml4t/skills) | Upstream ML4T quantitative & memory skill pack |
     | **P3** | [tradermonty/claude-trading-skills](https://github.com/tradermonty/claude-trading-skills) | Upstream trading discipline & backtest-expert skill pack |
     | **P3** | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | Upstream security audit skill pack |
-    | **P6** | [openbq-org/finos-workspace](https://github.com/openbq-org/finos-workspace) | Official FINOS Workspace container workbench (`tier0-quant`) |
+    | **P6** | [openbq-org/finos-workspace](https://github.com/openbq-org/finos-workspace) | Official FINOS Workspace container workbench (`noesis`) |
     | **P6** | [optuna/optuna-dashboard](https://github.com/optuna/optuna-dashboard) | Companion web UI (`:8080`) paired with `optuna` |
     | **P7** | [aangelopoulos/conformal-time-series](https://github.com/aangelopoulos/conformal-time-series) | Adaptive conformal inference for sequential data |
     | **P5** | [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime) | Lightweight OS-level sandbox wrapper reference |
@@ -266,7 +266,7 @@ Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nauti
     | [mementum/backtrader](https://github.com/mementum/backtrader) | `nautilus_trader` |
     | [kernc/backtesting.py](https://github.com/kernc/backtesting.py) | `nautilus_trader` |
     | [quantopian/zipline](https://github.com/quantopian/zipline) | `nautilus_trader` |
-    | [ranaroussi/yfinance](https://github.com/ranaroussi/yfinance) | Pre-wall Parquet (`tier0-quant`) |
+    | [ranaroussi/yfinance](https://github.com/ranaroussi/yfinance) | Pre-wall Parquet (`noesis`) |
     | [freqtrade/freqtrade](https://github.com/freqtrade/freqtrade) | `nautilus_trader` |
     | [QuantConnect/Lean](https://github.com/QuantConnect/Lean) | `nautilus_trader` |
     | [edtechre/pybroker](https://github.com/edtechre/pybroker) | `nautilus_trader` |
@@ -315,7 +315,7 @@ Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nauti
     | [NoFxAiOS/nofx](https://github.com/NoFxAiOS/nofx) | Unsandboxed autonomous crypto/trading execution bot |
     | [TraderAlice/OpenAlice](https://github.com/TraderAlice/OpenAlice) | Live autonomous trading daemon violating fail-closed boundaries |
     | [NousResearch/hermes-agent-self-evolution](https://github.com/NousResearch/hermes-agent-self-evolution) | Unconstrained self-modifying host agent lacking ratchet/oracle boundaries |
-    | [marketcalls/openalgo](https://github.com/marketcalls/openalgo) | Standalone live broker router conflicting with `tier0-quant` & `MAC_BROKER_PORTS=0` |
+    | [marketcalls/openalgo](https://github.com/marketcalls/openalgo) | Standalone live broker router conflicting with `noesis` & `MAC_BROKER_PORTS=0` |
     | [treeverse/lakeFS](https://github.com/treeverse/lakeFS) | `BSL-1.1` non-OSI source-available license firewall exclusion |
     | [Arize-ai/phoenix](https://github.com/Arize-ai/phoenix) | `ELv2` non-OSI license firewall exclusion |
     | [NX-AI/tirex](https://github.com/NX-AI/tirex) | Custom non-OSI research license exclusion |

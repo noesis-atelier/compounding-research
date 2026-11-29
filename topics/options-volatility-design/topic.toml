@@ -10,7 +10,7 @@ tags = ["trading", "options-design", "ssvi-no-arbitrage", "higher-order-greeks",
 
 [governance]
 adr_refs = ["ADR-0003", "ADR-0006", "ADR-0007"]
-reference_repo = "tier0-quant"
+reference_repo = "noesis"
 single_active_broker_host = "Noesis"
 mac_broker_ports = 0
 pit_cutoff = "2026-10-15"

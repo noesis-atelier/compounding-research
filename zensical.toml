@@ -1,5 +1,5 @@
 [project]
-site_name = "sota-research-convergence — 7-Plane SOTA Research Convergence Portal"
+site_name = "Compounding Research — Tier-0 v2"
 site_description = "Self-hosted dual-machine 7-plane SOTA research convergence architecture across Trading Falsification, Architecture/ADRs, and General-Purpose Autonomous Research."
 docs_dir = "docs"
 site_dir = "site"
