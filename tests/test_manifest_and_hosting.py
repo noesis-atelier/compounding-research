@@ -1725,11 +1725,8 @@ def test_check_sh_final_banner_reports_exact_pytest_summary_counts(tmp_path: Pat
         text=True,
         check=False,
     )
-    assert desel_res.returncode == 0, desel_res.stderr
-    assert desel_res.stdout.strip() == (
-        "passed=385 skipped=3 deselected=1 "
-        "(385 passed, 3 skipped, 1 deselected, 1 warning in 65.20s (0:01:05))"
-    )
+    assert desel_res.returncode != 0, "Deselected pytest tests must fail closed"
+    assert "[ERROR] Unexpected deselected pytest tests: 1" in desel_res.stderr
 
     empty_log = tmp_path / "empty.log"
     empty_log.write_text("no summary line here\n", encoding="utf-8")

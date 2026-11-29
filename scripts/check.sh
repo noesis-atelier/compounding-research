@@ -159,6 +159,8 @@ def cnt(label):
     m = re.search(r"\b(\d+)\s+" + label + r"\b", summary)
     return int(m.group(1)) if m else 0
 p, sk, de = cnt("passed"), cnt("skipped"), cnt("deselected")
+if de != 0:
+    sys.exit(f"[ERROR] Unexpected deselected pytest tests: {de}")
 print(f"passed={p} skipped={sk} deselected={de} ({summary})")
 ' "$PYTEST_LOG")" || {
   echo "[ERROR] Failed to extract pytest summary counts from $PYTEST_LOG" >&2
