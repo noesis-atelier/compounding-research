@@ -1,6 +1,6 @@
 {
   "adrs": {
-    "count": 8,
+    "count": 9,
     "files": [
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md",
       "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md",
@@ -9,7 +9,8 @@
       "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md",
       "ADR-0006-trading-research-incentives-and-proper-scoring.md",
       "ADR-0007-options-design-volatility-surface-and-greeks.md",
-      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md"
+      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md",
+      "ADR-0009-shared-lab-runner-and-cross-org-security-gate.md"
     ],
     "sha256": {
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "6280c501fc7ff497792fc4e421872f268235701c42e034dc13bac0a58954d93b",
@@ -19,7 +20,8 @@
       "ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md": "1a95757417d45d0ee3c94ef5faff3d26e40cea0027ce6731ce688a05e458ca9a",
       "ADR-0006-trading-research-incentives-and-proper-scoring.md": "a05520c48b50c2ce60b0fe8f71e4d49a7d6f13ec9c1e31a9f6e1e19bbe863523",
       "ADR-0007-options-design-volatility-surface-and-greeks.md": "2d3b8acc91abec941837b4a2c857c10e86886bce905e9c65f46f4b8faef6ba7b",
-      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "edd33a56567f2b0dd2209be04960ac879c92d17408d4f76b24e3df265a6c3a4c"
+      "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "edd33a56567f2b0dd2209be04960ac879c92d17408d4f76b24e3df265a6c3a4c",
+      "ADR-0009-shared-lab-runner-and-cross-org-security-gate.md": "e113b5307b467fe890f5f77088b74273ffd6a7848311119a1f4e776734733169"
     }
   },
   "budget": {
@@ -164,7 +166,7 @@
     "gemini_md": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
-    "pyproject_toml": "29568bb8ff752856c34390f7f632f962fb098281202c0cabaab97a18c34ded83",
+    "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
     "src_sha256": "c8513cd934088c9bc095e64e3b99fcb4baaf2ea6eb1371623ea9017914966b1b",
     "templates_sha256": "5551962cb180d2a880cd477522c2e8438d48126698620f9e1abebc9df7b9c641",
     "upstream_map_toml": "49e1fb07033e5f212f9fd1dc41d4b4448f7fd12e13e14523e7dcf0f39c666589",
@@ -172,7 +174,7 @@
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "dc37a7a340f11c988a097896b593db2d9cceff8bc0f7920ffadc24fdd7d726d9",
+  "manifest_sha256": "95cbf29902aaf042bcb084030c232978e648e84794198ec1c98d7df1da57e507",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

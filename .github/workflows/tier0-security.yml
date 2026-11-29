@@ -1,0 +1,24 @@
+name: Tier-0 Cross-Org Security Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tier0-security-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  security-gate:
+    name: Shared Tier-0 Security & Supply-Chain Gate
+    permissions:
+      contents: read
+    uses: noesis-atelier/.github/.github/workflows/_tier0-security-gate.yml@f5e09ab77dd67173f4f2ea8ef534543fc667c7ad # main
+    with:
+      zizmor-version: "1.33.1"
+      trivy-version: "v0.76.2"

@@ -189,7 +189,7 @@ if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
   echo "[ERROR] git HEAD is missing or unreadable; refusing to skip gitleaks git" >&2
   exit 1
 fi
-EXPECTED_COMMITS="$(git rev-list --count HEAD)"
+EXPECTED_COMMITS="$(git rev-list --count --no-merges HEAD)"
 if ! [[ "$EXPECTED_COMMITS" =~ ^[1-9][0-9]*$ ]]; then
   echo "[ERROR] Expected >= 1 git commit for gitleaks git, got '${EXPECTED_COMMITS}'" >&2
   exit 1
