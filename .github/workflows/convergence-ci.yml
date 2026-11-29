@@ -35,41 +35,46 @@ jobs:
       - name: Install system tools (shellcheck, gitleaks, zizmor, trivy, syft, osv-scanner)
         run: |
           set -euo pipefail
+          TOOLS_TMP="$(mktemp -d)"
+          trap 'rm -rf "$TOOLS_TMP"' EXIT
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends shellcheck
-          curl -fsSL -o /tmp/gitleaks.tar.gz \
+          curl -fsSL -o "$TOOLS_TMP/gitleaks.tar.gz" \
             https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          sudo tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
-          curl -fsSL -o /tmp/zizmor.tar.gz \
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $TOOLS_TMP/gitleaks.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$TOOLS_TMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+          curl -fsSL -o "$TOOLS_TMP/zizmor.tar.gz" \
             https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
-          echo "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43  /tmp/zizmor.tar.gz" | sha256sum -c -
-          mkdir -p /tmp/zizmor-bin
-          tar -xzf /tmp/zizmor.tar.gz -C /tmp/zizmor-bin
-          ZIZMOR_BIN="$(find /tmp/zizmor-bin -type f -name zizmor | head -n 1)"
+          echo "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43  $TOOLS_TMP/zizmor.tar.gz" | sha256sum -c -
+          mkdir -p "$TOOLS_TMP/zizmor-bin"
+          tar -xzf "$TOOLS_TMP/zizmor.tar.gz" -C "$TOOLS_TMP/zizmor-bin"
+          ZIZMOR_BIN="$(find "$TOOLS_TMP/zizmor-bin" -type f -name zizmor | head -n 1)"
           sudo install -m 0755 "$ZIZMOR_BIN" /usr/local/bin/zizmor
-          curl -fsSL -o /tmp/trivy.tar.gz \
+          curl -fsSL -o "$TOOLS_TMP/trivy.tar.gz" \
             https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
-          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  /tmp/trivy.tar.gz" | sha256sum -c -
-          sudo tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy
-          curl -fsSL -o /tmp/syft.tar.gz \
+          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $TOOLS_TMP/trivy.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$TOOLS_TMP/trivy.tar.gz" -C /usr/local/bin trivy
+          curl -fsSL -o "$TOOLS_TMP/syft.tar.gz" \
             https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
-          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  /tmp/syft.tar.gz" | sha256sum -c -
-          sudo tar -xzf /tmp/syft.tar.gz -C /usr/local/bin syft
-          curl -fsSL -o /tmp/osv-scanner \
+          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  $TOOLS_TMP/syft.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$TOOLS_TMP/syft.tar.gz" -C /usr/local/bin syft
+          curl -fsSL -o "$TOOLS_TMP/osv-scanner" \
             https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
-          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  /tmp/osv-scanner" | sha256sum -c -
-          sudo install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $TOOLS_TMP/osv-scanner" | sha256sum -c -
+          sudo install -m 0755 "$TOOLS_TMP/osv-scanner" /usr/local/bin/osv-scanner
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
       - name: Sync Python 3.13 environment
-        run: uv sync --frozen --python 3.13
+        run: uv sync --locked --python 3.13
       - name: Validate Docker Compose config (default & parameterized)
         run: |
+          set -euo pipefail
           docker compose -f docker/compose.convergence.yml config --quiet
           CONVERGENCE_MLFLOW_PORT=5150 CONVERGENCE_INSPECT_PORT=7675 \
             docker compose -f docker/compose.convergence.yml config --quiet
       - name: Run full verification gate
+        env:
+          MAC_BROKER_PORTS: "0"
         run: bash scripts/check.sh

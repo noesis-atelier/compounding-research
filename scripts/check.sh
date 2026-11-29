@@ -5,7 +5,11 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
 TMP_DIR=""
-for _tmp_base in "${TMPDIR:-}" /tmp /var/tmp; do
+DARWIN_TMP_DIR=""
+if command -v getconf >/dev/null 2>&1; then
+  DARWIN_TMP_DIR="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"
+fi
+for _tmp_base in "${TMPDIR:-}" "${DARWIN_TMP_DIR:-}" /tmp /var/tmp; do
   [ -n "$_tmp_base" ] || continue
   _tmp_base="${_tmp_base%/}"
   [ -d "$_tmp_base" ] || continue
@@ -14,7 +18,7 @@ for _tmp_base in "${TMPDIR:-}" /tmp /var/tmp; do
   fi
 done
 if [ -z "$TMP_DIR" ] || [ ! -d "$TMP_DIR" ]; then
-  echo "[ERROR] No writable temporary directory available (checked TMPDIR=${TMPDIR:-<unset>}, /tmp, /var/tmp)" >&2
+  echo "[ERROR] No writable temporary directory available (checked TMPDIR=${TMPDIR:-<unset>}, DARWIN_USER_TEMP_DIR=${DARWIN_TMP_DIR:-<unset>}, /tmp, /var/tmp)" >&2
   exit 1
 fi
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -163,7 +167,7 @@ fi
 
 echo "=== 10. GitHub Actions security audit (zizmor) ==="
 if command -v zizmor >/dev/null 2>&1; then
-  zizmor --offline .github/workflows/
+  zizmor --strict-collection --offline .github/workflows/
 else
   echo "[ERROR] zizmor binary missing from PATH" >&2
   exit 1
@@ -201,13 +205,17 @@ if ! command -v osv-scanner >/dev/null 2>&1; then
   exit 1
 fi
 syft file:uv.lock -o "cyclonedx-json=$TMP_DIR/sbom.cdx.json" >/dev/null
+if [ ! -s "$TMP_DIR/sbom.cdx.json" ]; then
+  echo "[ERROR] syft produced an empty or missing CycloneDX SBOM" >&2
+  exit 1
+fi
 OSV_RC=0
 osv-scanner scan source --format json -L "$TMP_DIR/sbom.cdx.json" >"$TMP_DIR/osv.json" || OSV_RC=$?
 if [ "$OSV_RC" -gt 1 ]; then
   echo "[ERROR] osv-scanner runtime failure (rc=$OSV_RC)" >&2
   exit "$OSV_RC"
 fi
-"${UV_RUN[@]}" python - "$TMP_DIR/osv.json" <<'PY'
+"${UV_RUN[@]}" python - "$TMP_DIR/osv.json" "$OSV_RC" <<'PY'
 import json
 import math
 import sys
@@ -216,23 +224,75 @@ import sys
 # Format: {(pkg_name, pkg_version, vuln_id): "justification"}
 DOCUMENTED_UNFIXED_UNKNOWN: dict[tuple[str, str, str], str] = {}
 
-with open(sys.argv[1], encoding="utf-8") as fh:
-    data = json.load(fh)
+try:
+    osv_rc = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+except ValueError as exc:
+    print(f"[OSV FAIL] Invalid osv-scanner exit code argument: {sys.argv[2]!r}", file=sys.stderr)
+    raise SystemExit(1) from exc
+if osv_rc not in (0, 1):
+    print(f"[OSV FAIL] Unexpected osv-scanner exit code: {osv_rc}", file=sys.stderr)
+    raise SystemExit(1)
 
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+except (OSError, json.JSONDecodeError) as exc:
+    print(f"[OSV FAIL] Malformed or unreadable OSV JSON report: {exc}", file=sys.stderr)
+    raise SystemExit(1) from exc
+
+if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+    print(
+        "[OSV FAIL] Malformed OSV JSON report: expected top-level object with list 'results'",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+results = data["results"]
 blocking: list[str] = []
 unfixed_med_low: list[str] = []
 seen: set[tuple[str, str, str]] = set()
-for res in data.get("results", []):
-    for pkg in res.get("packages", []):
-        p = pkg.get("package", {})
+pkg_count = 0
+for res in results:
+    if not isinstance(res, dict) or not isinstance(res.get("packages"), list):
+        print(
+            "[OSV FAIL] Malformed OSV result entry: expected object with list 'packages'",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    for pkg in res["packages"]:
+        if (
+            not isinstance(pkg, dict)
+            or not isinstance(pkg.get("package"), dict)
+            or not isinstance(pkg.get("vulnerabilities"), list)
+        ):
+            print(
+                "[OSV FAIL] Malformed OSV package entry: expected dict 'package' and list 'vulnerabilities'",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        pkg_count += 1
+        p = pkg["package"]
         name, ver = str(p.get("name", "?")), str(p.get("version", "?"))
         groups = pkg.get("groups", [])
+        if not isinstance(groups, list):
+            print(
+                f"[OSV FAIL] Malformed OSV groups list for {name}=={ver}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
         sev_map = {
             vid: g.get("max_severity", "")
             for g in groups
+            if isinstance(g, dict)
             for vid in g.get("ids", [])
         }
-        for vuln in pkg.get("vulnerabilities", []):
+        for vuln in pkg["vulnerabilities"]:
+            if not isinstance(vuln, dict):
+                print(
+                    f"[OSV FAIL] Malformed OSV vulnerability entry for {name}=={ver}",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
             vid = str(vuln.get("id", "?"))
             key = (name, ver, vid)
             if key in seen:
@@ -271,6 +331,14 @@ for res in data.get("results", []):
                 blocking.append(f"HIGH_OR_CRITICAL: {line}")
             else:
                 unfixed_med_low.append(line)
+if osv_rc == 1 and (not results or pkg_count == 0 or not seen):
+    print(
+        f"[OSV FAIL] osv-scanner exited 1 with empty/missing vulnerability results "
+        f"(results={len(results)}, packages={pkg_count}, vulnerabilities={len(seen)}); "
+        "failing closed",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 if blocking:
     print(
         f"[OSV FAIL] {len(blocking)} blocking (fixable, High/Critical, or UNKNOWN severity) "

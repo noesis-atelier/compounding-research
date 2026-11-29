@@ -5,7 +5,7 @@
 - **Extends:** [ADR-0001](ADR-0001-seven-plane-sota-research-convergence-architecture.md), [ADR-0004](ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md), [ADR-0005](ADR-0005-multi-model-orca-lanes-coexistence-and-supply-chain-gates.md)
 - **Scope:** Plane `P3` (`World Model, Literature Grounding & Dual Memory`), `lane-1-literature-memory`, multi-runtime agent memory boundaries
 
-## Context
+## Context and Problem Statement
 
 Multi-model autonomous research spans distinct host agent runtimes (`Antigravity`, `Codex CLI`, `Claude Code`, `Gemini CLI`, `OpenCode`) across two machines (portable Mac M5 Max and stationary Linux/Noesis RTX 4090). Without a clear convergence contract for Plane `P3`, teams fall into two failure modes: building brittle custom RAG/vector wrappers that duplicate upstream search engines, or leaking vendor-private memory files across repositories and secrets boundaries.
 
@@ -15,7 +15,7 @@ Multi-model autonomous research spans distinct host agent runtimes (`Antigravity
 - **Option 2 (Rejected):** Premature deployment of always-on distributed vector or temporal graph servers before empirical saturation — adds operational overhead without measured threshold exhaustion.
 - **Option 3 (Chosen):** Zero-wrapper active `P3` spine (`XERJ v1.0.0-rc.105` + `codebase-memory-mcp 0.12.1` + dual local Ollama embedders `4096d`/`768d` + strict native Codex/Claude/AGY boundaries) with explicit `Apache-2.0` earned-trigger `WATCH` thresholds (`graphiti-core`, `letta`, `mem0ai`, `lancedb`, `qdrant-client`).
 
-## Decision
+## Decision Outcome
 
 Standardize Plane `P3` on an active **zero-wrapper dual memory + hybrid neural RAG + AST code-graph spine**, preserve strict native runtime boundaries, and gate heavier graph/vector backends behind explicit empirical `WATCH` triggers:
 
@@ -48,7 +48,7 @@ Standardize Plane `P3` on an active **zero-wrapper dual memory + hybrid neural R
 4. **Banned Overlaps:**
    - `bespoke-rag-store`, `bespoke-code-graph`, `custom-mcp-wrapper`, `thedotmack/claude-mem`, `MinishLab/semble`, and ungrounded citation synthesis remain permanently prohibited under `upstream-map.toml` `P3.rejected_overlaps`.
 
-## Consequences
+### Consequences
 
 - **Positive:** Unifies `XERJ v1.0.0-rc.105` (`384d` + `/_memory/{ns}`), `codebase-memory-mcp 0.12.1`, dual local Ollama embedders (`4096d`/`768d`), and native Codex/Claude/AGY memory into one coherent `P3` boundary with zero custom RAG wrappers and `+0` `src/sota_convergence/` LOC.
 - **Safeguards:** Prevents vector-database sprawl while preserving verified `Apache-2.0` upgrade paths (`graphiti-core==0.32.1`, `letta==0.34.12`, `mem0ai==2.2.1`, `lancedb==0.41.0`, `qdrant-client==1.20.0`) and strict secret/internal-store boundaries.

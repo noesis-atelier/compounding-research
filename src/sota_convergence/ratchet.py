@@ -91,13 +91,13 @@ class DualMemoryLedger:
 
     def __init__(self, memory_dir: Path) -> None:
         self.memory_dir = memory_dir
-        self.memory_dir.mkdir(parents=True, exist_ok=True)
 
     def path_for(self, kind: sc.MemoryKind) -> Path:
         name = "ideation.jsonl" if kind == sc.MemoryKind.IDEATION else "experimentation.jsonl"
         return self.memory_dir / name
 
     def append(self, record: sc.MemoryRecord) -> Path:
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
         target = self.path_for(record.kind)
         with target.open("a", encoding="utf-8") as handle:
             handle.write(record.model_dump_json() + "\n")

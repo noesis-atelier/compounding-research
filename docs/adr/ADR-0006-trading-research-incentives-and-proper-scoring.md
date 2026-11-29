@@ -5,13 +5,27 @@
 - **Extends:** [ADR-0003](ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md), [ADR-0004](ADR-0004-dual-persistent-memory-honest-trial-ledgers-and-fail-closed-verification.md)
 - **Scope:** Track A (`TRADING`), `lane-3-trading-falsification`, `P6`/`P7` falsification governance (execution & storage strictly delegated to `tier0-quant` / `Noesis`)
 
-## Context
+## Context and Problem Statement
 
 Autonomous quantitative search loops (`SkyDiscover`, `ShinkaEvolve`, `Optuna`, `DSPy`/`GEPA`) systematically exploit poorly specified reward surfaces: silently deleting failed experiments to artificially deflate multiple-testing penalties, tuning thresholds or label horizons on in-sample return spikes, optimizing raw Sharpe ratios that mask tail-risk or calm-regime carry, or mutating cost assumptions and evaluation harnesses to manufacture spurious improvements.
 
 While `tier0-quant` already enforces the core 6-gate pre-wall equity spine (`<= 2026-10-15` causal PIT lake, `NautilusTrader v2` + Rust `hftbacktest` `1x`/`2x` cost parity, `skfolio` `CombinatorialPurgedCV` with `MIN_CPCV_SAMPLES = 16`, `ml4t-diagnostic` `DSR`/`PBO`/`MinTRL`, `arch` Hansen `SPA`, `statsmodels` Newey-West HAC, and immutable Z3-verified `Decimal` risk invariants), `sota-research-convergence` must codify the missing **research-incentive, anti-reward-hacking, and strictly proper probabilistic scoring contracts** without adding Python LOC to `src/sota_convergence/` or duplicating execution code.
 
-## Decision
+## Considered Options
+
+- **Option 1 (Rejected):** Raw Sharpe-only optimization with mutable/prunable run histories or bespoke reward wrappers — enables trial laundering, tail-risk hiding, and calm-regime carry overfitting.
+- **Option 2 (Rejected):** Duplicating backtest/scoring code inside `src/sota_convergence/` — breaches the `+0` LOC budget and `tier0-quant` delegation boundary.
+- **Option 3 (Chosen):** Pre-registered SHA-256 commitments, immutable oracle flags, monotonic `MLflow 3` trial count `N`, Triple-Barrier/Meta-Labeling, strictly proper `scoringrules==0.12.0` (`CRPS`/`Brier`/`Log`/`Energy`), ALFRED stress regimes (`VIXCLS >= 30`, `BAMLH0A0HYM2 >= 6`), and `experimentation.jsonl` anti-crowding checks delegated to `tier0-quant` / `Noesis`.
+
+| Component | Decision | Upstream / Provenance | License |
+| :--- | :--- | :--- | :--- |
+| Multiple-testing & CV oracle | Active (`P7`) | `ml4t-diagnostic`, `skfolio`, `arch`, `statsmodels` | `MIT`, `BSD-3-Clause`, `NCSA` |
+| Trial & pre-registration ledger | Active (`P6`) | `MLflow 3`, `Dagster`, `DualMemoryLedger` + `XERJ :9200` | `Apache-2.0` |
+| Strictly proper scoring rules | Frontier Watch (`P7` / `lane-3`) | `frazane/scoringrules` (`scoringrules==0.12.0`) | `Apache-2.0` |
+| Regime break & PIT macro stress | Frontier Watch (`P7`) + `tier0-quant` | `NorskRegnesentral/skchange`, `ruptures`, ALFRED (`VIXCLS`, `BAMLH0A0HYM2`) | `BSD-3-Clause` / `BSD-2-Clause` |
+| Custom Sharpe-only reward wrappers | Rejected | Violates anti-reward-hacking & zero-overlap charter | — |
+
+## Decision Outcome
 
 Mandate seven interlocked anti-reward-hacking and incentive-alignment controls for all Track A (`TRADING`) research studies (governed declaratively under `topics/trading-research-incentives/` and executed/stored exclusively inside `tier0-quant` / `Noesis`):
 
@@ -45,21 +59,7 @@ Mandate seven interlocked anti-reward-hacking and incentive-alignment controls f
    - Every `REVERT` records its normalized failure fingerprint, failed gates, and correlation cluster in `artifacts/memory/experimentation.jsonl` (indexed in `XERJ :9200` under `--prefix convergence`). Repeated dead-end fingerprints (`DualMemoryLedger.has_prior_failure_fingerprint`) or excessive pairwise return correlation against archived rejected clusters fail `novelty_anti_crowding_memory_check` before spending full backtest compute.
    - All simulation, storage, and paper-farm execution remain strictly delegated to `tier0-quant` / `Noesis` (`MAC_BROKER_PORTS=0` on portable Mac; live real-money broker ports hard-refused).
 
-## Considered Options
-
-- **Option 1 (Rejected):** Raw Sharpe-only optimization with mutable/prunable run histories or bespoke reward wrappers — enables trial laundering, tail-risk hiding, and calm-regime carry overfitting.
-- **Option 2 (Rejected):** Duplicating backtest/scoring code inside `src/sota_convergence/` — breaches the `+0` LOC budget and `tier0-quant` delegation boundary.
-- **Option 3 (Chosen):** Pre-registered SHA-256 commitments, immutable oracle flags, monotonic `MLflow 3` trial count `N`, Triple-Barrier/Meta-Labeling, strictly proper `scoringrules==0.12.0` (`CRPS`/`Brier`/`Log`/`Energy`), ALFRED stress regimes (`VIXCLS >= 30`, `BAMLH0A0HYM2 >= 6`), and `experimentation.jsonl` anti-crowding checks delegated to `tier0-quant` / `Noesis`.
-
-| Component | Decision | Upstream / Provenance | License |
-| :--- | :--- | :--- | :--- |
-| Multiple-testing & CV oracle | Active (`P7`) | `ml4t-diagnostic`, `skfolio`, `arch`, `statsmodels` | `MIT`, `BSD-3-Clause`, `NCSA` |
-| Trial & pre-registration ledger | Active (`P6`) | `MLflow 3`, `Dagster`, `DualMemoryLedger` + `XERJ :9200` | `Apache-2.0` |
-| Strictly proper scoring rules | Frontier Watch (`P7` / `lane-3`) | `frazane/scoringrules` (`scoringrules==0.12.0`) | `Apache-2.0` |
-| Regime break & PIT macro stress | Frontier Watch (`P7`) + `tier0-quant` | `NorskRegnesentral/skchange`, `ruptures`, ALFRED (`VIXCLS`, `BAMLH0A0HYM2`) | `BSD-3-Clause` / `BSD-2-Clause` |
-| Custom Sharpe-only reward wrappers | Rejected | Violates anti-reward-hacking & zero-overlap charter | — |
-
-## Consequences
+### Consequences
 
 - **Positive:** Closes the incentive-hacking gap between automated evolutionary search and `tier0-quant`'s 6-gate equity spine while maintaining `+0` Python LOC in `src/sota_convergence/` (`1,197 / 1,200`) and keeping `ACTIVE_WINNER == 52` intact.
 - **Safeguards:** Pre-registered SHA-256 hashes, immutable oracle flags, monotonic trial `N`, strictly proper `CRPS`/`Brier` calibration, regime stress slices (`VIXCLS >= 30`, `BAMLH0A0HYM2 >= 6`), and `experimentation.jsonl` anti-crowding checks fail closed on any missing evidence.

@@ -4,7 +4,7 @@
 - **Date:** 2026-11-22
 - **Scope:** Core convergence architecture (`P1`–`P7`)
 
-## Context
+## Context and Problem Statement
 
 By late 2026, monolithic "AI Scientist" scripts and chat-driven multi-agent loops have repeatedly failed on three fronts: high sample inefficiency on expensive evaluators, context-window drift / repeat dead-end exploration, and reward-hacking when search agents share host permissions with evaluators.
 
@@ -14,7 +14,7 @@ By late 2026, monolithic "AI Scientist" scripts and chat-driven multi-agent loop
 - **Option 2 (Rejected):** Commercial or overlapping SaaS ML/eval suites (`wandb`, `deepeval`, `mlfinlab`, custom web UIs) — creates tool overlap bloat and proprietary lock-in.
 - **Option 3 (Chosen):** Strictly decoupled **7-Plane Convergence Architecture** (`P1`–`P7`) assigning `52/52` disjoint OSI-allowlisted upstream winners in `upstream-map.toml`.
 
-## Decision
+## Decision Outcome
 
 Adopt a strictly decoupled **7-Plane Convergence Architecture** codified in `upstream-map.toml` (`52/52` active disjoint winners):
 
@@ -28,7 +28,7 @@ Adopt a strictly decoupled **7-Plane Convergence Architecture** codified in `ups
 
 Each winner is assigned disjointly to one plane; overlapping tools (`wandb`, `mlfinlab`, `crewai`, `deepeval`, `rdagent`, `streamlit`, custom web UIs) are explicitly placed in `rejected_overlaps`.
 
-## Consequences
+### Consequences
 
 - **Positive:** Every plane can be upgraded independently without coupling search algorithms to verification oracles.
 - **Safeguards:** `scripts/convergence_audit.py` and `sota_convergence.manifest.verify_convergence_manifest` fail closed on duplicate winners or rejected imports.

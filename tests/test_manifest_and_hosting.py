@@ -1422,10 +1422,172 @@ def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
         "0 commits? scanned|exit status 128",
         "SCANNED_COMMITS",
         "UNKNOWN_SEVERITY",
+        "DARWIN_USER_TEMP_DIR",
+        "zizmor --strict-collection --offline .github/workflows/",
+        '"$TMP_DIR/osv.json" "$OSV_RC"',
     ):
         assert required in text, (
             f"scripts/check.sh missing required RO/fail-closed token: {required}"
         )
+
+
+def test_wave8_gate13_osv_classifier_fails_closed_on_empty_or_malformed_results(
+    tmp_path: Path,
+) -> None:
+    check_text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
+    m = re.search(r"<<'PY'\n(.*?)\nPY\n", check_text, flags=re.DOTALL)
+    assert m is not None, "Embedded OSV Python classifier not found in scripts/check.sh"
+    classifier_py = tmp_path / "osv_classifier.py"
+    classifier_py.write_text(m.group(1), encoding="utf-8")
+
+    def _invoke(name: str, raw_text: str, osv_rc: str) -> subprocess.CompletedProcess[str]:
+        osv_json = tmp_path / f"{name}.json"
+        osv_json.write_text(raw_text, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(classifier_py), str(osv_json), osv_rc],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # rc=1 with empty results/packages/vulns or malformed JSON MUST fail closed
+    fail_cases = (
+        ("rc1_empty_results", json.dumps({"results": []}), "1"),
+        ("rc1_empty_packages", json.dumps({"results": [{"packages": []}]}), "1"),
+        (
+            "rc1_empty_vulns",
+            json.dumps(
+                {
+                    "results": [
+                        {
+                            "packages": [
+                                {
+                                    "package": {"name": "demo", "version": "1.0.0"},
+                                    "vulnerabilities": [],
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ),
+            "1",
+        ),
+        ("rc1_missing_results", json.dumps({}), "1"),
+        ("rc0_missing_results", json.dumps({}), "0"),
+        ("rc1_null_results", json.dumps({"results": None}), "1"),
+        ("rc1_missing_packages", json.dumps({"results": [{}]}), "1"),
+        ("rc1_bad_json", "{not valid json", "1"),
+        ("rc2_unexpected_rc", json.dumps({"results": []}), "2"),
+    )
+    for case_name, raw_text, osv_rc in fail_cases:
+        res = _invoke(case_name, raw_text, osv_rc)
+        assert res.returncode == 1, f"{case_name} unexpectedly passed: {res.stdout}"
+        assert "[OSV FAIL]" in res.stderr, f"{case_name} missing [OSV FAIL]: {res.stderr}"
+
+    # rc=0 with well-formed empty results list passes cleanly
+    clean_res = _invoke("rc0_clean", json.dumps({"results": []}), "0")
+    assert clean_res.returncode == 0, clean_res.stderr
+    assert "[OSV OK]" in clean_res.stdout
+
+
+def test_wave8_recursive_src_loc_and_exact_madr4_heading_validation(tmp_path: Path) -> None:
+    from sota_convergence.manifest import count_src_lines
+
+    # 1. Nested src/sota_convergence/**/*.py is counted, hashed, audited, and enforces caps
+    nested_root = _copy_audit_workspace(tmp_path / "nested_src")
+    sub_dir = nested_root / "src" / "sota_convergence" / "subpkg"
+    sub_dir.mkdir(parents=True)
+    nested_file = sub_dir / "hidden.py"
+    nested_file.write_text("\n".join(f"x_{i} = {i}" for i in range(10)) + "\n", encoding="utf-8")
+    pycache_dir = sub_dir / "__pycache__"
+    pycache_dir.mkdir()
+    (pycache_dir / "ignored.py").write_text("ignored = 1\n", encoding="utf-8")
+
+    counts = count_src_lines(nested_root / "src" / "sota_convergence")
+    assert counts["subpkg/hidden.py"] == 10
+    assert "subpkg/__pycache__/ignored.py" not in counts
+    assert sum(counts.values()) == 1197 + 10
+
+    manifest_before = build_convergence_manifest(nested_root)
+    updated_src = "\n".join(f"x_{i} = {i + 1}" for i in range(10)) + "\n"
+    nested_file.write_text(updated_src, encoding="utf-8")
+    manifest_after = build_convergence_manifest(nested_root)
+    assert (
+        manifest_before["inputs_sha256"]["src_sha256"]
+        != manifest_after["inputs_sha256"]["src_sha256"]
+    )
+    audit_errs = run_audit(nested_root)
+    assert any("total LOC" in e for e in audit_errs), audit_errs
+    assert any("src/sota_convergence/subpkg/hidden.py" in e for e in audit_errs), audit_errs
+
+    # 2. Exact MADR 4.0 headings reject prose substrings, fenced/indented blocks, and wrong levels
+    adr_rel = Path("docs/adr/ADR-0001-seven-plane-sota-research-convergence-architecture.md")
+    mutations = (
+        (
+            "prose_substring",
+            "## Considered Options",
+            "See ## Considered Options in the notes below.",
+            "## Considered Options",
+        ),
+        (
+            "fenced_block",
+            "## Decision Outcome",
+            "```markdown\n## Decision Outcome\n```",
+            "## Decision Outcome",
+        ),
+        (
+            "indented_block",
+            "### Consequences",
+            "    ### Consequences",
+            "### Consequences",
+        ),
+        (
+            "abbreviated_context",
+            "## Context and Problem Statement",
+            "## Context",
+            "## Context and Problem Statement",
+        ),
+        (
+            "wrong_level_consequences",
+            "### Consequences",
+            "## Consequences",
+            "### Consequences",
+        ),
+    )
+    for label, old_heading, replacement, expected_missing in mutations:
+        mut_root = _copy_audit_workspace(tmp_path / f"adr_{label}")
+        adr_path = mut_root / adr_rel
+        orig_text = adr_path.read_text(encoding="utf-8")
+        assert old_heading in orig_text
+        adr_path.write_text(orig_text.replace(old_heading, replacement, 1), encoding="utf-8")
+        errs = run_audit(mut_root)
+        assert any("missing MADR 4.0 section(s)" in e and expected_missing in e for e in errs), (
+            f"{label} unexpectedly passed MADR 4.0 heading check: {errs}"
+        )
+
+
+def test_wave8_github_workflows_strict_hardening_and_parity() -> None:
+    ci_text = (REPO_ROOT / ".github" / "workflows" / "convergence-ci.yml").read_text(
+        encoding="utf-8"
+    )
+    docs_text = (REPO_ROOT / ".github" / "workflows" / "convergence-docs-pages.yml").read_text(
+        encoding="utf-8"
+    )
+    workflows = (
+        ("convergence-ci.yml", ci_text),
+        ("convergence-docs-pages.yml", docs_text),
+    )
+    for wf_name, text in workflows:
+        assert "permissions: {}" in text, wf_name
+        assert "persist-credentials: false" in text, wf_name
+        assert "uv sync --locked --python 3.13" in text, wf_name
+        for uses_match in re.findall(r"uses:\s*([^\s#]+)", text):
+            assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses_match), (
+                f"{wf_name} has non-40-char SHA pin: {uses_match}"
+            )
+    assert 'TOOLS_TMP="$(mktemp -d)"' in ci_text
+    assert 'MAC_BROKER_PORTS: "0"' in ci_text
+    assert "uv run --no-sync zensical build --clean --strict" in docs_text
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS sibling tier0-quant skip guard test")

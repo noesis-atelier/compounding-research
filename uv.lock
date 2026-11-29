@@ -243,6 +243,15 @@ wheels = [
 ]
 
 [[package]]
+name = "array-api-compat"
+version = "1.16.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/88/d7b0f89b1ad0f42ef94b8440fff87b7c0b69701b3c30a5b160fdbc850f25/array_api_compat-1.16.0.tar.gz", hash = "sha256:c8117cb4d6c7aacaec38c2705f72509e342c20b1a716a04cb5397a611f122d51", size = 134991, upload-time = "2026-10-25T18:37:17.582Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d0/09/cab56a48b7e83609831c96f36658f9e30421877875071f2413eb591cf756/array_api_compat-1.16.0-py3-none-any.whl", hash = "sha256:0464934d7d5f1e9b728b2e248da52400630b1fcb46b70073eab3c7ae084290aa", size = 81744, upload-time = "2026-10-25T18:37:15.934Z" },
+]
+
+[[package]]
 name = "ast-grep-cli"
 version = "0.51.3"
 source = { registry = "https://pypi.org/simple" }
@@ -3723,6 +3732,25 @@ wheels = [
 ]
 
 [[package]]
+name = "pyvolr"
+version = "0.1.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/15/6e/10367e3507d80b5335e6cace4744373946267dd99cb2b5d713bd8eb3bc8e/pyvolr-0.1.7.tar.gz", hash = "sha256:98f1e92db19c460700fa613a285fec53d7d5cd703682077b50bed173e6b8fb81", size = 92956, upload-time = "2026-07-05T11:21:30.911Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a4/61/63840e3ef94d576543e03390d2bfc72a14b7ad90b33f0fbc2eda0a8d3ce8/pyvolr-0.1.7-cp310-abi3-macosx_10_13_x86_64.whl", hash = "sha256:bdf0f82393c0c97a9114c58c8937681f2e1152a893a91277be915ce1cf4da2fb", size = 318098, upload-time = "2026-07-05T11:21:05.809Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/4d/7139eb5047cca46434cbac2e65a99978cc8b59ed47cee7c3c5bf815d24c1/pyvolr-0.1.7-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:249631344d4ea5d9880a5e2943acee482be33dd2341dc0b423f320739f2de9da", size = 295746, upload-time = "2026-07-05T11:21:07.594Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/6d/8ceda897fd6fe9f100701b31023806d7102246735c0334b30767193fb1d8/pyvolr-0.1.7-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:a5ebdd27b11e01304b8021c2c5119cfc5445d768599c7190745d117b7781ceab", size = 323356, upload-time = "2026-07-05T11:21:09.122Z" },
+    { url = "https://files.pythonhosted.org/packages/23/bc/6b99ba566bff6ef9a3a29bedb7726af86a4d3191964eded7cb2b62630998/pyvolr-0.1.7-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f3c27348e96a861c99490d15822eb87aa0ba7214181093c1f84bc23195b08e5e", size = 346434, upload-time = "2026-07-05T11:21:10.693Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/9f/3345845154454fdd9bc7e3432503acb606a588d07879c33dbed3b4667a3d/pyvolr-0.1.7-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:145bb90c3826442fd5ef86984d6e4e85d0425f34933e63c9aafb7b04e9bad9db", size = 389465, upload-time = "2026-07-05T11:21:12.271Z" },
+    { url = "https://files.pythonhosted.org/packages/48/32/82661953abfc61c8687ddad190eb704e5f8fe95e4d1876f6073cc8158651/pyvolr-0.1.7-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:9821ec7082bccafa9a5955d42538a5c8d9336380c9e9859334889b739bf4d348", size = 427976, upload-time = "2026-07-05T11:21:13.654Z" },
+    { url = "https://files.pythonhosted.org/packages/36/dc/6afb935d85346bcf1a3db52086a3b5be9ad4479992b90ad11324d34fb769/pyvolr-0.1.7-cp310-abi3-win32.whl", hash = "sha256:8fee15329313ebe4046a0c9b6b9db39f15b5c010083ea7cf8649554108e18fe3", size = 234453, upload-time = "2026-07-05T11:21:15.26Z" },
+    { url = "https://files.pythonhosted.org/packages/11/a1/eac321e1c4936125992460130712d2e3c8509d36c8d71bcf804a77c1c31e/pyvolr-0.1.7-cp310-abi3-win_amd64.whl", hash = "sha256:bb071679710f527956733062ff567606335ad360152a4f7794a9fd561b32059e", size = 242162, upload-time = "2026-07-05T11:21:16.679Z" },
+]
+
+[[package]]
 name = "pywin32"
 version = "312"
 source = { registry = "https://pypi.org/simple" }
@@ -3796,6 +3824,23 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/55/0982ba5565863e3fa4306891158cb509088a875e76a5eeb683744d8a1610/qdldl-0.1.9.post1-cp313-cp313t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1ddd5b43b760ffb4cc85ca1acfb0eb139bff78bcc7bd30cad4c55564074685d4", size = 1517878, upload-time = "2026-02-19T16:48:06.517Z" },
     { url = "https://files.pythonhosted.org/packages/79/bf/b75b0fee2ea07e0dd2c8824356cd78200ac429172fa24f12a2cf84f95bd8/qdldl-0.1.9.post1-cp313-cp313t-win_amd64.whl", hash = "sha256:0fba64949c3197c6691c8fe4c3fbcb4f95d6e85b314824ba75981efcdf06d98c", size = 113642, upload-time = "2026-02-19T16:48:07.858Z" },
     { url = "https://files.pythonhosted.org/packages/f8/ed/cc4bfa56f8d29a5ed7956c97ede9dfc4ec408f61e4b75ecd9e19232a64a8/qdldl-0.1.9.post1-cp313-cp313t-win_arm64.whl", hash = "sha256:31296314679c6ccfad8760704dbc9e25b5e49fd442f803638a2aaa1886724f7d", size = 104321, upload-time = "2026-02-19T16:48:08.79Z" },
+]
+
+[[package]]
+name = "quantlib"
+version = "1.44"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7b/73/f299bffacf56ee8f8094c78367403be777c666c9094b9d5a664f5765c4d6/quantlib-1.44-cp39-abi3-macosx_10_13_x86_64.whl", hash = "sha256:6b6e4a252172878d902279df81af1f94e48ac6dc1e184281f078223e5f985684", size = 16745441, upload-time = "2026-10-13T10:31:07.84Z" },
+    { url = "https://files.pythonhosted.org/packages/33/04/6af6b3f51b9666a4023a5854d622261e30a997afdc55410cf9004c0d1a74/quantlib-1.44-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:202a97b6363718d4dcb6b0e5727a9f6c309ddeafb1a1d02f3e1d30060f187da3", size = 15501946, upload-time = "2026-10-13T10:31:10.181Z" },
+    { url = "https://files.pythonhosted.org/packages/58/69/80f7e8b2e0eb5085884ff685fa46d1d005f91a8e011aa833b9d89129ac2a/quantlib-1.44-cp39-abi3-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:fb76eb6695fdc178d7da063274e11b40ee772c9da046827616348d26242fdd02", size = 19736920, upload-time = "2026-10-13T10:31:12.441Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/e5/a69b69d734aaf47087c1631ca5543a196e9b7f203fe61d67d505dcade91c/quantlib-1.44-cp39-abi3-manylinux_2_24_i686.manylinux_2_28_i686.whl", hash = "sha256:7c40f1650ba21627147baa19ead638b965e45fcb20c450015daf81ab1574fe93", size = 24775492, upload-time = "2026-10-13T10:31:15.279Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/da/453ecc1c2397b6a72d569485a182513d74fac9027122b2095117900ea204/quantlib-1.44-cp39-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:60394d8c7f39a9c84a96da509c099e5f84fee50bf6b660fcf9515703fa4abb9b", size = 21096302, upload-time = "2026-10-13T10:31:17.714Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/bf/98686608fadf8b18ac4eb4ab36527f1d1dcdfa3f4e474d45503af2b864ea/quantlib-1.44-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:42d8810102cf6523e49a0bdd7be7b08d6f045da3164f82ca000ffc01ecc6823c", size = 21363666, upload-time = "2026-10-13T10:31:20.516Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/90/913b8c2f9f3e0c15ca1862b9a88b28244b222d454d6b4668f7aea61deb8c/quantlib-1.44-cp39-abi3-musllinux_1_2_i686.whl", hash = "sha256:fdfdad6b48c57f7e5a72f5888f3eec8bd247a5bc740dc212a9674a2438497082", size = 26771653, upload-time = "2026-10-13T10:31:22.848Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/cb/0aeba76728c81fcf322bdd37b23d59053f240cc390c90dc66f0844e3e20d/quantlib-1.44-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:e076bf8f7d3460a949e2ba11b258757c612251cc87d26e39459363814ae10a10", size = 22579269, upload-time = "2026-10-13T10:31:25.27Z" },
+    { url = "https://files.pythonhosted.org/packages/34/27/94a72689f1b19ecbad5220234993169b5d2d91d8d38bce546fc997d4716d/quantlib-1.44-cp39-abi3-win32.whl", hash = "sha256:0b3f973aef47716bbeb98f4bda88c97218c4173253a297189676bbf36cda3de6", size = 12230182, upload-time = "2026-10-13T10:31:27.506Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/3b/6061b99c2d1b16a856caabf3f30818e074f32ebb52dd8ac8f91f7900c9ca/quantlib-1.44-cp39-abi3-win_amd64.whl", hash = "sha256:2d1d331ecb00ffe6d06c6bf73fad0114687fb1179354002b6bba37bc1657ea1c", size = 13291176, upload-time = "2026-10-13T10:31:30.008Z" },
 ]
 
 [[package]]
@@ -4054,6 +4099,20 @@ wheels = [
 ]
 
 [[package]]
+name = "scoringrules"
+version = "0.12.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "array-api-compat" },
+    { name = "numpy" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/06/55/856e2021374fa30c2a9cd3ae208c26c1a67bbd7a3da7f4dd71e8efc31b77/scoringrules-0.12.0.tar.gz", hash = "sha256:d18b7eae84030dc0932cb0c9b6eabcab12cc5fe1f2359bcdce3c983b1daf7639", size = 271794, upload-time = "2026-11-08T18:05:23.339Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/de/1f09d9f2de39a2c46a57b700bad49653c74263e1e07fdcee6da8bec18f7a/scoringrules-0.12.0-py3-none-any.whl", hash = "sha256:e5d149d01c2d7aaf9ae7ba4dae17695a59237069189e3541ac8088ddbf96c7cb", size = 116463, upload-time = "2026-11-08T18:05:21.748Z" },
+]
+
+[[package]]
 name = "seaborn"
 version = "0.13.2"
 source = { registry = "https://pypi.org/simple" }
@@ -4294,12 +4353,17 @@ literature = [
 mcp = [
     { name = "mcp" },
 ]
+options = [
+    { name = "pyvolr" },
+    { name = "quantlib" },
+]
 skills = [
     { name = "skillevaluator" },
 ]
 trading = [
     { name = "arch" },
     { name = "ml4t-diagnostic" },
+    { name = "scoringrules" },
     { name = "skfolio" },
     { name = "statsmodels" },
 ]
@@ -4340,7 +4404,10 @@ requires-dist = [
     { name = "prometheus-client", specifier = ">=0.21.0" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pydantic-monty", specifier = ">=1.6.0" },
+    { name = "pyvolr", marker = "extra == 'options'", specifier = ">=0.1.7" },
     { name = "pyyaml", specifier = ">=6.0.2" },
+    { name = "quantlib", marker = "extra == 'options'", specifier = ">=1.44" },
+    { name = "scoringrules", marker = "extra == 'trading'", specifier = ">=0.12.0" },
     { name = "shinka-evolve", marker = "extra == 'evolution'", specifier = ">=0.0.8" },
     { name = "skfolio", marker = "extra == 'trading'", specifier = ">=1.12.7" },
     { name = "skillevaluator", marker = "extra == 'skills'", specifier = ">=1.2.1" },
@@ -4349,7 +4416,7 @@ requires-dist = [
     { name = "z3-solver", marker = "extra == 'formal'", specifier = ">=5.4.0" },
     { name = "zensical", specifier = ">=0.1.4" },
 ]
-provides-extras = ["evolution", "literature", "harbor", "trading", "mcp", "formal", "causal", "skills"]
+provides-extras = ["evolution", "literature", "harbor", "trading", "options", "mcp", "formal", "causal", "skills"]
 
 [package.metadata.requires-dev]
 dev = [

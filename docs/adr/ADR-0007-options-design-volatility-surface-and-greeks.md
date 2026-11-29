@@ -5,7 +5,7 @@
 - **Extends:** [ADR-0003](ADR-0003-three-track-convergence-practice-trading-architecture-and-general-research.md), [ADR-0006](ADR-0006-trading-research-incentives-and-proper-scoring.md)
 - **Scope:** Track A (`TRADING`) Options Design, Implied Volatility Surfaces & Higher-Order Greeks (`P4`/`P7`, execution & storage delegated to `tier0-quant` / `Noesis`)
 
-## Context
+## Context and Problem Statement
 
 `tier0-quant` owns the production 6-gate equity falsification spine and keeps `QuantLib` and `databento-python` cold on Disk-Z `L11–L15` Tier C, yet currently has zero active options/volatility-surface specifications, zero static no-arbitrage surface validation gates, and zero higher-order Greek risk budgets. Naive options research frequently produces phantom alpha via mid-price multi-leg fill assumptions, calendar/butterfly arbitrage in interpolated IV grids, unhedged second-order cross-Greek convexity (`Vanna`, `Charm`, `Volga`), and ignored expiration pin or American early-assignment risk.
 
@@ -17,7 +17,7 @@ To converge options research cleanly without bloating `src/sota_convergence/` (`
 - **Option 2 (Rejected):** Duplicating options simulation engines and OPRA datasets inside `sota-research-convergence` — violates `+0` `src/sota_convergence/` LOC and `tier0-quant` ownership boundaries.
 - **Option 3 (Chosen):** Arbitrage-free `svi-py==1.2.0` SSVI/eSSVI + `QuantLib==1.44` + `pyvolr==0.1.7` + `databento==0.91.0` (`OPRA.PILLAR` `tcbbo`/`cmbp-1`/`definition`) delegated strictly to `tier0-quant` / `Noesis` with 1st+2nd-order Greek risk budgets and 2D spot-vol Margin/CVaR stress gates.
 
-## Decision
+## Decision Outcome
 
 Adopt a six-part **Arbitrage-Free Options Design & Greeks Convergence Contract** (paired with `topics/options-volatility-design/` and delegated strictly to `tier0-quant` / `Noesis` for simulation, data storage, and paper execution):
 
@@ -49,6 +49,11 @@ Adopt a six-part **Arbitrage-Free Options Design & Greeks Convergence Contract**
 6. **Governance & Isolation Boundaries:**
    - All options datasets remain strictly pre-wall (`<= 2026-10-15`), `MAC_BROKER_PORTS=0` holds unconditionally on Mac, and live real-money broker endpoints remain hard-refused; all Disk-Z Tier-C promotion and Noesis paper-farm deployment remain owned by `tier0-quant`.
 
+### Consequences
+
+- **Positive:** Establishes institutional arbitrage-free volatility surface, second-order Greek, and `tcbbo` microstructure standards while preserving `0` duplicated execution code and `1,197 / 1,200` `src/sota_convergence/` LOC.
+- **Safeguards:** Calendar monotonicity, Durrleman `g(k) >= 0`, `1x`/`2x` multi-leg `tcbbo` spread stress, 2D spot-vol Margin/CVaR grids, and pin/assignment gates prevent illusory options backtest returns from reaching `tier0-quant` paper deployment.
+
 ## Upstream Provenance & Rejection Matrix
 
 | Role | Package / Version | Upstream Slug | License | Status |
@@ -59,8 +64,3 @@ Adopt a six-part **Arbitrage-Free Options Design & Greeks Convergence Contract**
 | Dupire LV / Heston / FD American | `QuantLib==1.44` | `lballabio/QuantLib` | `BSD-3-Clause` | Frontier Watch (`P4` / `lane-3`) |
 | Fast Rust/Rayon BS/IV & Greeks | `pyvolr==0.1.7` | `yipjunkai/pyvolr` | `MIT OR Apache-2.0` | Frontier Watch (`P4` / `lane-3`) |
 | Abandoned Numba BS wrapper | `py-vollib-vectorized==0.1.1` | `marcdemers/py_vollib_vectorized` | `MIT` (abandoned `2021-02-28`) | **Explicitly Rejected** |
-
-## Consequences
-
-- **Positive:** Establishes institutional arbitrage-free volatility surface, second-order Greek, and `tcbbo` microstructure standards while preserving `0` duplicated execution code and `1,197 / 1,200` `src/sota_convergence/` LOC.
-- **Safeguards:** Calendar monotonicity, Durrleman `g(k) >= 0`, `1x`/`2x` multi-leg `tcbbo` spread stress, 2D spot-vol Margin/CVaR grids, and pin/assignment gates prevent illusory options backtest returns from reaching `tier0-quant` paper deployment.

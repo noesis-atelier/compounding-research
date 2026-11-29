@@ -4,7 +4,7 @@
 - **Date:** 2026-11-22
 - **Extends:** [ADR-0001](ADR-0001-seven-plane-sota-research-convergence-architecture.md)
 
-## Context
+## Context and Problem Statement
 
 Hosting a modern convergence stack requires real self-hosted infrastructure for experiment tracking, asset orchestration, interactive notebooks, ADR publishing, RAG memory, and telemetry—while protecting workstation security and ensuring portable laptops never open trading broker ports.
 
@@ -14,7 +14,7 @@ Hosting a modern convergence stack requires real self-hosted infrastructure for 
 - **Option 2 (Rejected):** Custom web portals built with `fastapi`/`streamlit`/`gradio` — violates `P6.rejected_overlaps` and bloats repository LOC with bespoke UI maintenance.
 - **Option 3 (Chosen):** Parity-checked **Dual-Machine Self-Hosted Topology** (`docker/compose.convergence.yml` loopback-only portals + air-gapped `evolution-sandbox` with `network_mode: "none"` and exact `../topics:/workspace/topics:ro` mount, paired with native Mac `scripts/convergence_host.sh` enforcing `MAC_BROKER_PORTS=0`).
 
-## Decision
+## Decision Outcome
 
 Provide **two parity-checked self-hosted topologies**:
 
@@ -24,7 +24,7 @@ Provide **two parity-checked self-hosted topologies**:
 2. **Native Mac Loopback Topology (`scripts/convergence_host.sh`):**
    - Hosts 7 native loopback portals (`zensical :8010`, `mlflow :5050`, `dagster :3000`, `optuna :8080`, `inspect :7575`, `marimo :2718`, `xerj :9200`) with thread-pool clamping and a fail-closed `MAC_BROKER_PORTS=0` check across broker TCP ports.
 
-## Consequences
+### Consequences
 
 - **Positive:** Identical workflow visibility across headless Linux servers and macOS Apple Silicon workstations with zero custom HTML/JS server code.
 - **Safeguards:** `verify_convergence_manifest` mechanically asserts loopback port bindings, `evolution-sandbox` air-gapping, and the `MAC_BROKER_PORTS=0` check.

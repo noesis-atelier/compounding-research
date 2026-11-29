@@ -38,8 +38,13 @@ harbor = [
 trading = [
     "arch>=9.0.0",
     "ml4t-diagnostic>=0.2.0",
+    "scoringrules>=0.12.0",
     "skfolio>=1.12.7",
     "statsmodels>=0.15.0",
+]
+options = [
+    "QuantLib>=1.44",
+    "pyvolr>=0.1.7",
 ]
 mcp = [
     "mcp>=2.3.0",

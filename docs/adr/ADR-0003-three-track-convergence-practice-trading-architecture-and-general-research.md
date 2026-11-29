@@ -4,7 +4,7 @@
 - **Date:** 2026-11-22
 - **Extends:** [ADR-0001](ADR-0001-seven-plane-sota-research-convergence-architecture.md)
 
-## Context
+## Context and Problem Statement
 
 Research convergence applies across quantitatively distinct domains: financial strategy falsification, software/repository architecture governance, and general-purpose scientific or systems research. Mixing trading execution inside a general convergence repo would bloat LOC caps and risk live-endpoint coupling.
 
@@ -14,7 +14,7 @@ Research convergence applies across quantitatively distinct domains: financial s
 - **Option 2 (Rejected):** Maintaining separate, disconnected verification harnesses per domain — fragments manifest sealing, telemetry, and fail-closed ratchet semantics.
 - **Option 3 (Chosen):** Three declarative typed `TrackContract` definitions (`TRADING` delegating execution to `tier0-quant`, `ARCHITECTURE_ADR`, and `GENERAL_RESEARCH`) sharing one ultra-lean governance spine in `sota_convergence.tracks.TRACK_REGISTRY`.
 
-## Decision
+## Decision Outcome
 
 Define three clean, typed `TrackContract` definitions inside `sota_convergence.tracks.TRACK_REGISTRY`:
 
@@ -22,6 +22,6 @@ Define three clean, typed `TrackContract` definitions inside `sota_convergence.t
 2. **`ARCHITECTURE_ADR`:** Enforces zero-overlap plane bijection, `src/sota_convergence/` `<= 1,200` total LOC (`<= 350` per module), bounded `1..12` sequential MADR 4.0 ADRs, deterministic SHA-256 manifest parity, and `ruff`/`ty`/`ast-grep`/`shellcheck`/`gitleaks`/`zensical`.
 3. **`GENERAL_RESEARCH`:** Pairs grounded literature verification (`PaperQA2`/`OpenScholar`), sample-efficient evolutionary search (`SkyDiscover`/`ShinkaEvolve` + `GEPA`), zero-trust `pydantic-monty` / container sandboxes, `Harbor` + `Inspect AI` grading, and `Marimo` workbenches.
 
-## Consequences
+### Consequences
 
 - **Positive:** One coherent operational spine serves all three domains while preserving strict domain boundaries and ultra-lean production LOC.

@@ -35,8 +35,12 @@ _REQ_GOV = (
 
 
 def count_src_lines(src_dir: Path) -> dict[str, int]:
-    """Count lines per module inside src/sota_convergence/."""
-    return {p.name: len(p.read_text("utf-8").splitlines()) for p in sorted(src_dir.glob("*.py"))}
+    """Count lines recursively per Python module inside src/sota_convergence/."""
+    return {
+        p.relative_to(src_dir).as_posix(): len(p.read_text("utf-8").splitlines())
+        for p in sorted(src_dir.rglob("*.py"))
+        if "__pycache__" not in p.parts
+    }
 
 
 def discover_adrs(adr_dir: Path) -> list[Path]:
@@ -99,15 +103,12 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
     src_dir = repo_root / "src" / "sota_convergence"
     upstream_map = tomllib.loads((repo_root / "upstream-map.toml").read_text("utf-8"))
     src_counts, adr_paths = count_src_lines(src_dir), discover_adrs(repo_root / "docs" / "adr")
-    compose_p, host_p = (
-        repo_root / "docker/compose.convergence.yml",
-        repo_root / "scripts/convergence_host.sh",
-    )
+    compose_p = repo_root / "docker/compose.convergence.yml"
+    host_p = repo_root / "scripts/convergence_host.sh"
     raw_doc = yaml.safe_load((repo_root / "convergence-lanes.yaml").read_text("utf-8"))
     lanes_list = (
         rl if isinstance(raw_doc, dict) and isinstance(rl := raw_doc.get("lanes"), list) else []
     )
-    tmpl_dir = repo_root / "templates"
     planes = {
         pid: {k: list(e.get(k, [])) for k in ("winners", "rejected_overlaps", "upgrade_triggers")}
         | {"name": e["name"]}
@@ -117,10 +118,9 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
     inputs["dockerfiles_sha256"] = _sha256_tree(
         repo_root, list((repo_root / "docker").glob("Dockerfile*"))
     )
-    inputs["templates_sha256"] = _sha256_tree(
-        repo_root, list(tmpl_dir.rglob("*")) if tmpl_dir.is_dir() else []
-    )
-    inputs["src_sha256"] = _sha256_tree(repo_root, list(src_dir.glob("*.py")))
+    inputs["templates_sha256"] = _sha256_tree(repo_root, list((repo_root / "templates").rglob("*")))
+    src_py = [p for p in src_dir.rglob("*.py") if "__pycache__" not in p.parts]
+    inputs["src_sha256"] = _sha256_tree(repo_root, src_py)
     payload: dict[str, Any] = {
         "schema_version": "1.1.0",
         "repo_name": "sota-research-convergence",

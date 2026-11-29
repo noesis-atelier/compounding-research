@@ -182,10 +182,12 @@ def _audit_files_matrix(
         base = repo_root / folder
         if not base.is_dir():
             continue
-        for py_file in sorted(base.glob("*.py")):
-            if folder in {"evals", "notebooks"} and py_file.name == "__init__.py":
+        for py_file in sorted(base.rglob("*.py")):
+            if "__pycache__" in py_file.parts or (
+                folder in {"evals", "notebooks"} and py_file.name == "__init__.py"
+            ):
                 continue
-            actual.add(f"{folder}/{py_file.name}")
+            actual.add(py_file.relative_to(repo_root).as_posix())
 
     if missing := sorted(actual - set(declared)):
         errors.append(f"Undeclared Python files in upstream-map.toml [files]: {missing}")
@@ -692,28 +694,32 @@ def validate_compose(repo_root: Path) -> list[str]:
 def _audit_adr_and_ast_rules(repo_root: Path) -> list[str]:
     errors: list[str] = []
     adr_dir = repo_root / "docs" / "adr"
-    adrs = (
-        sorted(p.name for p in adr_dir.glob("ADR-[0-9][0-9][0-9][0-9]-*.md"))
-        if adr_dir.is_dir()
-        else []
-    )
-    catalog_path = adr_dir / "CATALOG.md"
-    if not catalog_path.is_file():
-        errors.append("Missing docs/adr/CATALOG.md")
-    else:
-        cat_text = catalog_path.read_text(encoding="utf-8")
-        if missing_cat := [name for name in adrs if name not in cat_text]:
-            errors.append(f"docs/adr/CATALOG.md missing ADR entries: {missing_cat}")
-    zensical_path = repo_root / "zensical.toml"
-    if zensical_path.is_file():
-        zen_text = zensical_path.read_text(encoding="utf-8")
-        if missing_zen := [name for name in adrs if name not in zen_text]:
-            errors.append(f"zensical.toml missing ADR nav entries: {missing_zen}")
+    adrs = sorted(p.name for p in adr_dir.glob("ADR-[0-9][0-9][0-9][0-9]-*.md"))
+    for rel, label in (
+        ("docs/adr/CATALOG.md", "ADR entries"),
+        ("zensical.toml", "ADR nav entries"),
+    ):
+        p = repo_root / rel
+        if rel.endswith("CATALOG.md") and not p.is_file():
+            errors.append(f"Missing {rel}")
+        elif p.is_file() and (miss := [n for n in adrs if n not in p.read_text("utf-8")]):
+            errors.append(f"{rel} missing {label}: {miss}")
 
+    req_secs = (
+        "## Context and Problem Statement",
+        "## Considered Options",
+        "## Decision Outcome",
+        "### Consequences",
+    )
     for name in adrs:
-        adr_text = (adr_dir / name).read_text(encoding="utf-8")
-        req_secs = ("## Context", "## Considered Options", "## Decision", "## Consequences")
-        if miss_sec := [s for s in req_secs if s not in adr_text]:
+        headings, in_fence = set[str](), False
+        for raw_line in (adr_dir / name).read_text(encoding="utf-8").splitlines():
+            line = raw_line.rstrip()
+            if line.lstrip().startswith(("```", "~~~")):
+                in_fence = not in_fence
+            elif not in_fence and line.startswith("#"):
+                headings.add(line)
+        if miss_sec := [s for s in req_secs if s not in headings]:
             errors.append(f"docs/adr/{name} missing MADR 4.0 section(s): {miss_sec}")
 
     rules_path = repo_root / "rules" / "convergence_ast_rules.yml"
@@ -721,36 +727,30 @@ def _audit_adr_and_ast_rules(repo_root: Path) -> list[str]:
         errors.append("Missing rules/convergence_ast_rules.yml")
     else:
         rules_text = rules_path.read_text(encoding="utf-8")
-        req_rules = (
+        for r in (
             "no-banned-overlap-library-import",
             "no-hardcoded-live-broker-ports",
             "no-live-alpaca-endpoint",
-        )
-        for req_rule in req_rules:
-            if req_rule not in rules_text:
-                errors.append(f"rules/convergence_ast_rules.yml missing rule {req_rule!r}")
+        ):
+            if r not in rules_text:
+                errors.append(f"rules/convergence_ast_rules.yml missing rule {r!r}")
     return errors
 
 
 def run_audit(repo_root: Path) -> list[str]:
     """Run all fail-closed convergence governance audits and return violation list."""
-    violations = verify_convergence_manifest(repo_root)
-    violations.extend(validate_compose(repo_root))
+    violations = verify_convergence_manifest(repo_root) + validate_compose(repo_root)
     upstream_map = tomllib.loads((repo_root / "upstream-map.toml").read_text(encoding="utf-8"))
-    winners = {
-        w for entry in upstream_map.get("planes", {}).values() for w in entry.get("winners", [])
-    }
-
+    winners = {w for e in upstream_map.get("planes", {}).values() for w in e.get("winners", [])}
     md_errors, winner_slugs = _audit_upstream_md(repo_root, upstream_map)
     violations.extend(md_errors)
     violations.extend(_audit_files_matrix(repo_root, upstream_map, winners))
     violations.extend(_audit_atlas(repo_root, upstream_map, winner_slugs))
     violations.extend(_audit_skills_lock(repo_root))
     violations.extend(_audit_adr_and_ast_rules(repo_root))
-
-    for track in ConvergenceTrack:
-        if track not in TRACK_REGISTRY:
-            violations.append(f"Missing track contract for {track.value}")
+    violations.extend(
+        f"Missing track contract for {t.value}" for t in ConvergenceTrack if t not in TRACK_REGISTRY
+    )
     return violations
 
 
