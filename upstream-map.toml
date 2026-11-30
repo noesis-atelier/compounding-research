@@ -275,5 +275,5 @@ license = "MIT"
 how = "integrate"
 upstream = "pydantic"
 feature = "Read-only SEC-backed rank export using the pinned Noesis ADR-0035 model and ranker"
-contract = "https://github.com/seathatflowsinourveins/noesis/blob/e20ddc4534953afe50128beb8bf410a3c68ae9a8/src/tier0_sota/conviction.py"
+contract = "https://github.com/seathatflowsinourveins/noesis/blob/212a622afb4c4885069ff60c894a4ca62495d60a/src/tier0_sota/conviction.py"
 max_loc = 100
