@@ -1,0 +1,40 @@
+schema_version = "1.0.0"
+topic = "trading-non-market-catalysts"
+cluster = "tri-lane-t3-non-market-catalysts"
+track = "TRADING"
+hypothesis = "Strictly PIT non-market catalysts (edgartools SEC EDGAR 8-K/10-K/10-Q/Form-4/13D/13F/S-3/ATM/lockup with sec_accepted_ns <= as_of_ns <= 2026-10-15, ALFRED vintage VIXCLS/BAMLH0A0HYM2/FOMC/Treasury refunding, and timestamped FDA/patent/supply-chain/contract catalysts) yield incremental CRPS/Brier skill over T1+T2 for export via scripts/export_conviction_rank.py into noesis ADR-0035."
+code = "1.0 - ((0.35 / (alpha + 1.0)) ** 2)"
+baseline = 0.80
+trials = 3
+tags = ["trading", "tri-lane-t3", "sec-edgar-pit", "alfred-macro", "catalysts", "prewall-2026-10-15"]
+
+[governance]
+adr_refs = ["ADR-0003", "ADR-0006", "ADR-0007", "ADR-0010"]
+reference_repo = "noesis"
+single_active_broker_host = "Noesis"
+mac_broker_ports = 0
+pit_cutoff = "2026-10-15"
+sandbox_mount = "../topics:/workspace/topics:ro"
+pre_register_sha256_required = true
+immutable_oracle_required = true
+noesis_conviction_schema = "tier0.conviction-universe-rank.v1"
+rule612_stop_cap_pct = 2.00
+session_drawdown_fuse_pct = -1.50
+
+[non_market_catalysts]
+edgar_parser = "edgartools"
+sec_pit_invariant = "0 < sec_accepted_ns <= as_of_ns <= 2026-10-15T23:59:59.999999999Z"
+sec_form_types = ["8-K", "10-K", "10-Q", "4", "SC 13D", "13F-HR", "S-3"]
+alfred_vintage_series = ["VIXCLS", "BAMLH0A0HYM2"]
+macro_policy_events = ["FOMC", "TreasuryRefunding"]
+exogenous_catalyst_domains = ["FDA", "patent", "supply_chain", "contract", "regulatory"]
+export_script = "scripts/export_conviction_rank.py"
+
+[evidence_portals]
+mlflow = "http://127.0.0.1:5250/"
+optuna = "http://127.0.0.1:8280/"
+dagster = "http://127.0.0.1:3200/"
+inspect = "http://127.0.0.1:7775/"
+marimo = "http://127.0.0.1:2918/"
+zensical = "http://127.0.0.1:8210/"
+xerj = "http://127.0.0.1:9200/"

@@ -1,0 +1,39 @@
+schema_version = "1.0.0"
+topic = "trading-technical-microstructure"
+cluster = "tri-lane-t1-technical-microstructure"
+track = "TRADING"
+hypothesis = "Causal t_ns+60s bars combining ml4t-engineer momentum/climax-reversal features, stumpy matrix-profile discords, ruptures/skchange structural changepoints, hftbacktest RiskAdverseQueueModel adverse-selection discounting, and OPRA.PILLAR vol-surface positioning survive 1x/2x cost parity <= 2026-10-15."
+code = "1.0 - ((0.4 / (alpha + 1.0)) ** 2)"
+baseline = 0.78
+trials = 3
+tags = ["trading", "tri-lane-t1", "microstructure", "matrix-profile", "changepoints", "prewall-2026-10-15"]
+
+[governance]
+adr_refs = ["ADR-0003", "ADR-0006", "ADR-0007", "ADR-0010"]
+reference_repo = "noesis"
+single_active_broker_host = "Noesis"
+mac_broker_ports = 0
+pit_cutoff = "2026-10-15"
+sandbox_mount = "../topics:/workspace/topics:ro"
+pre_register_sha256_required = true
+immutable_oracle_required = true
+noesis_conviction_schema = "tier0.conviction-universe-rank.v1"
+rule612_stop_cap_pct = 2.00
+session_drawdown_fuse_pct = -1.50
+
+[microstructure]
+causal_bar_lag_seconds = 60
+feature_engines = ["ml4t-engineer", "stumpy", "ruptures", "skchange"]
+queue_adverse_selection_model = "hftbacktest.RiskAdverseQueueModel"
+cost_tiers = ["1x", "2x"]
+opra_dataset = "OPRA.PILLAR"
+opra_schemas = ["tcbbo", "cmbp-1", "definition"]
+
+[evidence_portals]
+mlflow = "http://127.0.0.1:5250/"
+optuna = "http://127.0.0.1:8280/"
+dagster = "http://127.0.0.1:3200/"
+inspect = "http://127.0.0.1:7775/"
+marimo = "http://127.0.0.1:2918/"
+zensical = "http://127.0.0.1:8210/"
+xerj = "http://127.0.0.1:9200/"

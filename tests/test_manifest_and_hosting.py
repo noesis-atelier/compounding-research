@@ -78,7 +78,7 @@ def test_prometheus_collector_populates_registry() -> None:
     registry = CollectorRegistry()
     snapshot = collect_convergence_metrics(REPO_ROOT, registry=registry)
     assert snapshot["manifest_valid"] == 1
-    assert snapshot["adr_count"] == 9
+    assert snapshot["adr_count"] == 10
     assert snapshot["plane_winners_total"] >= 20
     metric_names = {family.name for family in registry.collect()}
     assert {
@@ -1207,7 +1207,7 @@ def test_convergence_eval_unknown_probe() -> None:
 
 def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
     manifest = build_convergence_manifest(REPO_ROOT)
-    assert manifest["adrs"]["count"] == 9
+    assert manifest["adrs"]["count"] == 10
     assert manifest["src_loc"]["total"] <= 1200
     assert manifest["src_loc"]["total"] == 1197
 
@@ -1216,6 +1216,16 @@ def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
             "sota_lab_runner",
             "tier0-security.yml",
             "noesis-atelier/.github",
+            "MAC_BROKER_PORTS=0",
+        ),
+        "ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md": (
+            "trading-technical-microstructure",
+            "trading-market-incentives",
+            "trading-non-market-catalysts",
+            "RiskAdverseQueueModel",
+            "FINRA T-1",
+            "edgartools",
+            "tier0.conviction-universe-rank.v1",
             "MAC_BROKER_PORTS=0",
         ),
         "ADR-0006-trading-research-incentives-and-proper-scoring.md": (
@@ -1290,6 +1300,9 @@ def test_wave3_trading_declarative_topics_and_monty_sandbox() -> None:
     expected_topics = {
         "trading-research-incentives": ("ADR-0006", "scoringrules==0.12.0"),
         "options-volatility-design": ("ADR-0007", "svi-py==1.2.0"),
+        "trading-technical-microstructure": ("ADR-0010", "RiskAdverseQueueModel"),
+        "trading-market-incentives": ("ADR-0010", "FINRA T-1"),
+        "trading-non-market-catalysts": ("ADR-0010", "edgartools"),
     }
     for slug, (adr_id, marker) in expected_topics.items():
         tdir = REPO_ROOT / "topics" / slug
