@@ -181,19 +181,22 @@ def _run_probe(probe_id: str) -> str:
             rejected |= set(entry.get("rejected_overlaps", []))
         return "DISJOINT" if winners.isdisjoint(rejected) else "OVERLAP"
     if probe_id == "trading_topics_and_adrs":
-        slugs = ("trading-research-incentives", "options-volatility-design")
-        adrs = {p.name for p in discover_adrs(repo_root / "docs" / "adr")}
-        adrs_ok = len(adrs) == 9 and all(
-            any(f.startswith(n) for f in adrs)
-            for n in ("ADR-0006", "ADR-0007", "ADR-0008", "ADR-0009")
+        slugs = (
+            "trading-research-incentives",
+            "options-volatility-design",
+            "trading-technical-microstructure",
+            "trading-market-incentives",
+            "trading-non-market-catalysts",
         )
+        adrs = {p.name for p in discover_adrs(repo_root / "docs" / "adr")}
+        req = ("ADR-0006", "ADR-0007", "ADR-0008", "ADR-0009", "ADR-0010")
+        adrs_ok = len(adrs) == 10 and all(any(f.startswith(n) for f in adrs) for n in req)
         topics_ok = True
         for slug in slugs:
-            tdir = repo_root / "topics" / slug
-            cfg = tomllib.loads((tdir / "topic.toml").read_text(encoding="utf-8"))
+            cfg = tomllib.loads((repo_root / "topics" / slug / "topic.toml").read_text("utf-8"))
             gov = cfg.get("governance", {})
             topics_ok &= (
-                (tdir / "README.md").is_file()
+                (repo_root / "topics" / slug / "README.md").is_file()
                 and cfg.get("track") == "TRADING"
                 and gov.get("pit_cutoff") == "2026-10-15"
                 and gov.get("mac_broker_ports") == 0
@@ -285,7 +288,7 @@ def convergence_governance_eval() -> Task:
         ),
         Sample(
             id="probe-trading-topics-and-wave3-adrs",
-            input="Verify ADR-0006..0008 and declarative TRADING pre-wall topics.",
+            input="Verify ADR-0006..0010 and declarative TRADING pre-wall topics.",
             target="VALID",
             metadata={"probe_id": "trading_topics_and_adrs", "track": "trading"},
         ),

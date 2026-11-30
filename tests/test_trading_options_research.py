@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
 import os
 import shutil
 import stat
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
 import pytest
 from notebooks import options_volatility_design as ovd
 from notebooks import trading_research_incentives as tri
+from notebooks import trading_tri_lane_research as ttl
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,6 +37,7 @@ def _make_writable(root: Path) -> None:
     [
         "notebooks/trading_research_incentives.py",
         "notebooks/options_volatility_design.py",
+        "notebooks/trading_tri_lane_research.py",
     ],
 )
 def test_research_notebooks_pass_marimo_strict_and_run_offline(
@@ -483,3 +488,140 @@ def test_adr0007_crossval_bs_and_implied_vol_roundtrip_against_pyvolr() -> None:
                     f"pyvolr mismatch {opt_kind} K={strike} {metric}: "
                     f"ours={ours_greeks[metric]} vs pyvolr={pv_greeks[metric]}"
                 )
+
+
+def test_adr0010_tri_lane_preregistration_envelope_and_mutation_fail_closed(
+    tmp_path: Path,
+) -> None:
+    envelope = ttl.build_tri_lane_preregistration_envelope(REPO_ROOT)
+    assert envelope["valid"] is True
+    assert envelope["violations"] == []
+    assert envelope["pit_cutoff"] == "2026-10-15"
+    assert envelope["mac_broker_ports"] == 0
+    assert envelope["broker_ports_clear"] is True
+    assert len(envelope["envelope_sha256"]) == 64
+    assert ttl.verify_tri_lane_preregistration_envelope(envelope, REPO_ROOT) == []
+
+    post_wall = ttl.build_tri_lane_preregistration_envelope(REPO_ROOT, pit_cutoff="2026-10-16")
+    assert post_wall["valid"] is False
+    assert any("2026-10-15" in v for v in post_wall["violations"])
+
+    nonzero_ports = ttl.build_tri_lane_preregistration_envelope(REPO_ROOT, mac_broker_ports=1)
+    assert nonzero_ports["valid"] is False
+    assert any("MAC_BROKER_PORTS" in v for v in nonzero_ports["violations"])
+
+    mirror = tmp_path / "tri_lane_mirror"
+    tracked = [
+        "docs/adr/ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md",
+        "evals/convergence_eval.py",
+        "scripts/export_conviction_rank.py",
+    ]
+    for slug in ttl.TRI_LANE_TOPICS:
+        tracked.extend([f"topics/{slug}/README.md", f"topics/{slug}/topic.toml"])
+    for rel in tracked:
+        dst = mirror / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / rel, dst)
+    _make_writable(mirror)
+
+    mirror_env = ttl.build_tri_lane_preregistration_envelope(mirror)
+    assert ttl.verify_tri_lane_preregistration_envelope(mirror_env, mirror) == []
+    tampered = mirror / "topics/trading-non-market-catalysts/topic.toml"
+    tampered.write_text(tampered.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
+    tamper_violations = ttl.verify_tri_lane_preregistration_envelope(mirror_env, mirror)
+    assert any("Mid-campaign mutation" in v for v in tamper_violations)
+
+
+def test_adr0010_tri_lane_pit_guards_vol_gating_ablation_and_conviction_export() -> None:
+    _, defs = ttl.app.run()
+    ablation = defs["ablation_report"]
+    assert ablation["monotonic_brier_improved"] is True
+    assert ablation["monotonic_crps_improved"] is True
+    assert ablation["stress_crps_improved"] is True
+    assert ablation["orthogonal"] is True
+
+    # Matrix profile causal discord z-score must spike on an injected tail anomaly
+    rng = np.random.default_rng(77)
+    base_series = np.sin(np.linspace(0.0, 12.0 * math.pi, 80)) + rng.normal(0.0, 0.02, size=80)
+    calm_discord = ttl.matrix_profile_discord_zscore(base_series, window=8)
+    spiked = base_series.copy()
+    spiked[-4] += 5.0
+    spiked[-2] -= 5.0
+    anomaly_discord = ttl.matrix_profile_discord_zscore(spiked, window=8)
+    assert anomaly_discord > calm_discord
+
+    valid_rec = defs["sample_records"][0]
+    valid_scores = ttl.compute_lane_scores(valid_rec)
+    assert valid_scores["gate_multiplier"] == 1.0
+    assert 50.0 < valid_scores["conviction_0_100"] <= 95.0
+
+    # Fail-closed PIT and causal bar guards
+    lookahead_rec = dataclasses.replace(valid_rec, sec_accepted_ns=valid_rec.as_of_ns + 1)
+    with pytest.raises(ValueError, match="SEC lookahead"):
+        ttl.validate_pit_record(lookahead_rec)
+
+    post_wall_rec = dataclasses.replace(valid_rec, as_of_ns=ttl.PIT_WALL_NS + 1)
+    with pytest.raises(ValueError, match="Post-wall PIT"):
+        ttl.validate_pit_record(post_wall_rec)
+
+    uncausal_bar_rec = dataclasses.replace(valid_rec, bar_close_ns=valid_rec.t_ns + 59_000_000_000)
+    with pytest.raises(ValueError, match="Uncausal bar"):
+        ttl.validate_pit_record(uncausal_bar_rec)
+
+    with pytest.raises(ValueError, match="MAC_BROKER_PORTS"):
+        ttl.validate_pit_record(valid_rec, mac_broker_ports=1)
+
+    # ADR-0007 vol-regime gating must fail closed (gate_multiplier == 0.0) on arb or fuse breach
+    for bad_rec in (
+        dataclasses.replace(valid_rec, surface_calendar_ok=False),
+        dataclasses.replace(valid_rec, surface_min_durrleman_g=-0.01),
+        dataclasses.replace(valid_rec, stressed_grid_pnl_pct=-0.02),
+        dataclasses.replace(valid_rec, stop_loss_pct=0.03),
+    ):
+        gated = ttl.compute_lane_scores(bad_rec)
+        assert gated["gate_multiplier"] == 0.0
+        assert gated["conviction_0_100"] == pytest.approx(50.0)
+
+    # Emitted ConvictionSignalInput records must contain exact keys with Decimal strings
+    emitted = defs["conviction_records"]
+    assert len(emitted) == 3
+    for item in emitted:
+        assert set(item) == {
+            "symbol",
+            "sec_accepted_ns",
+            "as_of_ns",
+            "entry_price",
+            "research_conviction_score",
+        }
+        assert 0 < item["sec_accepted_ns"] <= item["as_of_ns"] <= ttl.PIT_WALL_NS
+        assert isinstance(item["entry_price"], str)
+        assert isinstance(item["research_conviction_score"], str)
+        assert Decimal(item["entry_price"]) > Decimal("0")
+        assert Decimal(item["research_conviction_score"]) > Decimal("0")
+
+    # End-to-end check against scripts/export_conviction_rank.py (tier0.conviction-universe-rank.v1)
+    uv_bin = shutil.which("uv")
+    assert uv_bin is not None
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "UV_CACHE_DIR") if k in os.environ}
+    env["MAC_BROKER_PORTS"] = "0"
+    proc = subprocess.run(
+        [
+            uv_bin,
+            "run",
+            "--locked",
+            "--script",
+            str(REPO_ROOT / "scripts/export_conviction_rank.py"),
+        ],
+        input=json.dumps(emitted),
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    rank_payload = json.loads(proc.stdout)
+    assert rank_payload["schema_version"] == "tier0.conviction-universe-rank.v1"
+    assert rank_payload["ranked_count"] == 3
+    assert rank_payload["enforce_prewall"] is True
+    assert rank_payload["paper_only"] is True
+    assert rank_payload["live_execution_enabled"] is False

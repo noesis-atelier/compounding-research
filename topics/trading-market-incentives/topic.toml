@@ -1,0 +1,45 @@
+schema_version = "1.0.0"
+topic = "trading-market-incentives"
+cluster = "tri-lane-t2-market-incentives"
+track = "TRADING"
+hypothesis = "Participant-incentive and structural flow signals (FINRA T-1 short-interest/borrow squeeze asymmetry, index rebalance & 2x/3x leveraged-ETF EOD flows, 0DTE/OpEx dealer gamma/vanna/charm hedging, buyback blackouts, earnings/analyst revisions, tax-loss/window-dressing, and forced risk-limit cascades) add orthogonal CRPS/Brier skill over Lane T1 <= 2026-10-15."
+code = "1.0 - ((0.45 / (alpha + 1.0)) ** 2)"
+baseline = 0.76
+trials = 3
+tags = ["trading", "tri-lane-t2", "market-incentives", "dealer-hedging", "short-squeeze", "prewall-2026-10-15"]
+
+[governance]
+adr_refs = ["ADR-0003", "ADR-0006", "ADR-0007", "ADR-0010"]
+reference_repo = "noesis"
+single_active_broker_host = "Noesis"
+mac_broker_ports = 0
+pit_cutoff = "2026-10-15"
+sandbox_mount = "../topics:/workspace/topics:ro"
+pre_register_sha256_required = true
+immutable_oracle_required = true
+noesis_conviction_schema = "tier0.conviction-universe-rank.v1"
+rule612_stop_cap_pct = 2.00
+session_drawdown_fuse_pct = -1.50
+
+[market_incentives]
+finra_short_interest_lag = "T-1"
+leveraged_etf_multipliers = [2, 3]
+dealer_hedging_greeks = ["Gamma", "Vanna", "Charm"]
+flow_mechanisms = [
+  "short_interest_locate_borrow_squeeze",
+  "index_rebalance_and_leveraged_etf_eod",
+  "dealer_0dte_opex_gamma_vanna_charm",
+  "corporate_buyback_blackouts",
+  "earnings_and_analyst_revisions",
+  "tax_loss_and_window_dressing",
+  "forced_risk_limit_liquidation_cascades",
+]
+
+[evidence_portals]
+mlflow = "http://127.0.0.1:5250/"
+optuna = "http://127.0.0.1:8280/"
+dagster = "http://127.0.0.1:3200/"
+inspect = "http://127.0.0.1:7775/"
+marimo = "http://127.0.0.1:2918/"
+zensical = "http://127.0.0.1:8210/"
+xerj = "http://127.0.0.1:9200/"

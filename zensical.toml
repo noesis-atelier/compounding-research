@@ -25,6 +25,7 @@ nav = [
     { "ADR-0007: Options Design, Vol Surface & Greeks" = "adr/ADR-0007-options-design-volatility-surface-and-greeks.md" },
     { "ADR-0008: Cognitive Memory, Hybrid RAG & Code-Graph" = "adr/ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md" },
     { "ADR-0009: Shared Lab Runner & Tier-0 Security Gate" = "adr/ADR-0009-shared-lab-runner-and-cross-org-security-gate.md" },
+    { "ADR-0010: Tri-Lane Trading Research" = "adr/ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md" },
   ] },
 ]
 

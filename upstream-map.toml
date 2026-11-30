@@ -258,6 +258,13 @@ secondary_upstreams = ["polars", "nautilus_trader"]
 feature = "ADR-0007 SSVI no-arbitrage surface, 1st+2nd-order Greeks & 2D spot-vol tcbbo workbench"
 max_loc = 600
 
+[files."notebooks/trading_tri_lane_research.py"]
+how = "build-on"
+upstream = "marimo"
+secondary_upstreams = ["polars", "ml4t-diagnostic", "hftbacktest"]
+feature = "ADR-0010 tri-lane T1/T2/T3 research, ADR-0007 vol-regime gating, proper-scoring ablation & PIT ConvictionSignalInput export"
+max_loc = 700
+
 [verification_runner.prek]
 repository = "https://github.com/j178/prek"
 revision = "5070d935fbb405eeeb28f95a7e745d2e65120492"
