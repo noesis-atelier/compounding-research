@@ -233,7 +233,7 @@ def _copy_repo_for_mutation(tmp_path: Path) -> Path:
     ):
         src_file = REPO_ROOT / fname
         assert src_file.is_file(), f"Missing required repo file for mutation: {src_file}"
-        shutil.copy2(src_file, repo_copy / fname)
+        shutil.copy2(src_file, repo_copy / fname, follow_symlinks=False)
     for dname in (
         "rules",
         "scripts",

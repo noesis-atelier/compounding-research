@@ -5,5 +5,5 @@
 3. **Fail-Closed Verification:** After any edit to Python, docs, manifests, or hosting files, run `uv run python scripts/seal_manifest.py --write` (when manifest inputs change) followed by `bash scripts/check.sh`.
 4. **Security & Broker Isolation:** Never store secrets or live broker endpoints in this repository; `MAC_BROKER_PORTS=0` and `evolution-sandbox` `network_mode: none` are invariant.
 5. **Research workflow:** Start any topic with `make topic TOPIC=<slug>`. Search the workspace code graph, XERJ and trial ledgers before changing a hypothesis. Follow the lane contracts in `rules/` and `convergence-lanes.yaml`, including independent review.
-6. **One instruction source:** Both `CLAUDE.md` and `GEMINI.md` import this file with `@AGENTS.md`. Keep custom runtime hooks and secondary runtime rule directories out of the repository and workspace templates.
+6. **One instruction source:** `CLAUDE.md` imports `@AGENTS.md`; `GEMINI.md` symlinks to `AGENTS.md`. Keep custom runtime hooks and secondary rule directories out of the repo and workspace templates.
 7. **Trading handoff:** Noesis owns simulation and execution. Export only SEC-backed research signals through its pinned ADR-0035 ranker, with the pre-wall cutoff and zero broker ports enforced.
