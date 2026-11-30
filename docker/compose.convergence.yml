@@ -200,6 +200,7 @@ services:
       - --port
       - "2718"
       - --headless
+      - --no-token
     ports:
       - "127.0.0.1:${CONVERGENCE_MARIMO_PORT:-2718}:2718"
     volumes:

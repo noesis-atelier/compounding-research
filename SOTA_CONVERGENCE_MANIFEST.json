@@ -32,7 +32,7 @@
     "max_prod_loc": 1200
   },
   "hosting": {
-    "docker_compose_sha256": "a05ab2158ff297e55fa9469134ee2377ba793bdb4f00f847682a8f15200c7834",
+    "docker_compose_sha256": "bf12b7df66ee7a12e947f9e197f1c461d898dd63bfdb2915cda842b0491b6529",
     "docker_services": {
       "dagster-daemon": {
         "cap_drop": [],
@@ -155,7 +155,7 @@
         "user": "1000:1000"
       }
     },
-    "mac_host_script_sha256": "0ba6e8d8998583c9379ca57ab2138739f464c3db6e860ccb852c94b3c3162d79"
+    "mac_host_script_sha256": "add16ddaedf3dc1f5e7d98099df9165ad4d488c92848e9bc4cc3845f865b46fa"
   },
   "inputs_sha256": {
     "agents_md": "a2434f5345208f8cbed8c4e58958f1b1ee5c6ae172bfb3199299ee82333e5e69",
@@ -170,13 +170,13 @@
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
     "src_sha256": "c8513cd934088c9bc095e64e3b99fcb4baaf2ea6eb1371623ea9017914966b1b",
-    "templates_sha256": "5551962cb180d2a880cd477522c2e8438d48126698620f9e1abebc9df7b9c641",
+    "templates_sha256": "dd25c4ed1a1b62ee90fb8ba9e3f9de954c851f9d8e764fea87bb3e34542015ed",
     "upstream_map_toml": "782be2c2644fbcba1b5d2ab8ab9faed1e0aa2535471a006f22804a23fdd29893",
     "upstream_md": "2f96e5de3e35bfda5d14b148f1e2b2dc8e9c4596e8175ce8a0d038e8fcf87bb2",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "e65f3db40d22fb4f03266350f22b141b754f8d2811e9b300c896fc0f8a6dae8d",
+  "manifest_sha256": "beefe91c0c7ffc78c657878df776459744b1ec7962d5258e5696c75ed2938c17",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

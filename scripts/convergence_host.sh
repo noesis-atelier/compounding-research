@@ -444,7 +444,7 @@ launch_service() {
         MLFLOW_TRACKING_URI="http://127.0.0.1:$(service_port mlflow)" \
         XERJ_URL="http://127.0.0.1:$(service_port xerj)" \
         nohup "$REPO_ROOT/.venv/bin/marimo" run "$REPO_ROOT/notebooks/convergence_workbench.py" \
-        --host 127.0.0.1 --port "$port" --headless </dev/null >>"$log_file" 2>&1 &
+        --host 127.0.0.1 --port "$port" --headless --no-token </dev/null >>"$log_file" 2>&1 &
       ;;
     xerj)
       local xerj_bin
