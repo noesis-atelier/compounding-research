@@ -1,0 +1,24 @@
+{
+  "context": {
+    "fileName": [
+      "AGENTS.md",
+      "GEMINI.md"
+    ]
+  },
+  "mcpServers": {
+    "codebase-memory": {
+      "command": "codebase-memory-mcp",
+      "args": []
+    },
+    "xerj": {
+      "command": "xerj",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "XERJ_URL": "http://127.0.0.1:9200",
+        "XERJ_DISABLE_FEEDBACK": "true"
+      }
+    }
+  }
+}

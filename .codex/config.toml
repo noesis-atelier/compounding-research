@@ -1,0 +1,21 @@
+# Project-level OpenAI Codex CLI configuration (compounding-research)
+model = "gpt-6.2-astra"
+model_reasoning_effort = "xhigh"
+sandbox_mode = "workspace-write"
+
+[features]
+fast_mode = true
+multi_agent_v2 = true
+memories = true
+
+[mcp_servers.codebase-memory]
+command = "codebase-memory-mcp"
+args = []
+
+[mcp_servers.xerj]
+command = "xerj"
+args = ["mcp"]
+
+[mcp_servers.xerj.env]
+XERJ_URL = "http://127.0.0.1:9200"
+XERJ_DISABLE_FEEDBACK = "true"

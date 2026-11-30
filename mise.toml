@@ -1,0 +1,15 @@
+[tools]
+python = "3.13"
+uv = "0.13"
+just = "1.59"
+prek = "0.5"
+ruff = "0.17"
+ty = "0.0.113"
+ast-grep = "0.51"
+gitleaks = "8.30"
+zizmor = "1.33"
+syft = "1.57"
+osv-scanner = "2.7"
+
+[env]
+PYTHONDONTWRITEBYTECODE = "1"
