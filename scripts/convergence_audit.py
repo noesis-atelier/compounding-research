@@ -739,22 +739,11 @@ def _audit_adr_and_ast_rules(repo_root: Path) -> list[str]:
 
 def _audit_runtime_instructions(repo_root: Path) -> list[str]:
     errors: list[str] = []
-    forbidden = (
-        ".claude/rules",
-        ".claude/hooks",
-        ".claude/CLAUDE.md",
-        ".agents/rules",
-        ".gemini/hooks",
-        ".codex/hooks.json",
-        ".omp/AGENTS.md",
-        ".omp/mcp.json",
-        ".omp/hooks",
-        ".omp/hooks.json",
-        "RULES.md",
-    )
+    a = (".claude/rules", ".claude/hooks", ".claude/CLAUDE.md", ".agents/rules", ".gemini/hooks")
+    b = (".codex/hooks.json", ".omp/AGENTS.md", ".omp/mcp.json", ".omp/hooks", ".omp/hooks.json")
     for directory, suffix in ((".", ""), ("templates/isolated_workspace", ".tmpl")):
         root = repo_root / directory
-        for rel in forbidden:
+        for rel in (*a, *b, "RULES.md"):
             path = root / (rel + suffix if Path(rel).suffix else rel)
             if path.exists() or path.is_symlink():
                 errors.append(f"Forbidden runtime artifact: {path.relative_to(repo_root)}")
@@ -768,10 +757,16 @@ def _audit_runtime_instructions(repo_root: Path) -> list[str]:
                 config = parse(path.read_text("utf-8"))
                 if "hooks" in config or "hooks" in config.get("features", {}):
                     errors.append(f"Remove project hooks from {path.relative_to(repo_root)}")
-        for name in ("CLAUDE.md", "GEMINI.md"):
-            path = root / (name + suffix)
-            if not path.is_file() or path.read_bytes() != b"@AGENTS.md\n":
-                errors.append(f"{path.relative_to(repo_root)} must contain only @AGENTS.md")
+        claude = root / ("CLAUDE.md" + suffix)
+        if not claude.is_file() or claude.read_bytes() != b"@AGENTS.md\n":
+            errors.append(f"{claude.relative_to(repo_root)} must contain only @AGENTS.md")
+        gemini = root / ("GEMINI.md" + suffix)
+        if directory == ".":
+            ok = gemini.is_symlink() and str(gemini.readlink()) == "AGENTS.md" and gemini.is_file()
+            if not ok or gemini.read_bytes() != (root / "AGENTS.md").read_bytes():
+                errors.append("GEMINI.md must symlink to AGENTS.md")
+        elif not gemini.is_file() or gemini.read_bytes() != b"@AGENTS.md\n":
+            errors.append(f"{gemini.relative_to(repo_root)} must contain only @AGENTS.md")
     return errors
 
 

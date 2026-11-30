@@ -285,7 +285,7 @@ def _copy_audit_workspace(dest: Path) -> Path:
         "SOTA_CONVERGENCE_MANIFEST.json",
         "UPSTREAM_SKILLS_LOCK.json",
     ):
-        shutil.copy2(REPO_ROOT / fname, dest / fname)
+        shutil.copy2(REPO_ROOT / fname, dest / fname, follow_symlinks=False)
     for folder in (
         "src",
         "scripts",
@@ -1894,3 +1894,29 @@ def test_audit_refuses_project_hook_configuration(tmp_path: Path, name: str, set
     path.parent.mkdir(exist_ok=True)
     path.write_text(settings)
     assert any(name in msg and "hooks" in msg for msg in run_audit(repo))
+
+
+def test_audit_enforces_gemini_symlink_to_agents_md(tmp_path: Path) -> None:
+    root_gemini = REPO_ROOT / "GEMINI.md"
+    assert root_gemini.is_symlink()
+    assert root_gemini.readlink() == Path("AGENTS.md")
+
+    repo = _copy_audit_workspace(tmp_path)
+    assert run_audit(repo) == []
+
+    gemini = repo / "GEMINI.md"
+    gemini.unlink()
+    gemini.write_text("@AGENTS.md\n", encoding="utf-8")
+    assert any("GEMINI.md" in msg for msg in run_audit(repo))
+
+    gemini.unlink()
+    gemini.symlink_to("CLAUDE.md")
+    assert any("GEMINI.md" in msg for msg in run_audit(repo))
+
+    gemini.unlink()
+    gemini.symlink_to("AGENTS.md")
+    assert run_audit(repo) == []
+
+    tmpl_gemini = repo / "templates" / "isolated_workspace" / "GEMINI.md.tmpl"
+    tmpl_gemini.write_text("# drifted\n", encoding="utf-8")
+    assert any("GEMINI.md.tmpl" in msg for msg in run_audit(repo))

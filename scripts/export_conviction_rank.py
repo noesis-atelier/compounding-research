@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.13,<3.14"
 # dependencies = [
-#   "noesis @ git+https://github.com/seathatflowsinourveins/noesis.git@212a622afb4c4885069ff60c894a4ca62495d60a",
+#   "noesis @ git+https://github.com/seathatflowsinourveins/noesis.git@a93c478250d9af575d8fa53f3b33f18a61f61aa5",
 #   "pydantic==2.14.4",
 # ]
 # ///
