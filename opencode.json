@@ -1,0 +1,77 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "anthropic/claude-opus-5-5",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "plugins": [],
+  "agents": {
+    "research-architect": {
+      "description": "Compounding research designer for ADR-aligned track architecture, upstream-map bijections, and PIT-strict hypotheses.",
+      "mode": "subagent",
+      "steps": 30,
+      "system": "Follow canonical AGENTS.md.\nDesign research tracks, MADR 4.0 ADRs, and upstream-map integrations within src/sota_convergence LOC caps and strict SPDX-OSI boundaries.",
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" }
+      ]
+    },
+    "research-verifier": {
+      "description": "Read-only verifier auditing convergence_audit.py, PIT cutoffs, Marimo notebooks, Inspect evals, and zero broker-port bleed.",
+      "mode": "subagent",
+      "steps": 25,
+      "system": "Follow canonical AGENTS.md.\nVerify PIT <= 2026-10-15 invariants, seal_manifest parity, AST rules, and test/eval determinism without mutating files.",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" }
+      ]
+    },
+    "research-integrator": {
+      "description": "Integrator wiring verified research outputs, sealed manifests, and one-way conviction JSON exports cleanly across gates.",
+      "mode": "subagent",
+      "steps": 30,
+      "system": "Follow canonical AGENTS.md.\nIntegrate validated research changes, run scripts/seal_manifest.py and scripts/check.sh, and preserve all 13 convergence gates.",
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" }
+      ]
+    }
+  },
+  "mcp": {
+    "servers": {
+      "codebase-memory": {
+        "type": "local",
+        "command": [
+          "codebase-memory-mcp"
+        ],
+        "disabled": false
+      },
+      "xerj": {
+        "type": "local",
+        "command": [
+          "xerj",
+          "mcp"
+        ],
+        "environment": {
+          "XERJ_URL": "http://127.0.0.1:9200",
+          "XERJ_DISABLE_FEEDBACK": "true"
+        },
+        "disabled": false
+      }
+    }
+  },
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "allow" },
+    { "action": "*", "resource": ".env", "effect": "deny" },
+    { "action": "*", "resource": ".env.*", "effect": "deny" },
+    { "action": "*", "resource": "**/.env", "effect": "deny" },
+    { "action": "*", "resource": "**/.env.*", "effect": "deny" },
+    { "action": "*", "resource": "**/Documents/upstream/**", "effect": "deny" }
+  ]
+}

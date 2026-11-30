@@ -1,0 +1,8 @@
+name = "research-integrator"
+description = "Integrator wiring verified research outputs, sealed manifests, and one-way conviction JSON exports cleanly across gates."
+model = "gpt-6.2-astra"
+model_reasoning_effort = "high"
+developer_instructions = """
+Follow canonical AGENTS.md.
+Integrate validated research changes, run `scripts/seal_manifest.py` and `scripts/check.sh`, and preserve all 13 convergence gates.
+"""
