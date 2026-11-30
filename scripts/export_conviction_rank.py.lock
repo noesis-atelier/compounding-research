@@ -9,7 +9,7 @@ resolution-markers = [
 
 [manifest]
 requirements = [
-    { name = "noesis", git = "https://github.com/seathatflowsinourveins/noesis.git?rev=e20ddc4534953afe50128beb8bf410a3c68ae9a8" },
+    { name = "noesis", git = "https://github.com/seathatflowsinourveins/noesis.git?rev=212a622afb4c4885069ff60c894a4ca62495d60a" },
     { name = "pydantic", specifier = "==2.14.4" },
 ]
 
@@ -1513,7 +1513,7 @@ wheels = [
 [[package]]
 name = "noesis"
 version = "0.1.0"
-source = { git = "https://github.com/seathatflowsinourveins/noesis.git?rev=e20ddc4534953afe50128beb8bf410a3c68ae9a8#e20ddc4534953afe50128beb8bf410a3c68ae9a8" }
+source = { git = "https://github.com/seathatflowsinourveins/noesis.git?rev=212a622afb4c4885069ff60c894a4ca62495d60a#212a622afb4c4885069ff60c894a4ca62495d60a" }
 dependencies = [
     { name = "alpaca-py" },
     { name = "arch" },

@@ -1,6 +1,6 @@
 # Starred & Beyond SOTA Convergence Atlas (`223` Disjoint Repositories)
 
-This Atlas serves as the single authoritative provenance catalog for `sota-research-convergence`. Every repository is partitioned into **6 mutually exclusive classification buckets** across **7 orthogonal architectural planes (`P1`–`P7`)**, reconciling all `52` active winners (`UPSTREAM.md` 1-to-1 bijection), all `18` `~/Documents/upstream/PINS.md` Track-A shelf repositories, `48` starred high-conviction watch anchors, `54` late-2026 beyond-starred frontier expansion candidates, `47` retired/banned overlaps, and `12` refused safety or license-firewall hazards (`0` duplicate slugs, `0` unpinned placeholders, `0` custom HTML/JS).
+This Atlas serves as the single authoritative provenance catalog for `sota-research-convergence`. Every repository is partitioned into **6 mutually exclusive classification buckets** across **7 orthogonal architectural planes (`P1`–`P7`)**, reconciling all `52` active winners (`UPSTREAM.md` 1-to-1 bijection), all `16` active `~/Documents/upstream/PINS.md` Track-A shelf repositories (plus `2` purged banned overlaps `quantstats`/`vectorbt`), `48` starred high-conviction watch anchors, `54` late-2026 beyond-starred frontier expansion candidates, `47` retired/banned overlaps, and `12` refused safety or license-firewall hazards (`0` duplicate slugs, `0` unpinned placeholders, `0` custom HTML/JS).
 
 ---
 
@@ -9,7 +9,7 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 | Bucket | Count | Scope & Governance Rule |
 | :--- | :---: | :--- |
 | **`ACTIVE_WINNER`** | `52` | Disjoint active single-winners across `P1`–`P7` (`3+2+6+4+7+11+19`), 1-to-1 with `upstream-map.toml` & `UPSTREAM.md` Section 1 |
-| **`TRACK_A_PINNED_REF`** | `10` | Remaining Track-A delegated `~/Documents/upstream/PINS.md` repos (`7` pins sit in `ACTIVE_WINNER`, `1` `vectorbt` sits in `RETIRED_OVERLAP` = `18/18` reconciled) |
+| **`TRACK_A_PINNED_REF`** | `10` | Remaining Track-A delegated `~/Documents/upstream/PINS.md` & historical shelf repos (`7` active pins sit in `ACTIVE_WINNER`, `9` active pins + `1` purged `quantstats` sit here, `1` purged `vectorbt` sits in `RETIRED_OVERLAP` = `16/16` active + `2` purged) |
 | **`EARNED_TRIGGER_WATCH`** | `48` | Starred high-conviction frontier anchors across `P1`–`P7` promoted only when empirical upgrade triggers fire |
 | **`BEYOND_STARRED_FRONTIER`** | `54` | Verified non-archived late-2026 beyond-starred frontier expansion candidates in Section 3b (`0` unstarred active winners in Section 3a) |
 | **`RETIRED_OVERLAP`** | `47` | Superseded or overlapping tools blocked by `rejected_overlaps` and `ast-grep` rules |
@@ -175,7 +175,7 @@ This Atlas serves as the single authoritative provenance catalog for `sota-resea
 
 ### Track-A Pinned Shelf References (`TRACK_A_PINNED_REF`) (`10`)
 
-Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nautilus_trader`, `hftbacktest`, `polars`, `duckdb`, `skfolio`, `ml4t-diagnostic`, `statsmodels`) are active `P4`/`P7` winners in `ACTIVE_WINNER`, and one (`vectorbt`) is quarantined in `RETIRED_OVERLAP`. The remaining `10` Track-A delegated shelf pins are cataloged below (`18/18` reconciled):
+Seven of the `16` active shelf pins in `~/Documents/upstream/PINS.md` (`nautilus_trader`, `hftbacktest`, `polars`, `duckdb`, `skfolio`, `ml4t-diagnostic`, `statsmodels`) are active `P4`/`P7` winners in `ACTIVE_WINNER`, while banned overlaps `vectorbt` (in `RETIRED_OVERLAP`) and `quantstats` (below) were purged from `~/Documents/upstream/` per `noesis/upstream-map.toml` (`banned_packages`) and `dot-github` PR `#27`. The `9` remaining active Track-A delegated shelf pins plus `quantstats` (purged from `~/Documents/upstream/`) are cataloged below (`16/16` active + `2` purged = `18` historical shelf entries, preserving all `223` Atlas slugs):
 
 ??? info "Expand 10 Track-A Delegated Shelf Pins"
 
@@ -188,7 +188,7 @@ Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nauti
     | [ib-api-reloaded/ib_async](https://github.com/ib-api-reloaded/ib_async) | Async IBKR Gateway `:4002` paper interface (`Noesis` only) |
     | [perspective-dev/perspective](https://github.com/perspective-dev/perspective) | Streaming Arrow blotter table inside FINOS Workspace |
     | [tradingview/lightweight-charts](https://github.com/tradingview/lightweight-charts) | Official TradingView canvas charting widget |
-    | [ranaroussi/quantstats](https://github.com/ranaroussi/quantstats) | Supplemental portfolio tear-sheet reference |
+    | [ranaroussi/quantstats](https://github.com/ranaroussi/quantstats) | Purged from `~/Documents/upstream/` (banned overlap in `noesis`; historical tear-sheet reference) |
     | [unionai-oss/pandera](https://github.com/unionai-oss/pandera) | Declarative DataFrame schema validation |
     | [gerrymanoim/exchange_calendars](https://github.com/gerrymanoim/exchange_calendars) | Canonical `XNYS` session & holiday calendar |
 
@@ -262,7 +262,7 @@ Seven of the `18` immutable shelf pins in `~/Documents/upstream/PINS.md` (`nauti
     | [jgravelle/jcodemunch-mcp](https://github.com/jgravelle/jcodemunch-mcp) | `codebase-memory-mcp` |
     | [MinishLab/semble](https://github.com/MinishLab/semble) | `xerj` |
     | [thedotmack/claude-mem](https://github.com/thedotmack/claude-mem) | `xerj` + `ml4t-agent-state-memory` |
-    | [polakowo/vectorbt](https://github.com/polakowo/vectorbt) | `nautilus_trader` + `hftbacktest` |
+    | [polakowo/vectorbt](https://github.com/polakowo/vectorbt) | `nautilus_trader` + `hftbacktest` (purged from `~/Documents/upstream/`) |
     | [mementum/backtrader](https://github.com/mementum/backtrader) | `nautilus_trader` |
     | [kernc/backtesting.py](https://github.com/kernc/backtesting.py) | `nautilus_trader` |
     | [quantopian/zipline](https://github.com/quantopian/zipline) | `nautilus_trader` |
