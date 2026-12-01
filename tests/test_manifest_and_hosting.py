@@ -1920,3 +1920,194 @@ def test_audit_enforces_gemini_symlink_to_agents_md(tmp_path: Path) -> None:
     tmpl_gemini = repo / "templates" / "isolated_workspace" / "GEMINI.md.tmpl"
     tmpl_gemini.write_text("# drifted\n", encoding="utf-8")
     assert any("GEMINI.md.tmpl" in msg for msg in run_audit(repo))
+
+
+def _setup_mock_host_repo(
+    tmp_path: Path, zensical_codes: list[str]
+) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+    host_repo = tmp_path / "host_repo"
+    (host_repo / "scripts").mkdir(parents=True)
+    (host_repo / ".venv" / "bin").mkdir(parents=True)
+    (host_repo / "docs").mkdir(parents=True)
+    (host_repo / "notebooks").mkdir(parents=True)
+    fake_bin = host_repo / ".fake_bin"
+    fake_bin.mkdir(parents=True)
+
+    shutil.copy2(
+        REPO_ROOT / "scripts" / "convergence_host.sh",
+        host_repo / "scripts" / "convergence_host.sh",
+    )
+    (host_repo / "zensical.toml").write_text('[project]\nsite_name = "Test"\n', encoding="utf-8")
+    (host_repo / "docs" / "index.md").write_text("# Test\n", encoding="utf-8")
+    (host_repo / "notebooks" / "convergence_workbench.py").write_text("# stub\n", encoding="utf-8")
+
+    pid_log = tmp_path / "spawned_pids.log"
+    stub_body = (
+        "#!/usr/bin/env bash\n"
+        f'echo "$$" >> "{pid_log}"\n'
+        "trap 'exit 0' TERM INT\n"
+        "sleep 30 &\n"
+        "wait $!\n"
+    )
+    for name in (
+        "zensical",
+        "mlflow",
+        "dagster-webserver",
+        "optuna-dashboard",
+        "inspect",
+        "marimo",
+    ):
+        tool = host_repo / ".venv" / "bin" / name
+        tool.write_text(stub_body, encoding="utf-8")
+        tool.chmod(0o755)
+
+    xerj_stub = fake_bin / "xerj"
+    xerj_stub.write_text(stub_body, encoding="utf-8")
+    xerj_stub.chmod(0o755)
+
+    py_stub = host_repo / ".venv" / "bin" / "python"
+    py_stub.write_text(
+        f"#!/usr/bin/env bash\n"
+        f'if [ "${{1:-}}" = "-c" ]; then\n'
+        f'  case "${{2:-}}" in\n'
+        f'    *"optuna.storages.RDBStorage"*) exit 0 ;;\n'
+        f"  esac\n"
+        f"fi\n"
+        f'exec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    py_stub.chmod(0o755)
+
+    offset = 410
+    zensical_port = 8010 + offset
+    count_file = tmp_path / "zensical_curl_count.txt"
+    codes_literal = " ".join(zensical_codes)
+    curl_stub = fake_bin / "curl"
+    curl_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        'url="${*: -1}"\n'
+        f'if [[ "$url" == *":{zensical_port}/"* ]]; then\n'
+        f"  codes=({codes_literal})\n"
+        f"  idx=0\n"
+        f'  if [ -f "{count_file}" ]; then\n'
+        f'    idx="$(cat "{count_file}")"\n'
+        f"  fi\n"
+        f"  next=$((idx + 1))\n"
+        f'  echo "$next" > "{count_file}"\n'
+        '  if [ "$idx" -lt "${#codes[@]}" ]; then\n'
+        '    printf "%s" "${codes[$idx]}"\n'
+        "  else\n"
+        '    printf "%s" "${codes[${#codes[@]}-1]}"\n'
+        "  fi\n"
+        "else\n"
+        '  printf "200"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    curl_stub.chmod(0o755)
+
+    state_dir = tmp_path / "state"
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+        "MAC_BROKER_PORTS": "0",
+        "CONVERGENCE_PORT_OFFSET": str(offset),
+        "CONVERGENCE_SHARED_XERJ": "0",
+    }
+    return host_repo, state_dir, pid_log, count_file, env
+
+
+def _assert_no_live_pids(pid_log: Path) -> None:
+    if not pid_log.is_file():
+        return
+    for line in pid_log.read_text(encoding="utf-8").splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        pid = int(raw)
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pytest.fail(f"Orphaned PID {pid} still alive after stop_services")
+        pytest.fail(f"Orphaned PID {pid} still alive after stop_services")
+
+
+def test_mac_host_script_stages_zensical_portal_and_guards_oscillation(tmp_path: Path) -> None:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    host_text = (REPO_ROOT / "scripts" / "convergence_host.sh").read_text(encoding="utf-8")
+    assert 'zensical_stage="$STATE_DIR/zensical-portal"' in host_text
+    assert "consecutive_ready" in host_text
+    assert 'rm -rf "$STATE_DIR/zensical-portal"' in host_text
+
+    # 200 -> 404 (resets consecutive_ready) -> 200 x3 (passes) -> 200 (status_services)
+    host_repo, state_dir, pid_log, count_file, env = _setup_mock_host_repo(
+        tmp_path, ["200", "404", "200", "200", "200", "200"]
+    )
+    host_script = str(host_repo / "scripts" / "convergence_host.sh")
+    try:
+        start_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "start"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert start_proc.returncode == 0, start_proc.stderr or start_proc.stdout
+        assert int(count_file.read_text(encoding="utf-8").strip()) == 6
+        assert (state_dir / "zensical-portal" / "zensical.toml").is_file()
+        assert (state_dir / "zensical-portal" / "docs" / "index.md").is_file()
+    finally:
+        stop_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "stop"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    assert stop_proc.returncode == 0, stop_proc.stderr or stop_proc.stdout
+    assert not (state_dir / "zensical-portal").exists()
+    assert list(state_dir.glob("*.pid")) == []
+    _assert_no_live_pids(pid_log)
+
+
+def test_mac_host_script_cleans_up_when_status_fails_after_readiness(tmp_path: Path) -> None:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    # 3 consecutive 200s satisfy readiness loop, then final status_services observes 404
+    host_repo, state_dir, pid_log, count_file, env = _setup_mock_host_repo(
+        tmp_path, ["200", "200", "200", "404"]
+    )
+    host_script = str(host_repo / "scripts" / "convergence_host.sh")
+    try:
+        start_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "start"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert start_proc.returncode != 0
+        assert "[ERROR]" in start_proc.stderr
+        assert int(count_file.read_text(encoding="utf-8").strip()) == 4
+        assert not (state_dir / "zensical-portal").exists()
+        assert list(state_dir.glob("*.pid")) == []
+        _assert_no_live_pids(pid_log)
+    finally:
+        subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "stop"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )

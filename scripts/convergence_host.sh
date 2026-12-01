@@ -258,7 +258,7 @@ descendant_pids() {
 }
 
 stop_services() {
-  local svc pid_file pid own_rc descendants cpid tracked_pids="" attempt alive tpid stop_rc=0
+  local svc pid_file pid own_rc descendants cpid tracked_pids="" attempt alive tpid stop_rc=0 zensical_portal_retained=0
   [ -d "$STATE_DIR" ] || return 0
   for svc in $SERVICES; do
     pid_file="$STATE_DIR/${svc}.pid"
@@ -286,6 +286,9 @@ stop_services() {
           rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
         elif [ "$own_rc" -eq 2 ]; then
           echo "[ERROR] Cannot verify ownership of live PID $pid for service '$svc' (ps blocked or failed); retaining $pid_file" >&2
+          if [ "$svc" = "zensical" ]; then
+            zensical_portal_retained=1
+          fi
           stop_rc=1
         else
           rm -f "$pid_file" "$STATE_DIR/${svc}.mode"
@@ -309,7 +312,7 @@ stop_services() {
         fi
       done
       if [ "$alive" -eq 0 ]; then
-        return "$stop_rc"
+        break
       fi
       sleep 0.25
       attempt=$((attempt + 1))
@@ -320,6 +323,9 @@ stop_services() {
         kill -KILL "$tpid" 2>/dev/null || true
       fi
     done
+  fi
+  if [ "$zensical_portal_retained" -eq 0 ]; then
+    rm -rf "$STATE_DIR/zensical-portal"
   fi
   return "$stop_rc"
 }
@@ -410,10 +416,27 @@ launch_service() {
   fi
 
   cd "$REPO_ROOT" || return 1
+  local launch_pid=""
   case "$svc" in
     zensical)
-      nohup "$REPO_ROOT/.venv/bin/zensical" serve -f "$REPO_ROOT/zensical.toml" \
-        --dev-addr "127.0.0.1:${port}" </dev/null >>"$log_file" 2>&1 &
+      local zensical_stage="$STATE_DIR/zensical-portal"
+      local zensical_log="$log_file"
+      case "$zensical_log" in
+        /*) ;;
+        *) zensical_log="$PWD/$zensical_log" ;;
+      esac
+      rm -rf "$zensical_stage"
+      mkdir -p "$zensical_stage"
+      zensical_stage="$(cd "$zensical_stage" && pwd)"
+      cp "$REPO_ROOT/zensical.toml" "$zensical_stage/zensical.toml"
+      cp -R "$REPO_ROOT/docs" "$zensical_stage/docs"
+      chmod -R u+w "$zensical_stage"
+      sleep 2
+      cd "$zensical_stage" || return 1
+      nohup "$REPO_ROOT/.venv/bin/zensical" serve -f "$zensical_stage/zensical.toml" \
+        --dev-addr "127.0.0.1:${port}" </dev/null >>"$zensical_log" 2>&1 &
+      launch_pid=$!
+      cd "$REPO_ROOT" || return 1
       ;;
     mlflow)
       nohup "$REPO_ROOT/.venv/bin/mlflow" server \
@@ -455,11 +478,12 @@ launch_service() {
         --data-dir "$REPO_ROOT/artifacts/xerj-data" </dev/null >>"$log_file" 2>&1 &
       ;;
   esac
-  echo "$!" >"$pid_file"
+  [ -n "$launch_pid" ] || launch_pid=$!
+  echo "$launch_pid" >"$pid_file"
 }
 
 start_services() {
-  local svc port code attempt ready
+  local svc port code attempt ready consecutive_ready=0
   validate_config
   check_broker_ports
   validate_service_ports
@@ -475,7 +499,7 @@ start_services() {
   done
 
   attempt=0
-  while [ "$attempt" -lt 60 ]; do
+  while [ "$attempt" -lt 90 ]; do
     ready=1
     for svc in $SERVICES; do
       port="$(service_port "$svc")"
@@ -485,15 +509,25 @@ start_services() {
       fi
     done
     if [ "$ready" -eq 1 ]; then
-      status_services
-      return 0
+      consecutive_ready=$((consecutive_ready + 1))
+      if [ "$consecutive_ready" -ge 3 ]; then
+        if status_services; then
+          return 0
+        fi
+        echo "[ERROR] Convergence portal stability check failed during final status verification:" >&2
+        break
+      fi
+    else
+      consecutive_ready=0
     fi
     sleep 0.5
     attempt=$((attempt + 1))
   done
 
-  echo "[ERROR] Timed out waiting for one or more convergence portals to become ready:" >&2
-  status_services || true
+  if [ "$attempt" -ge 90 ]; then
+    echo "[ERROR] Timed out waiting for one or more convergence portals to become ready:" >&2
+    status_services || true
+  fi
   for svc in $SERVICES; do
     if [ -f "$STATE_DIR/${svc}.log" ]; then
       echo "--- ${svc}.log tail ---" >&2
