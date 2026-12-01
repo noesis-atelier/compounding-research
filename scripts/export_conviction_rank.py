@@ -26,6 +26,7 @@ class ResearchSignal(ConvictionSignalInput):
     sec_accepted_ns: Annotated[int, Field(strict=True, gt=0)]
     as_of_ns: Annotated[int, Field(strict=True, gt=0)]
     enforce_prewall: Literal[True] = True
+    catalyst_factor: None = None  # A Noesis catalyst factor carries no SEC timestamp.
 
 
 def main() -> int:

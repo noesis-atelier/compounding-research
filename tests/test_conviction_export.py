@@ -17,6 +17,19 @@ SIGNAL = {
     "entry_price": "100.00",
     "research_conviction_score": "88.01234567890123456789",
 }
+# A complete Noesis catalyst factor: the pinned upstream model accepts it on a signal.
+CATALYST = {
+    "symbol": "QQQ",
+    "as_of_ns": WALL,
+    "known_at_ns": WALL - 1,
+    "long_incentive_score": "100",
+    "short_incentive_score": "0",
+    "net_directional_bias": "1",
+    "auto_leverage_multiplier_cap": "2.00",
+    "binary_event_haircut": "0",
+    "event_blackout_active": False,
+    "trailing_tightness_mult": "1.00",
+}
 
 
 def export(raw: str, ports: str | None = "0") -> subprocess.CompletedProcess[str]:
@@ -81,6 +94,8 @@ def test_export_accepts_json_integers_for_integer_fields() -> None:
         ({"unknown_field": "sensitive-value"}, "unknown_field"),
         # Whitespace padding must never carry a post-wall cutoff date through.
         ({"prewall_cutoff_date": "2026-10-16 "}, "prewall_cutoff_date"),
+        # A catalyst factor has no SEC timestamp, yet it would re-rank and re-lever the row.
+        ({"catalyst_factor": CATALYST}, "catalyst_factor Input should be None"),
     ],
 )
 def test_export_rejects_entire_batch(changes: dict, error: str) -> None:
