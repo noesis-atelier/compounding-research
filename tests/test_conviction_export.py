@@ -59,6 +59,14 @@ def test_export_preserves_decimal_and_noesis_rank_at_inclusive_wall() -> None:
     assert first["leverage_resolution"]["unprotected_shares_count"] == 0
 
 
+def test_export_accepts_json_integers_for_integer_fields() -> None:
+    result = export(json.dumps([SIGNAL | {"hold_days_estimate": 2, "unprotected_shares_count": 0}]))
+    assert result.returncode == 0, result.stderr
+    (entry,) = json.loads(result.stdout)["entries"]
+    assert entry["leverage_resolution"]["cost_model"]["hold_days_estimate"] == 2
+    assert entry["leverage_resolution"]["unprotected_shares_count"] == 0
+
+
 @pytest.mark.parametrize(
     ("changes", "error"),
     [
@@ -71,6 +79,8 @@ def test_export_preserves_decimal_and_noesis_rank_at_inclusive_wall() -> None:
         ({"paper_only": False}, "paper_only"),
         ({"live_execution_enabled": True}, "live_execution_enabled"),
         ({"unknown_field": "sensitive-value"}, "unknown_field"),
+        # Whitespace padding must never carry a post-wall cutoff date through.
+        ({"prewall_cutoff_date": "2026-10-16 "}, "prewall_cutoff_date"),
     ],
 )
 def test_export_rejects_entire_batch(changes: dict, error: str) -> None:
@@ -78,6 +88,30 @@ def test_export_rejects_entire_batch(changes: dict, error: str) -> None:
     assert result.returncode != 0 and not result.stdout
     assert error in result.stderr
     assert "sensitive-value" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("as_of_ns", str(WALL)),
+        ("as_of_ns", float(WALL)),
+        ("as_of_ns", True),
+        ("sec_accepted_ns", str(WALL)),
+        ("sec_accepted_ns", float(WALL)),
+        ("sec_accepted_ns", True),
+        ("hold_days_estimate", "5"),
+        ("hold_days_estimate", 5.0),
+        ("hold_days_estimate", True),
+        ("unprotected_shares_count", "0"),
+        ("unprotected_shares_count", 0.0),
+        ("unprotected_shares_count", False),
+    ],
+)
+def test_export_requires_json_integers_for_integer_fields(field: str, value: object) -> None:
+    # Lax validation would coerce each of these to an integer instead of refusing it.
+    result = export(json.dumps([SIGNAL, SIGNAL | {field: value}]))
+    assert result.returncode != 0 and not result.stdout
+    assert f"1.{field} Input should be a valid integer" in result.stderr.splitlines()
 
 
 @pytest.mark.parametrize("ports", [None, "1"])

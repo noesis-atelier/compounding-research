@@ -39,7 +39,7 @@ All three Track A mathematical research workbooks execute fully offline with zer
 
 ## Export SEC-backed research signals
 
-The exporter reads a JSON array of Noesis `ConvictionSignalInput` objects on stdin. Each signal must supply a positive integer SEC acceptance timestamp at or before its as-of timestamp. Both timestamps are UTC nanoseconds. The inclusive wall is `2026-10-15T23:59:59.999999999Z`, and an earlier per-signal cutoff also applies. Use decimal strings for prices and scores when producing JSON with a binary-float client.
+The exporter reads a JSON array of Noesis `ConvictionSignalInput` objects on stdin. Each signal must supply a positive integer SEC acceptance timestamp at or before its as-of timestamp. Both timestamps are UTC nanoseconds. The inclusive wall is `2026-10-15T23:59:59.999999999Z`, and an earlier per-signal cutoff also applies. Use decimal strings for prices and scores when producing JSON with a binary-float client. The integer fields `sec_accepted_ns`, `as_of_ns`, `hold_days_estimate` and `unprotected_shares_count` must be JSON integers: for these four fields a numeric string, a float such as `5.0`, or a boolean is rejected.
 
 ```sh
 MAC_BROKER_PORTS=0 uv run --locked --script scripts/export_conviction_rank.py <<'JSON'
