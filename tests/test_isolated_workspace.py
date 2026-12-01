@@ -23,6 +23,24 @@ from sota_convergence.lanes import load_and_validate_orca, validate_orca_yaml_sc
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _make_tree_writable(root: Path) -> None:
+    if not root.exists():
+        return
+    for current, dirs, files in os.walk(root):
+        cur = Path(current)
+        try:
+            cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+        except FileNotFoundError:
+            continue
+        for name in (*dirs, *files):
+            item = cur / name
+            try:
+                if not item.is_symlink():
+                    item.chmod(item.stat().st_mode | stat.S_IWUSR)
+            except FileNotFoundError:
+                continue
+
+
 def test_compute_ports_rejects_zero_and_collisions() -> None:
     for bad_offset in (0, -5, 549, 786, 788, 56001):
         with pytest.raises(ValueError):
@@ -258,14 +276,7 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
             for c in agent_calls
         )
     finally:
-        if dest.exists():
-            for current, dirs, files in os.walk(dest):
-                cur = Path(current)
-                cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
-                for name in (*dirs, *files):
-                    item = cur / name
-                    if not item.is_symlink():
-                        item.chmod(item.stat().st_mode | stat.S_IWUSR)
+        _make_tree_writable(dest)
         cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
         if cbm_rt and Path(cbm_rt).exists():
             shutil.rmtree(cbm_rt, ignore_errors=True)
@@ -362,14 +373,7 @@ def test_provision_workspace_respects_custom_tmpdir_and_never_touches_root_tmp(
         assert not Path("/", "tmp", f"cbm-cli-tmpdir-{cli_hash8}").exists()
     finally:
         for tree in (dest, sub_dest):
-            if tree.exists():
-                for current, dirs, files in os.walk(tree):
-                    cur = Path(current)
-                    cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
-                    for name in (*dirs, *files):
-                        item = cur / name
-                        if not item.is_symlink():
-                            item.chmod(item.stat().st_mode | stat.S_IWUSR)
+            _make_tree_writable(tree)
 
 
 def test_provision_workspace_git_init_isolates_host_home_and_gitconfig(
@@ -438,14 +442,33 @@ def test_provision_workspace_git_init_isolates_host_home_and_gitconfig(
         assert status.stdout.strip() == ""
     finally:
         poisoned_home.chmod(0o755)
-        if dest.exists():
-            for current, dirs, files in os.walk(dest):
-                cur = Path(current)
-                cur.chmod(cur.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
-                for name in (*dirs, *files):
-                    item = cur / name
-                    if not item.is_symlink():
-                        item.chmod(item.stat().st_mode | stat.S_IWUSR)
+        _make_tree_writable(dest)
         cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
         if cbm_rt and Path(cbm_rt).exists():
             shutil.rmtree(cbm_rt, ignore_errors=True)
+
+
+def test_make_tree_writable_tolerates_missing_root_and_transient_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _make_tree_writable(tmp_path / "does-not-exist")
+
+    root = tmp_path / "tree"
+    sub = root / ".git" / "objects" / "17"
+    sub.mkdir(parents=True)
+    kept = root / "readonly.txt"
+    kept.write_text("keep", encoding="utf-8")
+    kept.chmod(0o444)
+
+    real_walk = os.walk
+
+    def walk_with_phantom(top: str | os.PathLike[str]):
+        for current, dirs, files in real_walk(top):
+            if Path(current) == sub:
+                yield current, dirs, [*files, "vanished-loose-object"]
+            else:
+                yield current, dirs, files
+
+    monkeypatch.setattr(os, "walk", walk_with_phantom)
+    _make_tree_writable(root)
+    assert kept.stat().st_mode & stat.S_IWUSR
