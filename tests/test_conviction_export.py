@@ -10,6 +10,7 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "export_conviction_rank.py"
 WALL = 1_792_108_799_999_999_999
+DAY_NS = 86_400 * 10**9
 SIGNAL = {
     "symbol": "QQQ",
     "as_of_ns": WALL,
@@ -108,6 +109,11 @@ RANK_SHAPE = {
 }
 # Malformed, and one day past the wall: pinned Noesis reads this variable while it is imported.
 BAD_ENV_CUTOFFS = ["not-a-date", "2026-10-16"]
+NON_CANONICAL = "Value error, Non-canonical cutoff date refused: use exactly YYYY-MM-DD"
+# ASCII space, tab and newline, then a no-break space and an em space: pinned Noesis trims all five.
+PADDINGS = [" {} ", "\t{}", "{}\n", "\u00a0{}\u00a0", "{}\u2003"]
+# A cutoff day with a timestamp it admits: the wall, and the last nanosecond of the day before.
+IN_WALL = [("2026-10-15", WALL), ("2026-10-14", WALL - DAY_NS)]
 
 
 def export(
@@ -199,7 +205,7 @@ def test_export_accepts_json_integers_for_integer_fields() -> None:
         ({"live_execution_enabled": True}, "live_execution_enabled"),
         ({"unknown_field": "sensitive-value"}, "unknown_field"),
         # Whitespace padding must never carry a post-wall cutoff date through.
-        ({"prewall_cutoff_date": "2026-10-16 "}, "prewall_cutoff_date"),
+        ({"prewall_cutoff_date": "2026-10-16 "}, f"1.prewall_cutoff_date {NON_CANONICAL}"),
         # A catalyst factor has no SEC timestamp, yet it would re-rank and re-lever the row.
         ({"catalyst_factor": CATALYST}, "catalyst_factor Input should be None"),
     ],
@@ -209,6 +215,27 @@ def test_export_rejects_entire_batch(changes: dict, error: str) -> None:
     assert result.returncode != 0 and not result.stdout
     assert error in result.stderr
     assert "sensitive-value" not in result.stderr
+
+
+@pytest.mark.parametrize(("day", "ns"), IN_WALL)
+def test_export_accepts_canonical_cutoff_dates(day: str, ns: int) -> None:
+    # Control for the refusals below: each in-wall day passes when written exactly as YYYY-MM-DD.
+    row = SIGNAL | {"as_of_ns": ns, "sec_accepted_ns": ns, "prewall_cutoff_date": day}
+    result = export(json.dumps([row]))
+    assert result.returncode == 0, result.stderr
+    (entry,) = json.loads(result.stdout)["entries"]
+    assert entry["as_of_ns"] == ns
+
+
+@pytest.mark.parametrize(("day", "ns"), [*IN_WALL, ("2026-10-16", WALL), ("2026-10-14", WALL)])
+@pytest.mark.parametrize("padding", PADDINGS)
+def test_export_refuses_padded_cutoff_dates(padding: str, day: str, ns: int) -> None:
+    # Deliberately stricter than pinned Noesis, which would trim the padding and accept the
+    # in-wall days. The exporter refuses the padded form before Noesis sees it.
+    row = SIGNAL | {"as_of_ns": ns, "sec_accepted_ns": ns}
+    result = export(json.dumps([SIGNAL, row | {"prewall_cutoff_date": padding.format(day)}]))
+    assert result.returncode != 0 and not result.stdout
+    assert f"1.prewall_cutoff_date {NON_CANONICAL}" in result.stderr.splitlines()
 
 
 def test_export_treats_null_catalyst_factor_as_no_factor() -> None:

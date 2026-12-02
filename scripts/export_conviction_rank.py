@@ -9,11 +9,12 @@
 
 import json
 import os
+import re
 import sys
 from decimal import Decimal, DecimalException
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
 
 def main() -> int:
@@ -32,6 +33,14 @@ def main() -> int:
         as_of_ns: Annotated[int, Field(strict=True, gt=0)]
         enforce_prewall: Literal[True] = True
         catalyst_factor: None = None  # A Noesis catalyst factor carries no SEC timestamp.
+
+        @field_validator("prewall_cutoff_date", mode="before")
+        @classmethod
+        def canonical_cutoff_date(cls, value: object) -> object:
+            """Refuse a date that is not exactly YYYY-MM-DD; pinned Noesis would trim padding."""
+            if isinstance(value, str) and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                raise ValueError("Non-canonical cutoff date refused: use exactly YYYY-MM-DD")
+            return value
 
     try:
         data = json.load(sys.stdin, parse_float=Decimal)
