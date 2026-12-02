@@ -17,9 +17,11 @@ from typing import Any
 
 import pytest
 import yaml
-from dagster import MaterializeResult, MetadataValue
+from dagster import DagsterInstance, MaterializeResult, MetadataValue
+from dagster._core import telemetry_upload as dagster_telemetry_upload
 from evals.convergence_eval import _run_probe, convergence_governance_eval
 from inspect_ai import eval as inspect_eval
+from mlflow.telemetry import utils as mlflow_telemetry_utils
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -1942,9 +1944,18 @@ def _setup_mock_host_repo(
     (host_repo / "notebooks" / "convergence_workbench.py").write_text("# stub\n", encoding="utf-8")
 
     pid_log = tmp_path / "spawned_pids.log"
+    env_dir = tmp_path / "portal_env"
+    env_dir.mkdir()
     stub_body = (
         "#!/usr/bin/env bash\n"
         f'echo "$$" >> "{pid_log}"\n'
+        f'rec="{env_dir}/$(basename "$0")"\n'
+        "for var in MLFLOW_DISABLE_TELEMETRY DAGSTER_DISABLE_TELEMETRY; do\n"
+        '  printf \'%s=%s\\n\' "$var" "${!var-<unset>}"\n'
+        'done >"$rec.env"\n'
+        'if [ -f "${DAGSTER_HOME:-}/dagster.yaml" ]; then\n'
+        '  cp "$DAGSTER_HOME/dagster.yaml" "$rec.dagster.yaml"\n'
+        "fi\n"
         "trap 'exit 0' TERM INT\n"
         "sleep 30 &\n"
         "wait $!\n"
@@ -2111,3 +2122,84 @@ def test_mac_host_script_cleans_up_when_status_fails_after_readiness(tmp_path: P
             timeout=30,
             check=False,
         )
+
+
+def test_mac_host_script_starts_every_portal_with_upstream_telemetry_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    host_repo, state_dir, pid_log, _count_file, env = _setup_mock_host_repo(tmp_path, ["200"])
+    # An inherited environment must not be able to switch upstream telemetry back on.
+    env = {**env, "MLFLOW_DISABLE_TELEMETRY": "false", "DO_NOT_TRACK": "1"}
+    env.pop("DAGSTER_DISABLE_TELEMETRY", None)
+    host_script = str(host_repo / "scripts" / "convergence_host.sh")
+    env_dir = tmp_path / "portal_env"
+    seen: dict[str, dict[str, str]] = {}
+    try:
+        start_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "start"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert start_proc.returncode == 0, start_proc.stderr or start_proc.stdout
+        for portal in (
+            "zensical",
+            "mlflow",
+            "dagster-webserver",
+            "optuna-dashboard",
+            "inspect",
+            "marimo",
+        ):
+            lines = (env_dir / f"{portal}.env").read_text(encoding="utf-8").splitlines()
+            seen[portal] = dict(line.split("=", 1) for line in lines)
+        dagster_yaml_at_launch = env_dir / "dagster-webserver.dagster.yaml"
+        assert dagster_yaml_at_launch.is_file(), "dagster.yaml must exist before Dagster starts"
+        dagster_cfg = yaml.safe_load(dagster_yaml_at_launch.read_text(encoding="utf-8"))
+    finally:
+        stop_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "stop"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    assert stop_proc.returncode == 0, stop_proc.stderr or stop_proc.stdout
+    _assert_no_live_pids(pid_log)
+
+    for portal, portal_env in seen.items():
+        assert portal_env["MLFLOW_DISABLE_TELEMETRY"] == "true", portal
+        assert portal_env["DAGSTER_DISABLE_TELEMETRY"] != "<unset>", portal
+    assert dagster_cfg["telemetry"]["enabled"] is False
+
+    # The pinned packages must read those values as "telemetry off". Each control shows the
+    # upstream default is still "on", so this cannot pass vacuously on a CI runner.
+    for name in (
+        "MLFLOW_DISABLE_TELEMETRY",
+        "DO_NOT_TRACK",
+        "DAGSTER_DISABLE_TELEMETRY",
+        "BUILDKITE",
+        "TF_BUILD",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(mlflow_telemetry_utils, "_IS_IN_CI_ENV_OR_TESTING", False)
+    assert mlflow_telemetry_utils.is_telemetry_disabled() is False
+    assert dagster_telemetry_upload.is_running_in_test() is False
+
+    monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", seen["mlflow"]["MLFLOW_DISABLE_TELEMETRY"])
+    monkeypatch.setenv(
+        "DAGSTER_DISABLE_TELEMETRY", seen["dagster-webserver"]["DAGSTER_DISABLE_TELEMETRY"]
+    )
+    assert mlflow_telemetry_utils.is_telemetry_disabled() is True
+    assert dagster_telemetry_upload.is_running_in_test() is True
+
+    monkeypatch.setenv("DAGSTER_HOME", str(host_repo / "dagster_home"))
+    with DagsterInstance.get() as instance:
+        assert not instance.is_ephemeral
+        assert instance.telemetry_enabled is False
