@@ -11,6 +11,7 @@ from sota_convergence.contracts import (
     RatchetDecision,
     RatchetOutcome,
     TrackContract,
+    VerifiedPairedReceipt,
 )
 from sota_convergence.manifest import build_convergence_manifest, verify_convergence_manifest
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
@@ -29,6 +30,7 @@ __all__ = [
     "RatchetOutcome",
     "TRACK_REGISTRY",
     "TrackContract",
+    "VerifiedPairedReceipt",
     "build_convergence_manifest",
     "evaluate_ratchet",
     "run_monty_sandbox",

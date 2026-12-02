@@ -160,6 +160,7 @@ class ConsumerConfig(StrictModel):
     expected_catalog_snapshot_sha256: Hex64 | None = None
     expected_risk_kernel_sha256: Hex64 | None = None
     expected_cell_ids: tuple[NonEmpty, ...] = Field(default=(), max_length=MAX_CELLS)
+    expected_strategies: dict[NonEmpty, tuple[Hex64, Hex64, NonEmpty]] = Field(default_factory=dict)
     expected_fit_start_ns: TimestampNs | None = None
     expected_fit_end_ns: TimestampNs | None = None
     expected_holdout_start_ns: TimestampNs | None = None

@@ -4,13 +4,21 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+_Str = Annotated[str, Field(min_length=1)]
+_Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+_Tup = Annotated[tuple[str, ...], Field(min_length=1)]
+_PROV_KEYS = ("fit_manifest_sha256", "holdout_manifest_sha256", "prereg_sha256", "admitted_cells")
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
 
 class ConvergencePlane(StrEnum):
-    """Seven orthogonal architectural planes of a late-2026 SOTA convergence stack."""
-
     P1_EVOLUTIONARY_SEARCH = "P1_EVOLUTIONARY_SEARCH"
     P2_REFLECTIVE_OPTIMIZATION = "P2_REFLECTIVE_OPTIMIZATION"
     P3_WORLD_MODEL_MEMORY = "P3_WORLD_MODEL_MEMORY"
@@ -21,96 +29,92 @@ class ConvergencePlane(StrEnum):
 
 
 class ConvergenceTrack(StrEnum):
-    """Supported domain convergence practice tracks."""
-
     TRADING = "TRADING"
     ARCHITECTURE_ADR = "ARCHITECTURE_ADR"
     GENERAL_RESEARCH = "GENERAL_RESEARCH"
 
 
 class GateStatus(StrEnum):
-    """Fail-closed evaluation verdict status emitted by an immutable oracle."""
-
     PASS = "PASS"  # noqa: S105
     FAIL = "FAIL"
     DISCARD_INSUFFICIENT_EVIDENCE = "DISCARD_INSUFFICIENT_EVIDENCE"
 
 
 class RatchetAction(StrEnum):
-    """Git-backed ratchet disposition after oracle evaluation."""
-
     KEEP = "KEEP"
     REVERT = "REVERT"
     ESCALATE_HITL = "ESCALATE_HITL"
 
 
 class MemoryKind(StrEnum):
-    """Dual persistent memory partitions indexed by XERJ."""
-
     IDEATION = "IDEATION"
     EXPERIMENTATION = "EXPERIMENTATION"
 
 
-class GateVerdict(BaseModel):
-    """Single immutable oracle gate result."""
-
-    model_config = ConfigDict(frozen=True)
-
-    gate_id: str = Field(min_length=1)
+class GateVerdict(_Frozen):
+    gate_id: _Str
     status: GateStatus
-    metric_name: str = Field(min_length=1)
+    metric_name: _Str
     observed: float | None = None
     threshold: float | None = None
     notes: str = ""
     immutable_oracle: bool = True
 
 
-class RatchetOutcome(BaseModel):
-    """Fail-closed ratchet outcome recorded against cumulative MLflow trial count."""
+class VerifiedPairedReceipt(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_nan=False)
+    receipt_file: _Str
+    fit_manifest_sha256: _Hex64
+    holdout_manifest_sha256: _Hex64
+    prereg_sha256: _Hex64
+    paired_verified: bool
+    paired_holdout_verified: bool
+    paired_admission_passed: bool
+    admitted_cells: int = Field(ge=0)
+    total_cells: int = Field(ge=1)
+    baseline_score: float
+    candidate_score: float
+    export_eligible: bool = False
 
-    model_config = ConfigDict(frozen=True)
+    def provenance_dict(self) -> dict[str, str | int]:
+        return {k: getattr(self, k) for k in _PROV_KEYS}
 
-    candidate_id: str = Field(min_length=1)
+
+class RatchetOutcome(_Frozen):
+    candidate_id: _Str
     track: ConvergenceTrack
     action: RatchetAction
     trial_number: int = Field(ge=0)
     baseline_score: float
     candidate_score: float
     failed_gates: tuple[str, ...] = ()
-    reason: str = Field(min_length=1)
+    reason: _Str
 
 
 RatchetDecision = RatchetOutcome
 
 
-class MemoryRecord(BaseModel):
-    """Persistent ideation/experimentation memory entry to avoid repeat crowding failures."""
-
-    model_config = ConfigDict(frozen=True)
-
-    record_id: str = Field(min_length=1)
+class MemoryRecord(_Frozen):
+    record_id: _Str
     kind: MemoryKind
     track: ConvergenceTrack
-    hypothesis_summary: str = Field(min_length=1)
+    hypothesis_summary: _Str
     outcome: RatchetAction
     fingerprint_tags: tuple[str, ...] = ()
     failed_gates: tuple[str, ...] = ()
     correlation_cluster: str = "unassigned"
     evidence_uri: str = ""
+    provenance: dict[str, str | int] = Field(default_factory=dict)
     created_utc: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
 
 
-class TrackContract(BaseModel):
-    """Authoritative governance contract for one convergence practice track."""
-
-    model_config = ConfigDict(frozen=True)
-
+class TrackContract(_Frozen):
     track: ConvergenceTrack
-    title: str = Field(min_length=1)
-    mutable_surface: tuple[str, ...] = Field(min_length=1)
-    immutable_oracle: tuple[str, ...] = Field(min_length=1)
-    mandatory_gates: tuple[str, ...] = Field(min_length=1)
-    hosted_planes: tuple[ConvergencePlane, ...] = Field(min_length=1)
-    memory_policy: str = Field(min_length=1)
-    fail_closed_invariants: tuple[str, ...] = Field(min_length=1)
-    reference_repo: str = Field(min_length=1)
+    title: _Str
+    mutable_surface: _Tup
+    immutable_oracle: _Tup
+    mandatory_gates: _Tup
+    hosted_planes: Annotated[tuple[ConvergencePlane, ...], Field(min_length=1)]
+    memory_policy: _Str
+    fail_closed_invariants: _Tup
+    reference_repo: _Str

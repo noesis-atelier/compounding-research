@@ -33,11 +33,12 @@ _PROTECTED_FILENAMES_CF = frozenset(
         "agents.md",
         "claude.md",
         "gemini.md",
+        "trading_prereg.v1.json",
     )
 )
 _PROTECTED_REPO_DIRS = frozenset(
     ("src", "scripts", "docs", "rules", "tests", "artifacts", "templates", "docker", ".git")
-)
+) | {"configs"}
 
 
 def require_mac_broker_ports_zero() -> None:

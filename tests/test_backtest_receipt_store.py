@@ -714,3 +714,26 @@ def test_workbench_read_only_states(receipts, monkeypatch):
     emit_pair(receipts, holdout_fault="pbo")
     declined = view()
     assert "<marimo-table" in declined and "REJECTED" in declined
+
+
+@pytest.mark.parametrize(
+    ("net_floor", "forged_holdout_floor"),
+    [(0.0, -1.0), (0.0, -0.01), (3.0, 2.0)],
+)
+def test_all_failed_holdout_cannot_forge_subfloor_threshold(
+    receipts, net_floor, forged_holdout_floor
+):
+    expected = emit_pair(
+        receipts,
+        holdout_fault="lineage",
+        config={"min_mean_bps_2x": net_floor, "holdout_min_mean_bps_2x": max(0.0, net_floor)},
+    )
+    assert expected["overall_status"] == "REJECTED"
+    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    assert all(cell["holdout"]["status"] == "FAIL" for cell in verdict["cells"])
+    for cell in verdict["cells"]:
+        cell["holdout"]["effective_threshold"] = forged_holdout_floor
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "inconsistent_holdout_floors")

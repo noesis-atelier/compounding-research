@@ -297,6 +297,7 @@ def _copy_audit_workspace(dest: Path) -> Path:
     ):
         shutil.copy2(REPO_ROOT / fname, dest / fname, follow_symlinks=False)
     for folder in (
+        "configs",
         "src",
         "scripts",
         "evals",
