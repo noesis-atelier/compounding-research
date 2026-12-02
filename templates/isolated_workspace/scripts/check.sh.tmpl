@@ -5,6 +5,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
 export DO_NOT_TRACK=1
+export MLFLOW_DISABLE_TELEMETRY=true
+export DAGSTER_DISABLE_TELEMETRY=1
 export XERJ_DISABLE_FEEDBACK=true
 export CONVERGENCE_SHARED_XERJ=0
 export MAC_BROKER_PORTS="${MAC_BROKER_PORTS:-0}"
