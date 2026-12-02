@@ -2184,3 +2184,54 @@ def test_r7_intersected_date_ns_bounds_and_absent_standalone_split(
     assert v_nspw["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
     assert v_nspw["cells"][0]["holdout"]["disjoint_prewall"] is False
     assert v_nspw["cells"][0]["cell_admitted"] is False
+
+
+def test_r8_canonical_effective_bounds_and_embedded_fit_advisory_holdout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # 4a. Null HOLDOUT endpoints + fit_end_date=None + fit_end_ns Oct 1 + source_start_date Sep 30
+    #     -> PIT FAIL and holdout FAIL (NOT DISCARD).
+    h_ov = _valid_holdout_manifest("9" * 64)
+    h_ov["split_config"]["holdout_start_ns"] = None
+    h_ov["split_config"]["holdout_end_ns"] = None
+    h_ov["split_config"]["fit_end_date"] = None
+    h_ov["cells"][0]["source_start_date"] = "2026-09-30"
+    v_ov = _verify(h_ov)
+    assert (
+        v_ov["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_ov["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_ov["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 4b. Looser fit_end_date="2026-10-05" + tighter fit_end_ns Oct 1 + valid Oct 2-15 HOLDOUT
+    #     -> effective FIT end is Oct 1 -> PIT PASS and holdout PASS.
+    h_loose_fit = _valid_holdout_manifest("9" * 64)
+    h_loose_fit["split_config"]["fit_end_date"] = "2026-10-05"
+    v_lf = _verify(h_loose_fit)
+    assert (
+        v_lf["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.PASS.value
+    )
+    assert v_lf["cells"][0]["holdout"]["status"] == GateStatus.PASS.value
+    assert v_lf["cells"][0]["holdout"]["disjoint_prewall"] is True
+
+    # 4c. Looser holdout_start_date="2026-09-30" + tighter holdout_start_ns Oct 2 + fit_end Oct 1
+    #     -> effective HOLDOUT start is Oct 2 -> PIT PASS and holdout PASS.
+    h_loose_hs = _valid_holdout_manifest("9" * 64)
+    h_loose_hs["split_config"]["holdout_start_date"] = "2026-09-30"
+    v_lh = _verify(h_loose_hs)
+    assert (
+        v_lh["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.PASS.value
+    )
+    assert v_lh["cells"][0]["holdout"]["status"] == GateStatus.PASS.value
+    assert v_lh["cells"][0]["holdout"]["disjoint_prewall"] is True
+
+    # 4d. Embedded FIT advisory c.holdout ending Oct 15 with registered Oct 12 holdout_end_ns
+    #     -> holdout FAIL and disjoint_prewall is False.
+    oct12_end_ns = HOLDOUT_END_NS - 3 * 24 * HOUR_NS
+    fit_adv = _valid_long_manifest(include_holdout=True)
+    fit_adv["split_config"]["holdout_end_ns"] = oct12_end_ns
+    v_adv = _verify(fit_adv)
+    assert v_adv["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_adv["cells"][0]["holdout"]["disjoint_prewall"] is False
