@@ -173,13 +173,13 @@
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
     "src_sha256": "5d714f2f90c04e6603088101e027e2a7005a435da9b67c31dc1e0ea5c717b4d0",
     "templates_sha256": "7e187c8189d5fa5d9efe37c153a8e9cdaf40326a9a25399f4867c5bf54f95da5",
-    "upstream_map_toml": "813618718ebda7a2ce1856424d6a132d2e7c98adc1be5640b5c5537ccebdc49a",
-    "upstream_md": "01e042471ef4145d459a1a77953f13fd447c75fd585d780d741cddf8249540ba",
+    "upstream_map_toml": "ef15602b0cc8375243650b036e7185fa990149905be70c487828a1bcfdcc2221",
+    "upstream_md": "1c29d827c4501978e4153b3e09bb1ca2cfffc823a066960683b2f65aeb5882d4",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932",
-    "verifier": "99db4ae68d0087815fc4ccf9896104ce159cb53a6888d77b12fd916eb0d0b9cf"
+    "verifier": "849221e438ed382a3b004fca91d3b430ff995f143c6d0e9db67c13b6f0a652a4"
   },
-  "manifest_sha256": "9e21123c76bd2478ed5ae99a2a6040c0b4877240ce828ea4b703865d15be4349",
+  "manifest_sha256": "56f642b9e775a2bcc367ab79f14bf407d474127a1f801101a61b50b395ab267d",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
