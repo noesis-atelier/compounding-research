@@ -172,11 +172,11 @@
     "src_sha256": "c8513cd934088c9bc095e64e3b99fcb4baaf2ea6eb1371623ea9017914966b1b",
     "templates_sha256": "dd25c4ed1a1b62ee90fb8ba9e3f9de954c851f9d8e764fea87bb3e34542015ed",
     "upstream_map_toml": "3742842410e300ab2a70e29c87908a0097589a2d9c838d7ee0dd7cad2b761435",
-    "upstream_md": "b4c1ae2c21f6ada5de12509030c5148891001344c4c769525050a3acdb3c9f8b",
+    "upstream_md": "3218e3ad1b8cc4abb6e63e5f0a5ed757cc78aed651e8160c54c000726ee8990a",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "8dec9488777e9a328a563deb698e73c49c48cfa368a2adfcb003075eba306b52",
+  "manifest_sha256": "8463a879d349d6cd54cc3361abfe9fc97cdfb00343f789183216823777629b3a",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
