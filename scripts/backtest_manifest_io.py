@@ -149,9 +149,13 @@ def _protected_dir_inodes() -> set[tuple[int, int]]:
     targets = [_REPO_ROOT / d for d in _PROTECTED_REPO_DIRS]
     targets.extend((_REPO_ROOT / "artifacts" / "memory", _REPO_ROOT / "artifacts" / "receipts"))
     for p in targets:
-        with suppress(OSError):
+        try:
             st = os.stat(p)
-            inodes.add((st.st_dev, st.st_ino))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise tm.ManifestRejectionError(f"Cannot stat protected directory {p}: {exc}") from exc
+        inodes.add((st.st_dev, st.st_ino))
     return inodes
 
 
@@ -188,12 +192,16 @@ def _check_not_input_path(
         if res_cf == inp_cf:
             raise tm.ManifestRejectionError(f"Refusing to overwrite input path: {target_path}")
         if par_st is not None and inp.name.casefold() == target_path.name.casefold():
-            with suppress(OSError):
+            try:
                 ist = os.stat(inp.parent)
-                if (ist.st_dev, ist.st_ino) == (par_st.st_dev, par_st.st_ino):
-                    raise tm.ManifestRejectionError(
-                        f"Refusing input directory target: {target_path}"
-                    )
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise tm.ManifestRejectionError(
+                    f"Cannot stat input parent {inp.parent}: {exc}"
+                ) from exc
+            if (ist.st_dev, ist.st_ino) == (par_st.st_dev, par_st.st_ino):
+                raise tm.ManifestRejectionError(f"Refusing input directory target: {target_path}")
 
 
 def _open_dir_component(cur_fd: int, part: str, *, create: bool) -> int:

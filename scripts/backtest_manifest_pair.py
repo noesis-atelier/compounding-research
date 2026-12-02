@@ -12,6 +12,20 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     import backtest_manifest_types as tm
 
 __all__: list[str] = []
+_DISJOINT_ERRORS = frozenset(
+    (
+        "holdout_interval_not_preregistered_in_fit",
+        "holdout_interval_not_disjoint_prewall",
+        "holdout_fit_split_mismatch",
+        "holdout_split_differs_from_fit_prereg",
+        "holdout_split_dates_mismatch",
+        "holdout_start_ns_mismatch_config",
+        "holdout_end_ns_mismatch_config",
+        "holdout_cell_missing_start_timestamps",
+        "holdout_cell_timestamps_not_disjoint",
+        "holdout_cell_dates_not_disjoint",
+    )
+)
 
 
 def _manifest_pair_errors(
@@ -163,9 +177,26 @@ def _evaluate_paired_verdict(
             cell_pair_ok and fv["cell_admitted"] and fv["early_entry"]["status"] == tm.PASS.value
         )
         cell_out = dict(fv)
+        fit_pit_ok = (
+            fv["gates"]["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
+            == tm.PASS.value
+        )
+        hold_pit_ok = (
+            hv is not None
+            and hv["gates"]["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
+            == tm.PASS.value
+        )
+        dp_ok = (
+            hv is not None
+            and bool(hv["holdout"].get("disjoint_prewall"))
+            and fit_pit_ok
+            and hold_pit_ok
+            and not (set(c_errs) & _DISJOINT_ERRORS)
+        )
         cell_out["holdout"] = {
             **(hv["holdout"] if hv is not None else fv["holdout"]),
             "status": tm.PASS.value if cell_pair_ok else tm.FAIL.value,
+            "disjoint_prewall": dp_ok,
             "paired_verified": cell_pair_ok,
             "holdout_manifest_sha256": hold_sha,
             "pair_errors": c_errs,

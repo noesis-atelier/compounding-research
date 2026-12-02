@@ -1523,22 +1523,49 @@ def test_r2_cross_manifest_lineage_parity_prereg_holdout_and_cross_kind_disjoint
     fit_p = _valid_long_manifest(include_holdout=False)
     fit_raw, fit_sha = _serialize_and_hash(fit_p)
 
-    # 1. Mismatched cost_table_sha256, truth_definition_sha256, bar_source, delay_bars -> rejected.
+    # 1. Mismatched cost_table_sha256, truth_definition_sha256, bar_source, delay_bars -> rejected
+    #    for each exact lineage reason (with valid trial reconciliation config, not masked).
     mutations = (
-        lambda h: h.__setitem__("cost_table_sha256", "1" * 64),
-        lambda h: h["cells"][0].__setitem__("truth_definition_sha256", "2" * 64),
-        lambda h: h["cells"][0].__setitem__("bar_source", "other-bars-1m"),
-        lambda h: h["cells"][0]["early_entry_control"].__setitem__("delay_bars", 10),
+        (
+            lambda h: h.__setitem__("cost_table_sha256", "1" * 64),
+            "export_block_reasons",
+            "holdout_cost_table_sha256_mismatch",
+        ),
+        (
+            lambda h: h["cells"][0].__setitem__("truth_definition_sha256", "2" * 64),
+            "pair_errors",
+            "holdout_cell_identity_mismatch",
+        ),
+        (
+            lambda h: h["cells"][0].__setitem__("bar_source", "other-bars-1m"),
+            "pair_errors",
+            "holdout_cell_identity_mismatch",
+        ),
+        (
+            lambda h: h["cells"][0]["early_entry_control"].__setitem__("delay_bars", 10),
+            "pair_errors",
+            "holdout_cell_delay_mismatch",
+        ),
     )
-    for mutate in mutations:
+    for mutate, bucket, expected_err in mutations:
         hm = _valid_holdout_manifest(fit_sha)
         mutate(hm)
         h_raw, h_sha = _serialize_and_hash(hm)
         vp = verify_paired_manifest_bytes(
-            fit_raw, fit_sha256=fit_sha, holdout_bytes=h_raw, holdout_sha256=h_sha
+            fit_raw,
+            fit_sha256=fit_sha,
+            holdout_bytes=h_raw,
+            holdout_sha256=h_sha,
+            config=_valid_config(),
         )
+        assert vp["fit_overall_admitted"] is True
+        assert vp["holdout_overall_admitted"] is True
         assert vp["paired_admission_passed"] is False
         assert vp["export_eligible"] is False
+        if bucket == "export_block_reasons":
+            assert expected_err in vp["export_block_reasons"]
+        else:
+            assert expected_err in vp["cells"][0]["holdout"]["pair_errors"]
 
     # 2. Neither FIT nor consumer registered holdout interval -> HOLDOUT cannot pick its own.
     unreg_fit = _valid_long_manifest(include_holdout=False)
@@ -1548,10 +1575,15 @@ def test_r2_cross_manifest_lineage_parity_prereg_holdout_and_cross_kind_disjoint
     uh = _valid_holdout_manifest(uf_sha)
     uh_raw, uh_sha = _serialize_and_hash(uh)
     v_unreg = verify_paired_manifest_bytes(
-        uf_raw, fit_sha256=uf_sha, holdout_bytes=uh_raw, holdout_sha256=uh_sha
+        uf_raw,
+        fit_sha256=uf_sha,
+        holdout_bytes=uh_raw,
+        holdout_sha256=uh_sha,
+        config=_valid_config(),
     )
     assert v_unreg["paired_admission_passed"] is False
     assert "holdout_interval_not_preregistered_in_fit" in v_unreg["export_block_reasons"]
+    assert v_unreg["cells"][0]["holdout"]["disjoint_prewall"] is False
 
     # 3. Cross-kind date overlap: FIT label_end_date (Oct 3) > HOLDOUT source_start_date (Oct 2).
     ov_fit = _valid_long_manifest(include_holdout=False)
@@ -1565,10 +1597,15 @@ def test_r2_cross_manifest_lineage_parity_prereg_holdout_and_cross_kind_disjoint
     oh["cells"][0]["label_start_date"] = "2026-10-04"
     oh_raw, oh_sha = _serialize_and_hash(oh)
     v_cross = verify_paired_manifest_bytes(
-        of_raw, fit_sha256=of_sha, holdout_bytes=oh_raw, holdout_sha256=oh_sha
+        of_raw,
+        fit_sha256=of_sha,
+        holdout_bytes=oh_raw,
+        holdout_sha256=oh_sha,
+        config=_valid_config(),
     )
     assert v_cross["paired_admission_passed"] is False
     assert "holdout_cell_dates_not_disjoint" in v_cross["cells"][0]["holdout"]["pair_errors"]
+    assert v_cross["cells"][0]["holdout"]["disjoint_prewall"] is False
 
 
 def test_r2_effective_wall_split_membership_positive_oos_and_exact_reconciliation(
@@ -1583,7 +1620,7 @@ def test_r2_effective_wall_split_membership_positive_oos_and_exact_reconciliatio
     m_wall["split_config"]["holdout_start_ns"] = None
     m_wall["split_config"]["holdout_end_ns"] = None
     m_wall["cells"][0]["source_end_date"] = "2026-10-05"
-    v_w = _verify(m_wall, config=ConsumerConfig(expected_wall_ns=FIT_END_NS))
+    v_w = _verify(m_wall, config=_valid_config(expected_wall_ns=FIT_END_NS))
     assert v_w["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
 
     # 2. Cell source_start_date before active FIT split window MUST FAIL.
@@ -1600,10 +1637,16 @@ def test_r2_effective_wall_split_membership_positive_oos_and_exact_reconciliatio
     m_neg["cells"][0]["early_entry_control"]["control_mean_bps_2x"] = -10.0
     assert _verify(m_neg)["cells"][0]["early_entry"]["status"] == GateStatus.FAIL.value
 
-    # 4. require_early_entry=False with DISCARD early_entry MUST still emit ratchet_scores=None.
+    # 4. require_early_entry=False with DISCARD early_entry admits cell (all 7 gates PASS)
+    #    yet MUST still emit ratchet_scores=None (unmasked with valid trial reconciliation).
     m_disc_ee = _valid_long_manifest()
     m_disc_ee["cells"][0]["early_entry_control"]["delay_bars"] = None
-    v_dee = _verify(m_disc_ee, config=ConsumerConfig(require_early_entry=False))
+    v_dee = _verify(m_disc_ee, config=_valid_config(require_early_entry=False))
+    assert v_dee["overall_admitted"] is True
+    assert v_dee["cells"][0]["cell_admitted"] is True
+    assert (
+        v_dee["cells"][0]["early_entry"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
     assert v_dee["cells"][0]["ratchet_scores"] is None
 
     # 5. Null catalog_snapshot_sha256 -> pit gate DISCARD_INSUFFICIENT_EVIDENCE & not admitted.
@@ -1651,7 +1694,7 @@ def test_r2_no_masking_bytes_subclass_private_pair_and_dir_fd_unlink(
         "status": "NOT_COMPUTED",
         "gated_brier": -0.05,
     }
-    v_vg = _verify(m_vg, config=ConsumerConfig(require_vol_gating_ablation=False))
+    v_vg = _verify(m_vg, config=_valid_config(require_vol_gating_ablation=False))
     assert v_vg["cells"][0]["vol_gating_ablation"]["status"] == GateStatus.FAIL.value
     assert v_vg["overall_admitted"] is False
 
@@ -1661,7 +1704,7 @@ def test_r2_no_masking_bytes_subclass_private_pair_and_dir_fd_unlink(
         "early_oos_mean_bps_2x": -1.0,
         "control_mean_bps_2x": 4.0,
     }
-    v_ee = _verify(m_ee, config=ConsumerConfig(require_early_entry=False))
+    v_ee = _verify(m_ee, config=_valid_config(require_early_entry=False))
     assert v_ee["cells"][0]["early_entry"]["status"] == GateStatus.FAIL.value
     assert v_ee["overall_admitted"] is False
 
@@ -1826,3 +1869,76 @@ def test_r3_all_seven_micro_fixes(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         ), prot
     assert not (tmp_path / "artifacts" / "memory" / "nested").exists()
     assert not (tmp_path / "ARTIFACTS").exists()
+
+
+def test_r4_subdollar_missing_price_stat_error_and_disjoint_prewall_alignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.backtest_manifest_io as iom
+
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # 1a. Removing ONLY 2x entry_price from valid 0.0160 sub-dollar stop -> DISCARD (not FAIL!).
+    sub1 = _valid_long_manifest()
+    for t in ("1x", "2x"):
+        sub1["cells"][0][t]["entry_price"] = 0.80
+        sub1["cells"][0][t]["stop_distance"] = "0.0160"
+    sub1["cells"][0]["2x"]["entry_price"] = None
+    v_sub1 = _verify(sub1)
+    assert (
+        v_sub1["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+    assert v_sub1["overall_admitted"] is False
+
+    # 1b. Independent measured failure alongside missing entry_price MUST still FAIL.
+    sub1_bad_tick = copy.deepcopy(sub1)
+    sub1_bad_tick["cells"][0]["2x"]["stop_distance"] = "0.01605"
+    assert (
+        _verify(sub1_bad_tick)["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"][
+            "status"
+        ]
+        == GateStatus.FAIL.value
+    )
+
+    sub1_bad_1x = copy.deepcopy(sub1)
+    sub1_bad_1x["cells"][0]["1x"]["stop_distance"] = "0.0200"  # 0.02 / 0.80 = 2.5% > 2% cap
+    assert (
+        _verify(sub1_bad_1x)["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"][
+            "status"
+        ]
+        == GateStatus.FAIL.value
+    )
+
+    # 2. Protected-directory stat PermissionError fails closed (ValueError / ManifestRejectionError)
+    #    while absent FileNotFoundError directories are ignored.
+    real_stat = os.stat
+
+    def _deny_templates(
+        path: Any, *, dir_fd: int | None = None, follow_symlinks: bool = True
+    ) -> os.stat_result:
+        if Path(str(path)).name == "templates":
+            raise PermissionError("EACCES simulated")
+        return real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(iom.os, "stat", _deny_templates)
+    with pytest.raises(ManifestRejectionError, match="Cannot stat protected directory"):
+        iom.write_output_atomic(tmp_path / "blocked.json", "{}\n")
+    monkeypatch.setattr(iom.os, "stat", real_stat)
+
+    # 3. disjoint_prewall aligns with PIT/holdout gate (never True on missing label_start_ns).
+    fit_p = _valid_long_manifest(include_holdout=False)
+    fit_raw, fit_sha = _serialize_and_hash(fit_p)
+    no_ls = _valid_holdout_manifest(fit_sha)
+    no_ls["cells"][0]["min_label_start_ns"] = None
+    v_single = _verify(no_ls)
+    assert v_single["cells"][0]["holdout"]["disjoint_prewall"] is False
+    nls_raw, nls_sha = _serialize_and_hash(no_ls)
+    v_paired = verify_paired_manifest_bytes(
+        fit_raw,
+        fit_sha256=fit_sha,
+        holdout_bytes=nls_raw,
+        holdout_sha256=nls_sha,
+        config=_valid_config(),
+    )
+    assert v_paired["cells"][0]["holdout"]["disjoint_prewall"] is False

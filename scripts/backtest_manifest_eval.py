@@ -153,22 +153,37 @@ def _eval_stress(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
 
 
 def _eval_holdout(
-    m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig
+    m: sm.BacktestManifest,
+    c: sm.CellEvidence,
+    cfg: tm.ConsumerConfig,
+    pit_bounds_passed: bool,
 ) -> dict[str, Any]:
     h, sp, wall, thr = c.holdout, m.split_config, tm.PREWALL_WALL_NS, cfg.holdout_min_mean_bps_2x
+    eff_wall = min(
+        wall,
+        cfg.expected_wall_ns if cfg.expected_wall_ns is not None else wall,
+        sp.wall_ns,
+    )
     if h is None and m.window == "HOLDOUT":
         hs, he = sp.holdout_start_ns, sp.holdout_end_ns
         dp = (
-            hs is not None
+            pit_bounds_passed
+            and hs is not None
             and he is not None
-            and sp.fit_end_ns < hs <= he <= wall
+            and sp.fit_end_ns < hs <= he <= eff_wall
             and c.min_input_ts_ns is not None
-            and c.min_input_ts_ns >= hs
-            and c.max_label_end_ns <= he
+            and c.min_label_start_ns is not None
+            and hs <= c.min_input_ts_ns <= c.max_input_ts_ns <= he
+            and hs <= c.min_label_start_ns <= c.max_label_end_ns <= he
         )
         ok = dp and c.tier_2x.n_trades >= cfg.holdout_min_trades and c.tier_2x.mean_bps > thr
+        st = (
+            DISCARD
+            if (c.min_input_ts_ns is None or c.min_label_start_ns is None)
+            else (PASS if ok else FAIL)
+        )
         return {
-            **tm.chk(ok, c.tier_2x.mean_bps, thr, "consumer", "HOLDOUT"),
+            **tm.sc(st, c.tier_2x.mean_bps, thr, "consumer", "HOLDOUT"),
             "disjoint_prewall": dp,
             "paired_verified": False,
         }
@@ -178,7 +193,7 @@ def _eval_holdout(
             "disjoint_prewall": False,
             "paired_verified": False,
         }
-    dp = sp.fit_end_ns < h.start_ns <= h.end_ns <= wall
+    dp = pit_bounds_passed and sp.fit_end_ns < h.start_ns <= h.end_ns <= eff_wall
     ok = (
         dp
         and h.prereg_sha256 == m.prereg_sha256
@@ -215,10 +230,13 @@ def evaluate_cell_verdict(
         ),
     }
     ordered = {gid: gate_map[gid] for gid in _TRADING_GATES}
+    pit_ok = (
+        ordered["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"] == PASS.value
+    )
     ee = _eval_early_entry(c, cfg)
     vol = _eval_vol_gating(c)
     stress = _eval_stress(c, cfg)
-    holdout = _eval_holdout(m, c, cfg)
+    holdout = _eval_holdout(m, c, cfg, pit_ok)
     unk_pg = {k: v for k, v in sorted(c.producer_gates.items()) if k not in _TRADING_GATES}
     all_7 = all(g["status"] == PASS.value for g in ordered.values())
     ee_ok = ee["status"] == PASS.value if cfg.require_early_entry else ee["status"] != FAIL.value

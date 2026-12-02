@@ -59,19 +59,24 @@ def is_rule612_quantized(
     dec = Decimal(stop_distance) if isinstance(stop_distance, str) else Decimal(str(stop_distance))
     if not dec.is_finite() or dec <= 0:
         return False
-    ep_dec = Decimal(str(entry_price)) if entry_price is not None else None
-    tick = (
-        Decimal("0.0001") if (ep_dec is not None and ep_dec < Decimal("1.00")) else Decimal("0.01")
-    )
+    if entry_price is None:
+        subdollar_ceiling = (
+            Decimal("1.00") * Decimal(str(stop_cap)) if stop_cap is not None else None
+        )
+        tick = (
+            Decimal("0.01")
+            if (subdollar_ceiling is not None and dec >= subdollar_ceiling)
+            else Decimal("0.0001")
+        )
+        return (dec % tick) == Decimal("0")
+    ep_dec = Decimal(str(entry_price))
+    tick = Decimal("0.0001") if ep_dec < Decimal("1.00") else Decimal("0.01")
     if (dec % tick) != Decimal("0"):
         return False
-    if ep_dec is not None:
-        implied = dec / ep_dec
-        if stop_cap is not None and implied > Decimal(str(stop_cap)):
-            return False
-        if stop_frac is not None and abs(implied - Decimal(str(stop_frac))) > Decimal("0.002"):
-            return False
-    return True
+    implied = dec / ep_dec
+    if stop_cap is not None and implied > Decimal(str(stop_cap)):
+        return False
+    return stop_frac is None or abs(implied - Decimal(str(stop_frac))) <= Decimal("0.002")
 
 
 def eval_spa_hac_gate(
