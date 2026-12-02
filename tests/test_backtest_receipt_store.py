@@ -10,9 +10,11 @@ import pytest
 from notebooks.convergence_workbench import app
 from scripts.backtest_manifest_types import PREWALL_WALL_NS, ConsumerConfig
 from scripts.verify_backtest_manifest import main as verify
+from scripts.verify_backtest_manifest import verify_paired_manifest_bytes
 from tests.test_manifest_verifier import (
     FIT_END_NS,
     HOLDOUT_START_NS,
+    _serialize_and_hash,
     _valid_holdout_manifest,
     _valid_long_manifest,
     _verify,
@@ -310,7 +312,65 @@ def test_disjoint_claim_covers_registered_fit_cell_missing_from_holdout(receipts
     assert load(receipts) == refused("pair.json", "overlapping_windows")
 
 
-@pytest.mark.parametrize(("net", "hold", "effective"), [(3, 2, 16.76), (2, 3, 16.76), (3, 18, 18)])
+def _pair_with_fit(fit):
+    raw, sha = _serialize_and_hash(fit)
+    hold, hold_sha = _serialize_and_hash(_valid_holdout_manifest(sha))
+    return verify_paired_manifest_bytes(
+        raw,
+        fit_sha256=sha,
+        holdout_bytes=hold,
+        holdout_sha256=hold_sha,
+        config=ConsumerConfig(expected_reconciled_trials=176),
+    )
+
+
+@pytest.mark.parametrize("maximum", [HOLDOUT_START_NS, PREWALL_WALL_NS + 1])
+def test_s3_failed_fit_maximum_blocks_another_cells_holdout(receipts, maximum):
+    fit = _valid_long_manifest(include_holdout=False)
+    fit["cells"][1]["max_label_end_ns"] = maximum
+    verdict = _pair_with_fit(fit)
+    clean, late = verdict["cells"]
+    pit = "pit_causal_wall_2026_10_15"
+    assert clean["gates"][pit]["status"] == "PASS"
+    assert late["gates"][pit]["subchecks"]["prewall_bounds"]["status"] == "FAIL"
+    for cell in verdict["cells"]:
+        assert not cell["holdout"]["disjoint_prewall"] and not cell["paired_admission_passed"]
+        assert "holdout_cell_timestamps_not_disjoint" in cell["holdout"]["pair_errors"]
+    (receipts / "pair.json").write_text(json.dumps(verdict))
+    result = load(receipts)
+    assert result["rejected"] == [] and result["status"] == "OK"
+    assert result["rows"][0]["overall_status"] == "REJECTED"
+    assert result["rows"][0]["admitted_cells"] == 0
+
+
+@pytest.mark.parametrize(
+    ("source_end", "status"),
+    [
+        ("2026-10-16", "FAIL"),
+        (None, "DISCARD_INSUFFICIENT_EVIDENCE"),
+    ],
+)
+def test_s4_disjoint_claim_checks_observed_fit_maximum_in_any_status(receipts, source_end, status):
+    fit = _valid_long_manifest(include_holdout=False)
+    fit["cells"][0]["max_label_end_ns"] = FIT_END_NS - 1
+    fit["cells"][1]["source_end_date"] = source_end
+    verdict = _pair_with_fit(fit)
+    admitted, other = verdict["cells"]
+    pit = "pit_causal_wall_2026_10_15"
+    bound = other["gates"][pit]["subchecks"]["prewall_bounds"]
+    assert bound["status"] == status and bound["observed"] == FIT_END_NS
+    assert admitted["paired_admission_passed"] and not other["paired_admission_passed"]
+    file = receipts / "pair.json"
+    file.write_text(json.dumps(verdict))
+    assert load(receipts)["rows"][0]["admitted_cells"] == 1
+    admitted["holdout"]["observed_min_ts_ns"] = FIT_END_NS
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "overlapping_windows")
+
+
+@pytest.mark.parametrize(
+    ("net", "hold", "effective"), [(3, 2, 3.0), (2, 3, 3.0), (3, 18, 18), (-2, -3, 0.0)]
+)
 def test_s3_and_s4_admit_mean_above_both_configured_floors(receipts, net, hold, effective):
     expected = emit_pair(receipts, config={"min_mean_bps_2x": net, "holdout_min_mean_bps_2x": hold})
     verdict = json.loads((receipts / "pair.json").read_bytes())
@@ -331,19 +391,36 @@ def test_s3_reports_higher_net_floor_for_holdout(receipts):
     assert hold["effective_threshold"] == 18
 
 
-@pytest.mark.parametrize(("mean", "hold_floor"), [(1.0, 0.0), (16.76, 0.0), (18, 18)])
-def test_real_low_expectancy_holdout_is_nonadmitted(receipts, mean, hold_floor):
+def test_genuine_positive_holdout_passes_zero_floor(receipts):
+    expected = emit_pair(receipts, holdout_means=(1.0, 0.75))
+    hold = json.loads((receipts / "pair.json").read_bytes())["cells"][0]["holdout"]
+    assert hold["observed"] == 1.0 and hold["effective_threshold"] == 0.0
+    assert hold["status"] == "PASS" and expected["paired_admission_passed"]
+    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+
+
+@pytest.mark.parametrize(
+    ("mean", "net_floor", "hold_floor"),
+    [
+        (-1, 0, 0),
+        (0, 0, 0),
+        (1, 0, 16.76),
+        (2.99, 3, 2),
+        (3, 3, 2),
+        (3, 2, 3),
+        (18, 0, 18),
+    ],
+)
+def test_real_low_expectancy_holdout_is_nonadmitted(receipts, mean, net_floor, hold_floor):
+    floors = {"min_mean_bps_2x": net_floor, "holdout_min_mean_bps_2x": hold_floor}
     expected = emit_pair(
         receipts,
         holdout_fault="expectancy",
         holdout_means=(mean, 0.75),
-        config={"holdout_min_mean_bps_2x": hold_floor},
+        config=floors,
     )
     source = json.loads((receipts.parent / "holdout.json").read_bytes())
-    verdict = _verify(
-        source,
-        config=ConsumerConfig(expected_reconciled_trials=176, holdout_min_mean_bps_2x=hold_floor),
-    )
+    verdict = _verify(source, config=ConsumerConfig(expected_reconciled_trials=176, **floors))
     assert verdict["cells"][0]["holdout"]["status"] == "FAIL"
     assert not verdict["cells"][0]["cell_admitted"] and not verdict["overall_admitted"]
     assert expected["overall_status"] == "REJECTED" and not expected["paired_admission_passed"]
@@ -353,7 +430,8 @@ def test_real_low_expectancy_holdout_is_nonadmitted(receipts, mean, hold_floor):
 @pytest.mark.parametrize(
     ("mean", "floor", "net_observed", "net_floor", "reason"),
     [
-        (1, 0, 0.75, 0, "invalid_pass_measurement"),
+        (1, -1, 0.75, 0, "invalid_pass_measurement"),
+        (4, 2, 3.5, 3, "inconsistent_holdout_expectancy"),
         (16.76, 16.76, 0.75, 0, "invalid_pass_measurement"),
         (18, 16.76, 18.1, 0, "inconsistent_holdout_expectancy"),
         (18.26, 16.76, 18.1, 18, "inconsistent_holdout_expectancy"),

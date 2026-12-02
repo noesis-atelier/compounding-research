@@ -82,7 +82,8 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
     ids = {c.cell_id for c in v.cells}
     if v.manifest_sha256 == v.holdout_manifest_sha256 or len(ids) != len(v.cells):
         raise _Refusal("invalid_pair")
-    latest_fit, earliest_holdout_min = 0, tm.PREWALL_WALL_NS + 1
+    latest_fit = 0
+    earliest_holdout_min: int | None = None
     for c in v.cells:
         h = c.holdout
         fit_pass = _gates_pass(c.gates, c.direction)
@@ -99,7 +100,7 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         hold_pass = h.holdout_gates is not None and _gates_pass(h.holdout_gates, direction)
         pit = "pit_causal_wall_2026_10_15"
         fit_bound = c.gates[pit].subchecks["prewall_bounds"]
-        if fit_bound.status == "PASS" and fit_bound.observed is not None:
+        if fit_bound.observed is not None:
             latest_fit = max(latest_fit, fit_bound.observed)
         pit_ok = (
             c.gates[pit].status == "PASS"
@@ -132,7 +133,8 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
                     raise _Refusal("invalid_holdout")
                 if hold_min > hold_max:
                     raise _Refusal("overlapping_windows")
-                earliest_holdout_min = min(earliest_holdout_min, hold_min)
+                if earliest_holdout_min is None or hold_min < earliest_holdout_min:
+                    earliest_holdout_min = hold_min
             net = h.holdout_gates["hftbacktest_1x_2x_cost_parity"].subchecks["net_expectancy_2x"]
             if h.status == "PASS" and not valid_holdout_expectancy(h, net):
                 raise _Refusal("inconsistent_holdout_expectancy")
@@ -156,7 +158,7 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         cell_pass = passed and h.paired_verified
         if c.paired_admission_passed != cell_pass or c.export_eligible or c.fit_keep_verified:
             raise _Refusal("invalid_cell_admission")
-    if earliest_holdout_min <= latest_fit:
+    if earliest_holdout_min is not None and earliest_holdout_min <= latest_fit:
         raise _Refusal("overlapping_windows")
     admitted = sum(c.paired_admission_passed for c in v.cells)
     fit_admitted = all(c.cell_admitted for c in v.cells)
