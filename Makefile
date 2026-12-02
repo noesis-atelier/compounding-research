@@ -1,5 +1,9 @@
 .PHONY: up down status index check seal eval topic campaign isolate-workspace
 
+override MLFLOW_DISABLE_TELEMETRY := true
+override DAGSTER_DISABLE_TELEMETRY := 1
+export MLFLOW_DISABLE_TELEMETRY DAGSTER_DISABLE_TELEMETRY
+
 OFFSET ?= 200
 TOPIC ?=
 CLUSTER ?= general-algorithm-search

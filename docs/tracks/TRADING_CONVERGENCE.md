@@ -41,6 +41,15 @@ All three Track A mathematical research workbooks execute fully offline with zer
 
 The exporter reads a JSON array of Noesis `ConvictionSignalInput` objects on stdin. Each signal must supply a positive integer SEC acceptance timestamp at or before its as-of timestamp. Both timestamps are UTC nanoseconds. The inclusive wall is `2026-10-15T23:59:59.999999999Z`, and an earlier per-signal cutoff also applies. Use decimal strings for prices and scores when producing JSON with a binary-float client.
 
+For four integer fields, a numeric string, a float such as `5.0`, or a boolean is rejected instead of being coerced:
+
+- `sec_accepted_ns` and `as_of_ns` are required. This repository's exporter declares them as strict positive integers itself.
+- `hold_days_estimate` and `unprotected_shares_count` are optional. Their strictness is inherited from the Noesis model at the pinned commit `b7ee85e5` (recorded in `UPSTREAM.md`), so it can change when the pin moves.
+
+The optional per-signal cutoff `prewall_cutoff_date` must be written exactly as `YYYY-MM-DD`. Any other string is rejected, including a date padded with spaces or with other whitespace such as a no-break space. This is deliberately stricter than the pinned Noesis model, which trims such padding and would accept the date.
+
+A signal that carries a Noesis `catalyst_factor` object is rejected: a catalyst factor has no SEC acceptance timestamp, and it can affect the signal's rank and leverage. An explicit `"catalyst_factor": null` is treated as no factor and gives the same output as leaving the key out. [ADR-0010](../adr/ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md) requires immutable acceptance or publication timestamps on lane T3 catalysts before they join this export; those catalysts enter it only through a signal's own SEC-timestamped fields, and the Noesis factor object is not the channel.
+
 ```sh
 MAC_BROKER_PORTS=0 uv run --locked --script scripts/export_conviction_rank.py <<'JSON'
 [{"symbol":"QQQ","sec_accepted_ns":1792108799999999998,"as_of_ns":1792108799999999999,"entry_price":"100.00","research_conviction_score":"88.01234567890123456789"}]

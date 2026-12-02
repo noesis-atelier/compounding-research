@@ -39,6 +39,11 @@ export GOMP_SPINCOUNT="${GOMP_SPINCOUNT:-0}"
 export MLFLOW_SERVER_ENABLE_JOB_EXECUTION="${MLFLOW_SERVER_ENABLE_JOB_EXECUTION:-false}"
 export MLFLOW_DISABLE_AGENT_HINT="${MLFLOW_DISABLE_AGENT_HINT:-1}"
 export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
+# Upstream usage telemetry stays off for every portal, whatever the caller exports. MLflow reads
+# DO_NOT_TRACK only as the literal "true". Dagster needs both switches: this variable stops the
+# log uploader; dagster_home/dagster.yaml (start_services) stops collection and the UI script.
+export MLFLOW_DISABLE_TELEMETRY=true
+export DAGSTER_DISABLE_TELEMETRY=1
 
 CONVERGENCE_PORT_OFFSET="${CONVERGENCE_PORT_OFFSET-0}"
 CONVERGENCE_SHARED_XERJ="${CONVERGENCE_SHARED_XERJ-1}"
@@ -491,6 +496,9 @@ start_services() {
   mkdir -p "$STATE_DIR" "$REPO_ROOT/dagster_home" "$REPO_ROOT/mlartifacts" \
     "$REPO_ROOT/artifacts/inspect-logs" "$REPO_ROOT/artifacts/xerj-data" \
     "$REPO_ROOT/artifacts/memory"
+  if [ ! -f "$REPO_ROOT/dagster_home/dagster.yaml" ]; then
+    printf 'telemetry:\n  enabled: false\n' >"$REPO_ROOT/dagster_home/dagster.yaml"
+  fi
   for svc in $SERVICES; do
     if ! launch_service "$svc"; then
       stop_services || true

@@ -5,6 +5,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REAL_HOME="$HOME"
 export PATH="$REAL_HOME/.local/bin:$PATH"
 export DO_NOT_TRACK=1
+export MLFLOW_DISABLE_TELEMETRY=true
+export DAGSTER_DISABLE_TELEMETRY=1
 export XERJ_DISABLE_FEEDBACK=true
 
 if [ "${WORKSPACE_UNBOUNDED_THREADS:-0}" != "1" ]; then

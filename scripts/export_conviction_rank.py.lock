@@ -9,7 +9,7 @@ resolution-markers = [
 
 [manifest]
 requirements = [
-    { name = "noesis", git = "https://github.com/seathatflowsinourveins/noesis.git?rev=a93c478250d9af575d8fa53f3b33f18a61f61aa5" },
+    { name = "noesis", git = "https://github.com/seathatflowsinourveins/noesis.git?rev=b7ee85e5bdc470a42f95c66f7e530a603361b743" },
     { name = "pydantic", specifier = "==2.14.4" },
 ]
 
@@ -1513,7 +1513,7 @@ wheels = [
 [[package]]
 name = "noesis"
 version = "0.1.0"
-source = { git = "https://github.com/seathatflowsinourveins/noesis.git?rev=a93c478250d9af575d8fa53f3b33f18a61f61aa5#a93c478250d9af575d8fa53f3b33f18a61f61aa5" }
+source = { git = "https://github.com/seathatflowsinourveins/noesis.git?rev=b7ee85e5bdc470a42f95c66f7e530a603361b743#b7ee85e5bdc470a42f95c66f7e530a603361b743" }
 dependencies = [
     { name = "alpaca-py" },
     { name = "arch" },
@@ -1530,6 +1530,7 @@ dependencies = [
     { name = "pandas-market-calendars" },
     { name = "pandera" },
     { name = "polars" },
+    { name = "pyarrow" },
     { name = "pydantic" },
     { name = "river" },
     { name = "ruptures" },

@@ -12,14 +12,17 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from dagster import MaterializeResult, MetadataValue
+from dagster import DagsterInstance, MaterializeResult, MetadataValue
+from dagster._core import telemetry_upload as dagster_telemetry_upload
 from evals.convergence_eval import _run_probe, convergence_governance_eval
 from inspect_ai import eval as inspect_eval
+from mlflow.telemetry import utils as mlflow_telemetry_utils
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -1162,6 +1165,16 @@ def test_telemetry_invalid_manifest_custom_providers_and_collector(tmp_path: Pat
     assert "convergence_memory_records_total" in families
 
 
+def _run_isolated_workbench(wb_repo: Path, name: str) -> tuple[list[str], dict[str, Any]]:
+    wb_path = wb_repo / "notebooks" / "convergence_workbench.py"
+    spec = importlib.util.spec_from_file_location(name, wb_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    outputs, defs_ns = mod.app.run()
+    return [getattr(out, "text", str(out)) for out in outputs if out is not None], dict(defs_ns)
+
+
 def test_marimo_workbench_non_empty_jsonl_duckdb_polars_cell(tmp_path: Path) -> None:
     wb_repo = _copy_audit_workspace(tmp_path / "wb_repo")
     mem_dir = wb_repo / "artifacts" / "memory"
@@ -1190,15 +1203,178 @@ def test_marimo_workbench_non_empty_jsonl_duckdb_polars_cell(tmp_path: Path) -> 
     )
     (mem_dir / "blank.jsonl").write_text("\n   \n", encoding="utf-8")
 
-    wb_path = wb_repo / "notebooks" / "convergence_workbench.py"
-    spec = importlib.util.spec_from_file_location("wb_isolated", wb_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    _outputs, defs_ns = mod.app.run()
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_isolated")
     mem_df = defs_ns["mem_df"]
     assert mem_df.height == 2
-    assert set(mem_df["record_id"].to_list()) == {"wb-idea-1", "wb-exp-1"}
+    assert dict(zip(mem_df["record_id"].to_list(), mem_df["outcome"].to_list(), strict=True)) == {
+        "wb-idea-1": "KEEP",
+        "wb-exp-1": "REVERT",
+    }
+    assert dict(zip(mem_df["record_id"].to_list(), mem_df["track"].to_list(), strict=True)) == {
+        "wb-idea-1": "GENERAL_RESEARCH",
+        "wb-exp-1": "TRADING",
+    }
+    memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+    assert "<marimo-table" in memory_view
+    # mo.ui.table serializes row cell values into out.text, anchoring empty-state KEEP assertions.
+    assert "wb-idea-1" in memory_view
+    assert "wb-exp-1" in memory_view
+    assert "KEEP" in memory_view
+    assert "REVERT" in memory_view
+    assert "0 dual-memory records" not in memory_view
+    assert "campaign history" in memory_view.lower()
+    assert "do not establish an admitted trading backtest result" in memory_view.lower()
+    assert defs_ns["sandbox_probe"] == 29
+
+
+def test_marimo_workbench_empty_state_shows_no_invented_result(tmp_path: Path) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_empty_repo")
+    assert not (wb_repo / "artifacts").exists()
+
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_empty_isolated")
+    rendered = "\n".join(texts)
+    assert defs_ns["mem_df"].height == 0
+    assert defs_ns["sandbox_probe"] == 29
+    assert "KEEP" not in rendered
+    assert "PASS" not in rendered
+    assert "admission-grade" not in rendered.lower()
+    assert "producer-attested" not in rendered.lower()
+    assert "no trading result exists yet" not in rendered.lower()
+    memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+    assert "0 dual-memory records" in memory_view
+    assert "campaign history" in memory_view.lower()
+    assert "do not establish an admitted trading backtest result" in memory_view.lower()
+    assert "<marimo-table" not in memory_view
+    receipts_view = next(t for t in texts if "Backtest Receipts" in t)
+    assert "This workbench has verified no trading backtest result" in receipts_view
+    assert "manifest verifier" in receipts_view.lower()
+    assert "<marimo-table" not in receipts_view
+    assert not (wb_repo / "artifacts").exists()
+
+
+def test_marimo_workbench_blank_only_memory_dir_shows_honest_empty_state(tmp_path: Path) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_blank_mem_repo")
+    mem_dir = wb_repo / "artifacts" / "memory"
+    mem_dir.mkdir(parents=True)
+    (mem_dir / "ideation.jsonl").write_text("", encoding="utf-8")
+    (mem_dir / "experimentation.jsonl").write_text("\n   \t\n", encoding="utf-8")
+
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_blank_mem_isolated")
+    rendered = "\n".join(texts)
+    assert defs_ns["mem_df"].height == 0
+    assert defs_ns["sandbox_probe"] == 29
+    assert "KEEP" not in rendered
+    memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+    assert "0 dual-memory records" in memory_view
+    assert "do not establish an admitted trading backtest result" in memory_view.lower()
+    assert "<marimo-table" not in memory_view
+
+
+def test_marimo_workbench_trading_keep_ledger_row_carries_campaign_provenance(
+    tmp_path: Path,
+) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_trading_keep_repo")
+    ledger = DualMemoryLedger(wb_repo / "artifacts" / "memory")
+    ledger.append(
+        MemoryRecord(
+            record_id="wb-trading-keep-1",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.TRADING,
+            hypothesis_summary="Root runner recorded TRADING KEEP campaign action",
+            outcome=RatchetAction.KEEP,
+            fingerprint_tags=("wb", "trading"),
+            correlation_cluster="cluster-trading",
+        )
+    )
+
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_trading_keep_isolated")
+    rendered = "\n".join(texts)
+    mem_df = defs_ns["mem_df"]
+    assert mem_df.height == 1
+    assert mem_df["record_id"].to_list() == ["wb-trading-keep-1"]
+    assert mem_df["track"].to_list() == ["TRADING"]
+    assert mem_df["outcome"].to_list() == ["KEEP"]
+
+    memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+    assert "<marimo-table" in memory_view
+    assert "wb-trading-keep-1" in memory_view
+    assert "TRADING" in memory_view
+    assert "KEEP" in memory_view
+    assert "0 dual-memory records" not in memory_view
+    assert "campaign history" in memory_view.lower()
+    assert "do not establish an admitted trading backtest result" in memory_view.lower()
+
+    receipts_view = next(t for t in texts if "Backtest Receipts" in t)
+    assert "This workbench has verified no trading backtest result" in receipts_view
+    assert "<marimo-table" not in receipts_view
+    assert "admission-grade" not in rendered.lower()
+    assert "producer-attested" not in rendered.lower()
+    assert "no trading result exists yet" not in rendered.lower()
+    assert defs_ns["sandbox_probe"] == 29
+
+
+def test_marimo_workbench_ignores_unverified_local_receipt_files(tmp_path: Path) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_unverified_receipts_repo")
+    ledger = DualMemoryLedger(wb_repo / "artifacts" / "memory")
+    ledger.append(
+        MemoryRecord(
+            record_id="wb-mem-decoupled-1",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.GENERAL_RESEARCH,
+            hypothesis_summary="Ledger view remains decoupled from receipts path",
+            outcome=RatchetAction.REVERT,
+            fingerprint_tags=("wb", "decoupled"),
+            correlation_cluster="cluster-decoupled",
+        )
+    )
+
+    receipts_root = wb_repo / "artifacts" / "receipts"
+    pos_dir = receipts_root / hashlib.sha256(b"positive-verdict-probe").hexdigest()
+    pos_dir.mkdir(parents=True)
+    (pos_dir / "verdict.json").write_text(
+        json.dumps({"status": "PASS", "admitted": True}), encoding="utf-8"
+    )
+
+    post_wall_dir = receipts_root / hashlib.sha256(b"post-wall-market-row").hexdigest()
+    post_wall_dir.mkdir(parents=True)
+    (post_wall_dir / "verdict.json").write_text(
+        json.dumps([{"symbol": "NVDA", "date": "2026-11-01", "close": 210.5}]),
+        encoding="utf-8",
+    )
+
+    external_target = tmp_path / "external_symlink_target.json"
+    external_target.write_text(json.dumps({"leaked": "SYMLINK_PAYLOAD"}), encoding="utf-8")
+    symlink_dir = receipts_root / hashlib.sha256(b"symlink-verdict").hexdigest()
+    symlink_dir.mkdir(parents=True)
+    (symlink_dir / "verdict.json").symlink_to(external_target)
+
+    # First run with only valid JSON files so malformed JSON cannot mask receipt-table rendering.
+    for run_name in ("wb_unverified_valid_receipts", "wb_unverified_with_malformed_receipts"):
+        if run_name == "wb_unverified_with_malformed_receipts":
+            malformed_dir = receipts_root / hashlib.sha256(b"malformed-verdict").hexdigest()
+            malformed_dir.mkdir(parents=True)
+            (malformed_dir / "verdict.json").write_text("{not valid json", encoding="utf-8")
+
+        texts, defs_ns = _run_isolated_workbench(wb_repo, run_name)
+        rendered = "\n".join(texts)
+
+        receipts_view = next(t for t in texts if "Backtest Receipts" in t)
+        assert "This workbench has verified no trading backtest result" in receipts_view
+        assert "<marimo-table" not in receipts_view
+        assert "admission-grade" not in rendered.lower()
+        assert "producer-attested" not in rendered.lower()
+        assert "PASS" not in receipts_view
+        assert "2026-11-01" not in rendered
+        assert "NVDA" not in rendered
+        assert "SYMLINK_PAYLOAD" not in rendered
+
+        mem_df = defs_ns["mem_df"]
+        assert mem_df.height == 1
+        assert mem_df["record_id"].to_list() == ["wb-mem-decoupled-1"]
+        memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+        assert "<marimo-table" in memory_view
+        assert "wb-mem-decoupled-1" in memory_view
+        assert defs_ns["sandbox_probe"] == 29
 
 
 def test_convergence_eval_unknown_probe() -> None:
@@ -1458,6 +1634,21 @@ def test_wave6b_check_sh_osv_classifier_fails_closed_on_unknown_severity(tmp_pat
     # High/Critical (>= 7.0) or fixable low (< 7.0) fails closed (rc=1)
     assert _run_case("high_unfixed", "7.5").returncode == 1
     assert _run_case("fixable_low", "3.1", fixed_ver="1.0.1").returncode == 1
+
+
+def test_research_entry_points_disable_usage_telemetry(
+    telemetry_env: Callable[..., list[str]],
+) -> None:
+    assert telemetry_env(REPO_ROOT, "bash", "scripts/check.sh") == ["true", "1", "true", "true"]
+    for target in ("campaign", "eval"):
+        settings = telemetry_env(REPO_ROOT, "make", "-e", target, "TOPIC=probe")
+        assert settings[:2] == ["true", "1"], target
+
+
+def test_root_docs_use_system_fonts_and_skip_privacy_asset_fetches() -> None:
+    project = tomllib.loads((REPO_ROOT / "zensical.toml").read_text("utf-8"))["project"]
+    assert project["theme"]["font"] is False
+    assert "privacy" not in project.get("plugins", {})
 
 
 def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
@@ -1953,9 +2144,18 @@ def _setup_mock_host_repo(
     (host_repo / "notebooks" / "convergence_workbench.py").write_text("# stub\n", encoding="utf-8")
 
     pid_log = tmp_path / "spawned_pids.log"
+    env_dir = tmp_path / "portal_env"
+    env_dir.mkdir()
     stub_body = (
         "#!/usr/bin/env bash\n"
         f'echo "$$" >> "{pid_log}"\n'
+        f'rec="{env_dir}/$(basename "$0")"\n'
+        "for var in MLFLOW_DISABLE_TELEMETRY DAGSTER_DISABLE_TELEMETRY; do\n"
+        '  printf \'%s=%s\\n\' "$var" "${!var-<unset>}"\n'
+        'done >"$rec.env"\n'
+        'if [ -f "${DAGSTER_HOME:-}/dagster.yaml" ]; then\n'
+        '  cp "$DAGSTER_HOME/dagster.yaml" "$rec.dagster.yaml"\n'
+        "fi\n"
         "trap 'exit 0' TERM INT\n"
         "sleep 30 &\n"
         "wait $!\n"
@@ -2122,3 +2322,84 @@ def test_mac_host_script_cleans_up_when_status_fails_after_readiness(tmp_path: P
             timeout=30,
             check=False,
         )
+
+
+def test_mac_host_script_starts_every_portal_with_upstream_telemetry_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    host_repo, state_dir, pid_log, _count_file, env = _setup_mock_host_repo(tmp_path, ["200"])
+    # An inherited environment must not be able to switch upstream telemetry back on.
+    env = {**env, "MLFLOW_DISABLE_TELEMETRY": "false", "DO_NOT_TRACK": "1"}
+    env.pop("DAGSTER_DISABLE_TELEMETRY", None)
+    host_script = str(host_repo / "scripts" / "convergence_host.sh")
+    env_dir = tmp_path / "portal_env"
+    seen: dict[str, dict[str, str]] = {}
+    try:
+        start_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "start"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert start_proc.returncode == 0, start_proc.stderr or start_proc.stdout
+        for portal in (
+            "zensical",
+            "mlflow",
+            "dagster-webserver",
+            "optuna-dashboard",
+            "inspect",
+            "marimo",
+        ):
+            lines = (env_dir / f"{portal}.env").read_text(encoding="utf-8").splitlines()
+            seen[portal] = dict(line.split("=", 1) for line in lines)
+        dagster_yaml_at_launch = env_dir / "dagster-webserver.dagster.yaml"
+        assert dagster_yaml_at_launch.is_file(), "dagster.yaml must exist before Dagster starts"
+        dagster_cfg = yaml.safe_load(dagster_yaml_at_launch.read_text(encoding="utf-8"))
+    finally:
+        stop_proc = subprocess.run(
+            [bash_bin, host_script, "--state-dir", str(state_dir), "stop"],
+            cwd=str(host_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    assert stop_proc.returncode == 0, stop_proc.stderr or stop_proc.stdout
+    _assert_no_live_pids(pid_log)
+
+    for portal, portal_env in seen.items():
+        assert portal_env["MLFLOW_DISABLE_TELEMETRY"] == "true", portal
+        assert portal_env["DAGSTER_DISABLE_TELEMETRY"] != "<unset>", portal
+    assert dagster_cfg["telemetry"]["enabled"] is False
+
+    # The pinned packages must read those values as "telemetry off". Each control shows the
+    # upstream default is still "on", so this cannot pass vacuously on a CI runner.
+    for name in (
+        "MLFLOW_DISABLE_TELEMETRY",
+        "DO_NOT_TRACK",
+        "DAGSTER_DISABLE_TELEMETRY",
+        "BUILDKITE",
+        "TF_BUILD",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(mlflow_telemetry_utils, "_IS_IN_CI_ENV_OR_TESTING", False)
+    assert mlflow_telemetry_utils.is_telemetry_disabled() is False
+    assert dagster_telemetry_upload.is_running_in_test() is False
+
+    monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", seen["mlflow"]["MLFLOW_DISABLE_TELEMETRY"])
+    monkeypatch.setenv(
+        "DAGSTER_DISABLE_TELEMETRY", seen["dagster-webserver"]["DAGSTER_DISABLE_TELEMETRY"]
+    )
+    assert mlflow_telemetry_utils.is_telemetry_disabled() is True
+    assert dagster_telemetry_upload.is_running_in_test() is True
+
+    monkeypatch.setenv("DAGSTER_HOME", str(host_repo / "dagster_home"))
+    with DagsterInstance.get() as instance:
+        assert not instance.is_ephemeral
+        assert instance.telemetry_enabled is False

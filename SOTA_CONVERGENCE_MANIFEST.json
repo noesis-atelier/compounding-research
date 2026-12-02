@@ -157,28 +157,28 @@
         "user": "1000:1000"
       }
     },
-    "mac_host_script_sha256": "4369c1ad72765390aa2245c1920dbd8e86c09b10698db43001b9e6e158d5b713"
+    "mac_host_script_sha256": "a36b3e4ea19e78c549946aca32149e93e10ba048127eebb465cbadb21610d216"
   },
   "inputs_sha256": {
     "agents_md": "6d5300030c8e8dea18db561ccf237332055b40338c01e96385fef9405287b9d5",
     "atlas_md": "28ab016f35ba3741bac2d826ad6fc1d1879a17bf836835be555c70b2907a78ee",
     "claude_md": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
     "convergence_lanes_yaml": "bd019c362dd52a6be42ae9e945c3fe7ff2e7555b27abc1b85800eea86cf5e51c",
-    "conviction_export": "c9a69ef262dcab40d591bafecf4cf6dd96140e50007f3050ebed2030c0cb6442",
-    "conviction_lock": "226f24140f79b3410896ceecf43d7fae0675cd8778148a9dfc9060f52c57d871",
+    "conviction_export": "72f844242c91fa40a93a341ab65f6cce693b4ce967ac24c38d203be58b09f1b4",
+    "conviction_lock": "3075bd901d7275400efc67a530194c2ec6c530f536b5e24439b696c343612a94",
     "dockerfiles_sha256": "40eb7150a3d423f463140e10569badda20cbfa922c5797014e4e23b3112a6c02",
     "gemini_md": "6d5300030c8e8dea18db561ccf237332055b40338c01e96385fef9405287b9d5",
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
     "src_sha256": "c8513cd934088c9bc095e64e3b99fcb4baaf2ea6eb1371623ea9017914966b1b",
-    "templates_sha256": "dd25c4ed1a1b62ee90fb8ba9e3f9de954c851f9d8e764fea87bb3e34542015ed",
-    "upstream_map_toml": "4f8bc2d94b6d740164f796908cd0649a9db3988c3acee9dd32ab199c09387470",
-    "upstream_md": "10f7f26dc520bbc472836f24853d16d4befbce13a12d2cef298efd18ed5de1cd",
+    "templates_sha256": "91aef455f600728515c93dd2d47d6d9f2e84c15984a02179d37415c20c7a3a61",
+    "upstream_map_toml": "3742842410e300ab2a70e29c87908a0097589a2d9c838d7ee0dd7cad2b761435",
+    "upstream_md": "3218e3ad1b8cc4abb6e63e5f0a5ed757cc78aed651e8160c54c000726ee8990a",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "b93e1bc16ca9dc5d38b9a816d41c8a0e519b511669f95bdc85b4da77ebaf0def",
+  "manifest_sha256": "03f7008ab62d0e3b63cb10b56a3235a5508f6514da20af556036c7c4b377efb2",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
