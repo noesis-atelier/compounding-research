@@ -5,10 +5,13 @@ from __future__ import annotations
 from sota_convergence.contracts import ConvergencePlane, ConvergenceTrack, TrackContract
 
 ALL_SEVEN_PLANES: tuple[ConvergencePlane, ...] = tuple(ConvergencePlane)
+_P, _T = ConvergencePlane, ConvergenceTrack
+_A_P = (_P.P2_REFLECTIVE_OPTIMIZATION, _P.P3_WORLD_MODEL_MEMORY, _P.P5_EVAL_AND_SANDBOX)
+_ARCH_PLANES = (*_A_P, _P.P6_LINEAGE_AND_LEDGER, _P.P7_FALSIFICATION_ORACLE)
 
 TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
-    ConvergenceTrack.TRADING: TrackContract(
-        track=ConvergenceTrack.TRADING,
+    _T.TRADING: TrackContract(
+        track=_T.TRADING,
         title="Quantitative Trading & Pre-Wall Statistical Falsification",
         mutable_surface=(
             "noesis candidate discovery hypotheses & feature specifications",
@@ -43,8 +46,8 @@ TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
         ),
         reference_repo="noesis",
     ),
-    ConvergenceTrack.ARCHITECTURE_ADR: TrackContract(
-        track=ConvergenceTrack.ARCHITECTURE_ADR,
+    _T.ARCHITECTURE_ADR: TrackContract(
+        track=_T.ARCHITECTURE_ADR,
         title="Architecture, Repositories & Bounded Evolvable MADR 4.0 ADRs",
         mutable_surface=(
             "upstream-map.toml plane assignments & UPSTREAM.md provenance ledger",
@@ -66,13 +69,7 @@ TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
             "ast_grep_ruff_ty_shellcheck_gitleaks",
             "zensical_strict_portal_build",
         ),
-        hosted_planes=(
-            ConvergencePlane.P2_REFLECTIVE_OPTIMIZATION,
-            ConvergencePlane.P3_WORLD_MODEL_MEMORY,
-            ConvergencePlane.P5_EVAL_AND_SANDBOX,
-            ConvergencePlane.P6_LINEAGE_AND_LEDGER,
-            ConvergencePlane.P7_FALSIFICATION_ORACLE,
-        ),
+        hosted_planes=_ARCH_PLANES,
         memory_policy=(
             "Consolidate decisions inside 1..12 bounded MADR 4.0 ADRs hosted on Zensical :8010 "
             "and indexed in XERJ :9200; supersede rather than proliferating unbounded ADR sprawl."
@@ -84,8 +81,8 @@ TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
         ),
         reference_repo="sota-research-convergence",
     ),
-    ConvergenceTrack.GENERAL_RESEARCH: TrackContract(
-        track=ConvergenceTrack.GENERAL_RESEARCH,
+    _T.GENERAL_RESEARCH: TrackContract(
+        track=_T.GENERAL_RESEARCH,
         title="General-Purpose Autonomous Scientific & Engineering Convergence",
         mutable_surface=(
             "Bounded target algorithm, prompt/skill artifact, or hypothesis configuration",

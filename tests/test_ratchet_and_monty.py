@@ -104,10 +104,10 @@ def test_ratchet_keep_escalate_and_edge_guards() -> None:
     assert empty_verdicts.action == RatchetAction.REVERT
     assert "empty_verdicts" in empty_verdicts.failed_gates
 
-    for bad_kw in (
-        {"min_improvement": float("nan")},
-        {"min_improvement": float("inf")},
-        {"escalate_hitl_above": float("nan")},
+    for min_imp, hitl in (
+        (float("nan"), None),
+        (float("inf"), None),
+        (0.0, float("nan")),
     ):
         non_finite = evaluate_ratchet(
             candidate_id="cand-nan",
@@ -116,7 +116,8 @@ def test_ratchet_keep_escalate_and_edge_guards() -> None:
             baseline_score=0.5,
             candidate_score=0.9,
             verdicts=_passing_verdicts(ConvergenceTrack.GENERAL_RESEARCH),
-            **bad_kw,
+            min_improvement=min_imp,
+            escalate_hitl_above=hitl,
         )
         assert non_finite.action == RatchetAction.REVERT
         assert "non_finite_score" in non_finite.failed_gates

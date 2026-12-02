@@ -21,6 +21,7 @@ from scripts.backtest_manifest_schema import PairedVerdict
 from sota_convergence.contracts import ConvergenceTrack
 from sota_convergence.tracks import TRACK_REGISTRY
 
+__all__ = ["load_verified_receipts", "validate_paired_verdict"]
 _GATES = set(TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates)
 _CHECKS = {
     # The first subcheck supplies the measurements in each passing S3 gate summary.
@@ -33,9 +34,11 @@ _CHECKS = {
     "mac_broker_ports_zero": "local_and_manifest_ports",
 }
 _BLOCK = "fit_keep_not_verified_in_s3_advisory_mode"
-_LIMIT = 5 * 1024**2
-_MAX_FILES = 256
+_EE_KEYS = frozenset(("early_oos_mean_bps_2x", "control_mean_bps_2x"))
+_LIMIT, _MAX_FILES = 5 * 1024**2, 256
 _DEFAULT = Path(__file__).resolve().parents[1] / "artifacts/backtest_receipts"
+_Meta = tuple[bool, str, tuple[float, float] | None]
+_Row = tuple[dict[str, Any], _Meta]
 
 
 class _Refusal(ValueError):
@@ -72,7 +75,7 @@ def _gates_pass(gates: dict[str, tm.GateResult], direction: str | None) -> bool:
     return all(g.status == "PASS" for g in gates.values())
 
 
-def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
+def _summarize(payload: dict[str, Any], name: str) -> _Row:
     if payload.get("window") != "FIT+HOLDOUT":
         raise _Refusal("not_paired_verdict")
     io.reject_raw_market_rows(payload)
@@ -82,99 +85,98 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
     ids = {c.cell_id for c in v.cells}
     if v.manifest_sha256 == v.holdout_manifest_sha256 or len(ids) != len(v.cells):
         raise _Refusal("invalid_pair")
-    latest_fit = 0
-    earliest_holdout_min: int | None = None
-    net_floors: set[float | None] = set()
-    cost_gate = "hftbacktest_1x_2x_cost_parity"
+    latest_fit, earliest_h, net_floors = 0, None, set[float | None]()
+    cost_g, pit = "hftbacktest_1x_2x_cost_parity", "pit_causal_wall_2026_10_15"
     for c in v.cells:
-        h = c.holdout
+        h, hg = c.holdout, c.holdout.holdout_gates
         fit_pass = _gates_pass(c.gates, c.direction)
-        net_floors.add(c.gates[cost_gate].subchecks["net_expectancy_2x"].effective_threshold)
+        net_floors.add(c.gates[cost_g].subchecks["net_expectancy_2x"].effective_threshold)
         trials = c.gates["dsr_pbo_mintrl_true_trial_n"].subchecks["n_trials_cumulative"]
         if trials.observed != v.n_trials_cumulative or (
             trials.status == "PASS" and v.n_trials_cumulative < len(ids)
         ):
             raise _Refusal("invalid_trials")
-        for key in ("early_entry", "vol_gating_ablation", "holdout"):
-            if not valid_pass_measurement(key, getattr(c, key)):
-                raise _Refusal("invalid_pass_measurement")
+        if any(
+            not valid_pass_measurement(k, getattr(c, k))
+            for k in ("early_entry", "vol_gating_ablation", "holdout")
+        ):
+            raise _Refusal("invalid_pass_measurement")
         direction = None if "holdout_cell_identity_mismatch" in h.pair_errors else c.direction
-        has_hold = h.holdout_gates is not None
-        hold_pass = h.holdout_gates is not None and _gates_pass(h.holdout_gates, direction)
-        pit = "pit_causal_wall_2026_10_15"
-        fit_bound = c.gates[pit].subchecks["prewall_bounds"]
-        if fit_bound.observed is not None:
-            latest_fit = max(latest_fit, fit_bound.observed)
-        pit_ok = (
-            c.gates[pit].status == "PASS"
-            and h.holdout_gates is not None
-            and h.holdout_gates[pit].status == "PASS"
-        )
+        hold_pass = hg is not None and _gates_pass(hg, direction)
+        if (fit_obs := c.gates[pit].subchecks["prewall_bounds"].observed) is not None:
+            latest_fit = max(latest_fit, fit_obs)
+        pit_ok = c.gates[pit].status == "PASS" and hg is not None and hg[pit].status == "PASS"
         if (
             h.holdout_manifest_sha256 != v.holdout_manifest_sha256
             or h.status != ("PASS" if h.paired_verified else "FAIL")
             or h.paired_verified != (h.disjoint_prewall and not h.pair_errors)
             or (h.disjoint_prewall and not pit_ok)
             or (h.paired_verified and not hold_pass)
-            or has_hold == ("missing_cell_in_holdout_manifest" in h.pair_errors)
-            or (has_hold and not hold_pass and v.holdout_overall_admitted)
+            or (hg is not None) == ("missing_cell_in_holdout_manifest" in h.pair_errors)
+            or (hg is not None and not hold_pass and v.holdout_overall_admitted)
         ):
             raise _Refusal("invalid_holdout")
-        if h.holdout_gates is not None:
-            hold_trials = h.holdout_gates["dsr_pbo_mintrl_true_trial_n"].subchecks[
-                "n_trials_cumulative"
-            ]
-            if (
-                trials.status == hold_trials.status == "PASS"
-                and trials.observed != hold_trials.observed
-            ):
+        if hg is not None:
+            ht = hg["dsr_pbo_mintrl_true_trial_n"].subchecks["n_trials_cumulative"]
+            if trials.status == ht.status == "PASS" and trials.observed != ht.observed:
                 raise _Refusal("inconsistent_trial_counts")
             if h.disjoint_prewall:
-                hold_max = h.holdout_gates[pit].subchecks["prewall_bounds"].observed
-                hold_min = h.observed_min_ts_ns
-                if hold_min is None or hold_max is None:
+                h_max, h_min = hg[pit].subchecks["prewall_bounds"].observed, h.observed_min_ts_ns
+                if h_min is None or h_max is None:
                     raise _Refusal("invalid_holdout")
-                if hold_min > hold_max:
+                if h_min > h_max:
                     raise _Refusal("overlapping_windows")
-                if earliest_holdout_min is None or hold_min < earliest_holdout_min:
-                    earliest_holdout_min = hold_min
-            net = h.holdout_gates[cost_gate].subchecks["net_expectancy_2x"]
+                earliest_h = h_min if earliest_h is None else min(earliest_h, h_min)
+            net = hg[cost_g].subchecks["net_expectancy_2x"]
             net_floors.add(net.effective_threshold)
             if h.status == "PASS" and not valid_holdout_expectancy(h, net):
                 raise _Refusal("inconsistent_holdout_expectancy")
-        stress = c.stress_regimes
+        st = c.stress_regimes
         if c.cell_admitted and (
             not fit_pass
             or c.unknown_producer_gates
             or (v.ineligibility_reasons and "holdout_manifest_ineligible" not in h.pair_errors)
             or c.early_entry.status == "FAIL"
             or c.vol_gating_ablation.status == "FAIL"
-            or stress.status not in ("PASS", "UNAVAILABLE_NO_FIT_VINTAGE")
+            or st.status not in ("PASS", "UNAVAILABLE_NO_FIT_VINTAGE")
         ):
             raise _Refusal("invalid_fit_admission")
-        if stress.status != "FAIL" and stress.judged != (stress.status == "PASS"):
+        if st.status != "FAIL" and st.judged != (st.status == "PASS"):
             raise _Refusal("invalid_stress")
-        passed = c.cell_admitted and c.early_entry.status == "PASS"
-        scores = c.ratchet_scores
-        bad_scores = scores and scores.candidate_score <= max(0, scores.baseline_score)
-        if (scores is not None) != passed or bad_scores:
+        ee, sc = c.early_entry, c.ratchet_scores
+        nf_c = c.gates[cost_g].subchecks["net_expectancy_2x"].effective_threshold
+        min_e = max(0.0, float(nf_c)) if nf_c is not None else 0.0
+        ee_m, ee_b = ee.early_oos_mean_bps_2x, ee.control_mean_bps_2x
+        bind_ee = v.prereg_enforced or bool(_EE_KEYS & ee.model_fields_set)
+        bad_ee = bind_ee and (ee_m is None or ee_b is None or ee_m <= max(min_e, ee_b))
+        if ee.status == "PASS" and bad_ee:
             raise _Refusal("invalid_ratchet_scores")
-        cell_pass = passed and h.paired_verified
-        if c.paired_admission_passed != cell_pass or c.export_eligible or c.fit_keep_verified:
+        ok_f = c.cell_admitted and ee.status == "PASS"
+        bad_sc = sc is not None and (
+            sc.candidate_score <= max(min_e, sc.baseline_score)
+            or (bind_ee and (sc.candidate_score != ee_m or sc.baseline_score != ee_b))
+        )
+        if (sc is not None) != ok_f or bad_sc:
+            raise _Refusal("invalid_ratchet_scores")
+        if (
+            c.paired_admission_passed != (ok_f and h.paired_verified)
+            or c.export_eligible
+            or c.fit_keep_verified
+        ):
             raise _Refusal("invalid_cell_admission")
-    if len(net_floors) != 1 or None in net_floors:
+    if len(net_floors) != 1 or (net_floor := next(iter(net_floors))) is None:
         raise _Refusal("inconsistent_net_expectancy_floors")
-    holdout_floors = {c.holdout.effective_threshold for c in v.cells}
-    if len(holdout_floors) != 1 or None in holdout_floors:
+    h_floors = {c.holdout.effective_threshold for c in v.cells}
+    if len(h_floors) != 1 or (hf := next(iter(h_floors))) is None or hf < max(0.0, net_floor):
         raise _Refusal("inconsistent_holdout_floors")
-    if earliest_holdout_min is not None and earliest_holdout_min <= latest_fit:
+    if earliest_h is not None and earliest_h <= latest_fit:
         raise _Refusal("overlapping_windows")
     admitted = sum(c.paired_admission_passed for c in v.cells)
-    fit_admitted = all(c.cell_admitted for c in v.cells)
+    fit_ok = all(c.cell_admitted for c in v.cells)
     pair_ok = all(c.holdout.paired_verified for c in v.cells)
-    overall = pair_ok and fit_admitted and v.holdout_overall_admitted
+    overall = pair_ok and fit_ok and v.holdout_overall_admitted
     passed = overall and admitted == len(v.cells)
-    if v.fit_overall_admitted != fit_admitted:
+    if v.fit_overall_admitted != fit_ok:
         raise _Refusal("invalid_fit_admission")
     blocks = v.export_block_reasons
     if (
@@ -191,20 +193,23 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         not reasons.issubset(c.holdout.pair_errors) for c in v.cells
     ):
         raise _Refusal("invalid_pair_admission")
-    return {
-        "receipt_file": name,
-        "fit_manifest_sha256": v.manifest_sha256,
-        "holdout_manifest_sha256": v.holdout_manifest_sha256,
-        "prereg_sha256": v.prereg_sha256,
-        "paired_verified": pair_ok,
-        "paired_holdout_verified": v.paired_holdout_verified,
-        "paired_admission_passed": passed,
-        "export_eligible": v.export_eligible,
-        "admitted_cells": admitted,
-        "total_cells": len(v.cells),
+    rs = [c.ratchet_scores for c in v.cells if c.paired_admission_passed and c.ratchet_scores]
+    n_ok = admitted if passed and admitted > 0 and len(rs) == admitted else 0
+    sp = (
+        (sum(s.baseline_score for s in rs) / n_ok, sum(s.candidate_score for s in rs) / n_ok)
+        if n_ok
+        else None
+    )
+    row: dict[str, Any] = {"receipt_file": name, "fit_manifest_sha256": v.manifest_sha256}
+    row |= {"holdout_manifest_sha256": v.holdout_manifest_sha256, "prereg_sha256": v.prereg_sha256}
+    row |= {"paired_verified": pair_ok, "paired_holdout_verified": v.paired_holdout_verified}
+    row |= {"paired_admission_passed": passed, "export_eligible": v.export_eligible}
+    row |= {"admitted_cells": admitted, "total_cells": len(v.cells)}
+    row |= {
         "overall_status": "ADMITTED" if passed else "REJECTED",
         "ratchet_decision": "NOT_EVALUATED",
     }
+    return row, (v.prereg_enforced, v.study_id, sp)
 
 
 def _label(name: str) -> str:
@@ -212,7 +217,7 @@ def _label(name: str) -> str:
     return name if safe else "[redacted]"
 
 
-def _read(fd: int, entry: os.DirEntry[str]) -> dict[str, Any]:
+def _read(fd: int, entry: os.DirEntry[str]) -> _Row:
     safe = _label(entry.name) == entry.name and entry.name.endswith(".json")
     if not safe or not entry.is_file(follow_symlinks=False):
         raise _Refusal("unsafe_entry")
@@ -247,20 +252,17 @@ def _directory(path: Path) -> Generator[int]:
         os.close(fd)
 
 
-def load_verified_receipts(receipts_dir: Path | None = None) -> dict[str, Any]:
-    """List up to 256 flat JSON receipts. Missing directories are an honest empty state."""
+def _scan_receipts(
+    receipts_dir: Path | None = None,
+) -> tuple[str, list[dict[str, Any]], dict[str, _Meta], list[dict[str, str]]]:
     root = receipts_dir or Path(os.getenv("COMPOUNDING_RECEIPTS_DIR") or _DEFAULT)
-    rows, rejected = [], []
-    label = _label(root.name)
+    rows, meta, rejected, label = [], {}, [], _label(root.name)
     try:
         if os.getenv("MAC_BROKER_PORTS") != "0":
             raise _Refusal("mac_broker_ports_guard_failed")
         path = root.absolute()
-        if (
-            not root.name
-            or "\x00" in str(path)
-            or any(p.casefold().startswith(".env") for p in path.parts)
-        ):
+        bad_env = any(p.casefold().startswith(".env") for p in path.parts)
+        if not root.name or "\x00" in str(path) or bad_env:
             label = "[redacted]"
             raise _Refusal("unsafe_directory")
         if ".." in path.parts:
@@ -272,7 +274,9 @@ def load_verified_receipts(receipts_dir: Path | None = None) -> dict[str, Any]:
                 raise _Refusal("too_many_files")
             for entry in sorted(batch, key=lambda e: e.name):
                 try:
-                    rows.append(_read(fd, entry))
+                    row, info = _read(fd, entry)
+                    rows.append(row)
+                    meta[row["receipt_file"]] = info
                 except (_Refusal, OSError, ValidationError, tm.ManifestRejectionError) as exc:
                     reason = str(exc) if isinstance(exc, _Refusal) else "invalid_receipt"
                     rejected.append({"receipt_file": _label(entry.name), "reason": reason})
@@ -282,4 +286,13 @@ def load_verified_receipts(receipts_dir: Path | None = None) -> dict[str, Any]:
         reason = str(exc) if isinstance(exc, _Refusal) else "unsafe_directory"
         rejected.append({"receipt_file": label, "reason": reason})
     status = ("OK" if rows else "EMPTY") if not rejected else ("PARTIAL" if rows else "REJECTED")
-    return {"status": status, "rows": rows, "rejected": rejected}
+    return status, rows, meta, rejected
+
+
+validate_paired_verdict = _summarize
+
+
+def load_verified_receipts(receipts_dir: Path | None = None) -> dict[str, Any]:
+    """List up to 256 flat JSON receipts. Missing directories are an honest empty state."""
+    st, rows, _, rej = _scan_receipts(receipts_dir)
+    return {"status": st, "rows": rows, "rejected": rej}

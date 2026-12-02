@@ -6,9 +6,11 @@ from datetime import date
 from typing import Any
 
 try:
+    import scripts.backtest_manifest_gates as gm
     import scripts.backtest_manifest_schema as sm
     import scripts.backtest_manifest_types as tm
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    import backtest_manifest_gates as gm
     import backtest_manifest_schema as sm
     import backtest_manifest_types as tm
 
@@ -221,7 +223,7 @@ def eval_pit_gate(
             cks[name] = tm.sc(DISCARD, 0.0, 1.0, "consumer", "Zero eligible unattested")
         else:
             cks[name] = tm.sc(PASS, 0.0, 0.0, "consumer", "Zero violations")
-    return tm.agg("pit_causal_wall_2026_10_15", cks, c.producer_gates, "prewall_bounds")
+    return gm.agg("pit_causal_wall_2026_10_15", cks, c.producer_gates, "prewall_bounds")
 
 
 def holdout_mean_floor(holdout_floor: float, net_floor: float) -> float:

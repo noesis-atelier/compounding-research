@@ -202,7 +202,7 @@ class CellEvidence(StrictModel):
     definition_id: tm.NonEmpty
     definition_source_sha256: tm.Hex64
     definition_params_sha256: tm.Hex64
-    truth_definition_id: str | None = None
+    truth_definition_id: tm.NonEmpty | None = None
     truth_definition_sha256: tm.Hex64 | None = None
     kind: Literal["IGNITION", "REVERSAL"]
     direction: Literal["LONG", "SHORT", "COMBINED"]
@@ -284,6 +284,7 @@ class PairedVerdict(tm.AdvisoryFlags):
     manifest_sha256: tm.Hex64
     holdout_manifest_sha256: tm.Hex64
     prereg_sha256: tm.Hex64
+    prereg_enforced: bool = False
     compounding_run_id: tm.NonEmpty
     study_id: tm.NonEmpty
     git_commit: tm.Hex40

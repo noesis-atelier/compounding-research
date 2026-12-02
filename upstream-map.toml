@@ -329,6 +329,12 @@ upstream = "pydantic"
 feature = "Paired FIT + HOLDOUT cross-manifest export eligibility verifier"
 max_loc = 300
 
+[files."scripts/backtest_manifest_prereg.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "Pinned trading_prereg.v1.json loader, stricter-wins merger, and live S3+S4 paired manifest promotion verifier"
+max_loc = 300
+
 [files."scripts/verify_backtest_manifest.py"]
 how = "integrate"
 upstream = "pydantic"
@@ -340,4 +346,12 @@ max_loc = 300
 how = "integrate"
 upstream = "pydantic"
 feature = "Read-only schema validation and aggregate projection of offline paired S3 verdicts"
-max_loc = 290
+max_loc = 300
+
+[preregistration.trading_v1]
+path = "configs/trading_prereg.v1.json"
+schema_version = "tier0.compounding-trading-prereg.v1"
+track = "TRADING"
+upstream = "pydantic"
+adr = "docs/adr/ADR-0011-inbound-backtest-evidence-and-consumer-contract.md"
+feature = "Pinned ADR-0011 consumer pre-registration contract (canonical JSON, sealed in SOTA_CONVERGENCE_MANIFEST.json)"

@@ -8,9 +8,11 @@ from statistics import NormalDist
 from typing import Any
 
 try:
+    import scripts.backtest_manifest_gates as gm
     import scripts.backtest_manifest_schema as sm
     import scripts.backtest_manifest_types as tm
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    import backtest_manifest_gates as gm
     import backtest_manifest_schema as sm
     import backtest_manifest_types as tm
 
@@ -84,7 +86,7 @@ def eval_spa_hac_gate(
     pt_a = pt.spa_alpha if pt else None
     j_a = min(m.joint_spa.tier_1x.spa_alpha, m.joint_spa.tier_2x.spa_alpha) if m.joint_spa else None
     eff_pa = min(pt_a, j_a) if (pt_a is not None and j_a is not None) else pt_a
-    spa_a, spa_src, spa_pok = tm.rmax(cfg.spa_alpha, eff_pa)
+    spa_a, spa_src, spa_pok = gm.rmax(cfg.spa_alpha, eff_pa)
     cks: dict[str, dict[str, Any]] = {}
     m_reg = set(m.registered_cell_ids) if m.registered_cell_ids is not None else None
     c_reg = set(cfg.expected_cell_ids) if cfg.expected_cell_ids else None
@@ -143,7 +145,7 @@ def eval_spa_hac_gate(
     hlz_c = NormalDist().inv_cdf(1.0 - 0.00135 / max(1, n_eff))
     pt_h = pt.hac_t_min if pt else None
     ph = [v for v in (pt_h, t1.hlz_t_hurdle, t2.hlz_t_hurdle) if v is not None]
-    hac_min, hac_src, hac_pok = tm.rmin(
+    hac_min, hac_src, hac_pok = gm.rmin(
         max(cfg.hac_t_min, hlz_c), max(ph) if pt_h is not None else None
     )
     eff_hac = max(hac_min, max(ph)) if ph else hac_min
@@ -164,14 +166,14 @@ def eval_spa_hac_gate(
 
     hs = c.hansen_spa_and_newey_west_hac
     dml, mp = (hs.doubleml, hs.mapie) if hs is not None else (None, None)
-    dml_p, dml_src, dml_pok = tm.rmax(cfg.doubleml_p_max, pt.doubleml_p_max if pt else None)
+    dml_p, dml_src, dml_pok = gm.rmax(cfg.doubleml_p_max, pt.doubleml_p_max if pt else None)
     if dml is None:
         cks["doubleml"] = tm.sc(DISCARD, None, dml_p, dml_src, "Missing DoubleML")
     else:
         ok = 0.0 <= dml.p_value <= 1.0 and dml.ate > cfg.doubleml_ate_min and dml.p_value < dml_p
         cks["doubleml"] = tm.chk_req(ok, dml_pok, dml.p_value, dml_p, dml_src, "DoubleML")
 
-    m_min, m_src, m_pok = tm.rmin(cfg.mapie_min_coverage, pt.mapie_min_coverage if pt else None)
+    m_min, m_src, m_pok = gm.rmin(cfg.mapie_min_coverage, pt.mapie_min_coverage if pt else None)
     if mp is None:
         cks["mapie"] = tm.sc(DISCARD, None, m_min, m_src, "Missing MAPIE")
     else:
@@ -184,7 +186,7 @@ def eval_spa_hac_gate(
             and mp.empirical_coverage >= ecov
         )
         cks["mapie"] = tm.chk_req(ok, m_pok, mp.empirical_coverage, ecov, esrc, "MAPIE")
-    return tm.agg("hansen_spa_and_newey_west_hac", cks, c.producer_gates, "joint_spa")
+    return gm.agg("hansen_spa_and_newey_west_hac", cks, c.producer_gates, "joint_spa")
 
 
 def eval_risk_gate(
@@ -193,8 +195,8 @@ def eval_risk_gate(
     t1, t2, pt = c.tier_1x, c.tier_2x, m.thresholds
     c_stop = min(tm.IMMUTABLE_MAX_STOP_FRAC, cfg.rule612_stop_frac_max)
     c_dd = min(tm.IMMUTABLE_MAX_DRAWDOWN_ABS_PCT, cfg.session_drawdown_abs_max_pct)
-    s_max, s_src, s_pok = tm.rmax(c_stop, pt.rule612_stop_frac_max if pt else None)
-    d_max, d_src, d_pok = tm.rmax(c_dd, pt.session_drawdown_abs_max_pct if pt else None)
+    s_max, s_src, s_pok = gm.rmax(c_stop, pt.rule612_stop_frac_max if pt else None)
+    d_max, d_src, d_pok = gm.rmax(c_dd, pt.session_drawdown_abs_max_pct if pt else None)
     cks: dict[str, dict[str, Any]] = {}
     if cfg.expected_risk_kernel_sha256 and m.risk_kernel_sha256 != cfg.expected_risk_kernel_sha256:
         cks["risk_kernel"] = tm.sc(FAIL, 0.0, 1.0, "consumer", "risk_kernel_sha256 mismatch")
@@ -240,4 +242,4 @@ def eval_risk_gate(
         )
     else:
         cks["quantized"] = tm.sc(PASS, 1.0, 1.0, "consumer", "Rule-612 tick verified")
-    return tm.agg("decimal_rule612_and_drawdown_invariants", cks, c.producer_gates, "rule612_stop")
+    return gm.agg("decimal_rule612_and_drawdown_invariants", cks, c.producer_gates, "rule612_stop")

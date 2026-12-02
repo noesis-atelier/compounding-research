@@ -235,6 +235,7 @@ def _copy_repo_for_mutation(tmp_path: Path) -> Path:
         assert src_file.is_file(), f"Missing required repo file for mutation: {src_file}"
         shutil.copy2(src_file, repo_copy / fname, follow_symlinks=False)
     for dname in (
+        "configs",
         "rules",
         "scripts",
         "docker",
@@ -1259,8 +1260,10 @@ class TestTier2BoundaryAndFailClosed:
             "scripts/backtest_manifest_stats.py",
             "scripts/backtest_manifest_eval.py",
             "scripts/backtest_manifest_pair.py",
+            "scripts/backtest_manifest_prereg.py",
             "scripts/backtest_receipt_store.py",
             "scripts/verify_backtest_manifest.py",
+            "configs",
             "src",
             "notebooks",
             "upstream-map.toml",
@@ -2479,8 +2482,10 @@ class TestTier4RealWorldWorkflows:
             "scripts/backtest_manifest_stats.py",
             "scripts/backtest_manifest_eval.py",
             "scripts/backtest_manifest_pair.py",
+            "scripts/backtest_manifest_prereg.py",
             "scripts/backtest_receipt_store.py",
             "scripts/verify_backtest_manifest.py",
+            "configs",
             "src",
             "notebooks",
             "upstream-map.toml",

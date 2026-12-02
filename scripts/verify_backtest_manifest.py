@@ -16,12 +16,14 @@ try:
     import scripts.backtest_manifest_eval as em
     import scripts.backtest_manifest_io as iom
     import scripts.backtest_manifest_pair as pm
+    import scripts.backtest_manifest_prereg as prm
     import scripts.backtest_manifest_schema as sm
     import scripts.backtest_manifest_types as tm
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     import backtest_manifest_eval as em
     import backtest_manifest_io as iom
     import backtest_manifest_pair as pm
+    import backtest_manifest_prereg as prm
     import backtest_manifest_schema as sm
     import backtest_manifest_types as tm
 
@@ -32,6 +34,7 @@ IMMUTABLE_MAX_DRAWDOWN_ABS_PCT = tm.IMMUTABLE_MAX_DRAWDOWN_ABS_PCT
 PREWALL_WALL_NS = tm.PREWALL_WALL_NS
 VERDICT_SCHEMA_VERSION = tm.VERDICT_SCHEMA_VERSION
 load_consumer_config = iom.load_consumer_config
+load_prereg_config = prm.load_prereg_config
 load_verifier_config = iom.load_verifier_config
 
 __all__ = [
@@ -42,6 +45,7 @@ __all__ = [
     "PREWALL_WALL_NS",
     "VERDICT_SCHEMA_VERSION",
     "load_consumer_config",
+    "load_prereg_config",
     "load_verifier_config",
     "main",
     "verify_manifest_bytes",
@@ -76,45 +80,68 @@ def _evaluate_manifest_payload(
         manifest = sm.BacktestManifest.model_validate(payload)
     except ValidationError as exc:
         raise tm.ManifestRejectionError(f"Manifest schema validation failed: {exc}") from exc
-
     cfg = config or tm.ConsumerConfig()
-    if cfg.expected_prereg_sha256 and manifest.prereg_sha256 != cfg.expected_prereg_sha256:
-        raise tm.ManifestRejectionError("Manifest prereg_sha256 does not match consumer config.")
-    if cfg.expected_study_id and manifest.study_id != cfg.expected_study_id:
-        raise tm.ManifestRejectionError("Manifest study_id does not match consumer config.")
-    if cfg.expected_git_commit and manifest.git_commit != cfg.expected_git_commit:
-        raise tm.ManifestRejectionError("Manifest git_commit does not match consumer config.")
-    if (
-        cfg.expected_catalog_snapshot_sha256
-        and manifest.catalog_snapshot_sha256 != cfg.expected_catalog_snapshot_sha256
+    for c_attr, m_attr in (
+        ("expected_prereg_sha256", "prereg_sha256"),
+        ("expected_study_id", "study_id"),
+        ("expected_git_commit", "git_commit"),
+        ("expected_catalog_snapshot_sha256", "catalog_snapshot_sha256"),
     ):
-        raise tm.ManifestRejectionError("Manifest catalog_snapshot_sha256 mismatch.")
+        if (exp := getattr(cfg, c_attr)) and getattr(manifest, m_attr) != exp:
+            raise tm.ManifestRejectionError(f"Manifest {m_attr} does not match consumer config.")
     if cfg.expected_cell_ids:
-        exp = set(cfg.expected_cell_ids)
-        if {c.cell_id for c in manifest.cells} != exp or (
-            manifest.registered_cell_ids is not None and set(manifest.registered_cell_ids) != exp
+        exp_c = set(cfg.expected_cell_ids)
+        if {c.cell_id for c in manifest.cells} != exp_c or (
+            manifest.registered_cell_ids is not None and set(manifest.registered_cell_ids) != exp_c
         ):
             raise tm.ManifestRejectionError("Manifest cell_ids do not match pre-registered cells.")
-
-    ineligible: list[str] = []
-    if manifest.synthetic:
-        ineligible.append("synthetic_manifest")
-    if not manifest.promotion_eligible:
-        ineligible.append("producer_not_promotion_eligible")
-    if manifest.harmful_shift_detected or (
-        manifest.shadow is not None and manifest.shadow.harmful_shift_detected
-    ):
-        ineligible.append("harmful_shift_detected")
-    if manifest.catalog_snapshot_sha256 is None:
-        ineligible.append("missing_catalog_snapshot_sha256")
-    if manifest.registered_cell_ids is None:
-        ineligible.append("missing_registered_cell_ids")
-
+    if cfg.expected_cell_bindings:
+        for cell in manifest.cells:
+            obs = (
+                cell.definition_id,
+                cell.definition_source_sha256,
+                cell.definition_params_sha256,
+                cell.trigger_timeframe,
+                cell.kind,
+                cell.direction,
+            )
+            if cfg.expected_cell_bindings.get(cell.cell_id) != obs:
+                raise tm.ManifestRejectionError(
+                    f"Manifest cell binding mismatch for {cell.cell_id}."
+                )
+    prereg_enforced = bool(
+        tm.is_prereg_enforced(cfg)
+        and cfg.expected_prereg_sha256
+        and cfg.expected_cell_ids
+        and cfg.expected_cell_bindings
+        and cfg.expected_fit_start_ns is not None
+        and cfg.expected_fit_end_ns is not None
+        and cfg.expected_holdout_start_ns is not None
+        and cfg.expected_holdout_end_ns is not None
+        and cfg.expected_wall_ns is not None
+        and (
+            cfg.control_entry_delay_bars is not None or cfg.control_entry_delay_seconds is not None
+        )
+    )
+    ineligible = [
+        tag
+        for cond, tag in (
+            (manifest.synthetic, "synthetic_manifest"),
+            (not manifest.promotion_eligible, "producer_not_promotion_eligible"),
+            (
+                manifest.harmful_shift_detected
+                or (manifest.shadow is not None and manifest.shadow.harmful_shift_detected),
+                "harmful_shift_detected",
+            ),
+            (manifest.catalog_snapshot_sha256 is None, "missing_catalog_snapshot_sha256"),
+            (manifest.registered_cell_ids is None, "missing_registered_cell_ids"),
+        )
+        if cond
+    ]
     cells = [
         em.evaluate_cell_verdict(manifest, cell, cfg, ineligible)
         for cell in sorted(manifest.cells, key=lambda c: c.cell_id)
     ]
-    overall_admitted = (not ineligible) and all(c["cell_admitted"] for c in cells)
     verdict = {
         "schema_version": tm.VERDICT_SCHEMA_VERSION,
         "manifest_sha256": verified_sha256,
@@ -123,13 +150,14 @@ def _evaluate_manifest_payload(
         "paired_admission_passed": False,
         "fit_keep_verified": False,
         "prereg_sha256": manifest.prereg_sha256,
+        "prereg_enforced": prereg_enforced,
         "compounding_run_id": manifest.compounding_run_id,
         "study_id": manifest.study_id,
         "git_commit": manifest.git_commit,
         "n_trials_cumulative": manifest.n_trials_cumulative,
         "window": manifest.window,
         "advisory_only": True,
-        "overall_admitted": overall_admitted,
+        "overall_admitted": (not ineligible) and all(c["cell_admitted"] for c in cells),
         "export_eligible": False,
         "ineligibility_reasons": ineligible,
         "export_block_reasons": [
@@ -151,8 +179,7 @@ def verify_manifest_bytes(
     payload, actual = _verify_bytes_and_parse(
         raw_bytes, expected_sha256=expected_sha256, max_bytes=max_bytes
     )
-    _, verdict = _evaluate_manifest_payload(payload, verified_sha256=actual, config=config)
-    return verdict
+    return _evaluate_manifest_payload(payload, verified_sha256=actual, config=config)[1]
 
 
 def verify_manifest_file(
@@ -183,12 +210,12 @@ def verify_paired_manifest_bytes(
     fit_p, fit_sha = _verify_bytes_and_parse(
         fit_bytes, expected_sha256=fit_sha256, max_bytes=max_bytes
     )
-    hold_p, hold_sha = _verify_bytes_and_parse(
+    h_p, h_sha = _verify_bytes_and_parse(
         holdout_bytes, expected_sha256=holdout_sha256, max_bytes=max_bytes
     )
     fm, fit_v = _evaluate_manifest_payload(fit_p, verified_sha256=fit_sha, config=cfg)
-    hm, hold_v = _evaluate_manifest_payload(hold_p, verified_sha256=hold_sha, config=cfg)
-    return pm._evaluate_paired_verdict(fm, fit_v, fit_sha, hm, hold_v, hold_sha, cfg)
+    hm, hold_v = _evaluate_manifest_payload(h_p, verified_sha256=h_sha, config=cfg)
+    return pm._evaluate_paired_verdict(fm, fit_v, fit_sha, hm, hold_v, h_sha, cfg)
 
 
 def verify_paired_manifests(
@@ -224,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--holdout-manifest", type=Path, default=None)
     parser.add_argument("--holdout-sha256", default=None)
+    parser.add_argument("--prereg-file", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
@@ -233,7 +261,12 @@ def main(argv: list[str] | None = None) -> int:
             raise tm.ManifestRejectionError(
                 "Both --holdout-manifest and --holdout-sha256 must be provided together."
             )
-        cfg = iom.load_consumer_config(args.config) if args.config is not None else None
+        over = iom.load_consumer_config(args.config) if args.config is not None else None
+        cfg = (
+            load_prereg_config(args.prereg_file, override_config=over)[0]
+            if args.prereg_file
+            else over
+        )
         if args.holdout_manifest is not None:
             verdict = verify_paired_manifests(
                 args.manifest,
@@ -249,7 +282,9 @@ def main(argv: list[str] | None = None) -> int:
         serialized = json.dumps(verdict, indent=2, sort_keys=True) + "\n"
         if args.output is not None:
             inps = tuple(
-                p for p in (args.manifest, args.holdout_manifest, args.config) if p is not None
+                p
+                for p in (args.manifest, args.holdout_manifest, args.prereg_file, args.config)
+                if p
             )
             iom.write_output_atomic(args.output, serialized, forbidden_inputs=inps)
         else:

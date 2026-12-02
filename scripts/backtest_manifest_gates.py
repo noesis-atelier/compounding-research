@@ -16,14 +16,45 @@ PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 _VALID_VAR_SOURCES = frozenset(("caller", "empirical_trials"))
 
 
+def _rbound(c: float, p: float | None, gt: bool) -> tuple[float, str, bool]:
+    if p is None:
+        return float(c), "missing_producer_threshold", False
+    if (c > p) if gt else (c < p):
+        return float(c), "consumer", True
+    return (float(p), "producer", True) if p != c else (float(c), "both", True)
+
+
+def rmin(c: float, p: float | None) -> tuple[float, str, bool]:
+    return _rbound(c, p, True)
+
+
+def rmax(c: float, p: float | None) -> tuple[float, str, bool]:
+    return _rbound(c, p, False)
+
+
+def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str) -> dict[str, Any]:
+    fails = [k for k, v in cks.items() if v["status"] == FAIL.value]
+    discs = [k for k, v in cks.items() if v["status"] == DISCARD.value]
+    if fails or discs:
+        ks, st = (fails, FAIL) if fails else (discs, DISCARD)
+        gov, note = cks[ks[0]], "; ".join(f"{k}: {cks[k]['notes']}" for k in ks)
+    elif pg.get(gid) is False:
+        gov, st, note = cks[pri], DISCARD, f"Producer vetoed {gid}."
+    else:
+        gov, st, note = cks[pri], PASS, "All criteria satisfied."
+    d = {"gate_id": gid, "status": st.value, "observed": gov["observed"], "notes": note}
+    e = {"effective_threshold": gov["effective_threshold"], "subchecks": cks}
+    return d | e | {"threshold_source": gov["threshold_source"]}
+
+
 def eval_costs_gate(
     m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig
 ) -> dict[str, Any]:
     t1, t2, pt = c.tier_1x, c.tier_2x, m.thresholds
-    c_min, c_src, c_pok = tm.rmin(
+    c_min, c_src, c_pok = rmin(
         cfg.cost_bps_per_side_1x_min, pt.cost_bps_per_side_1x_min if pt else None
     )
-    l1_min, l1_src, l1_pok = tm.rmin(cfg.l1_coverage_min, pt.l1_coverage_min if pt else None)
+    l1_min, l1_src, l1_pok = rmin(cfg.l1_coverage_min, pt.l1_coverage_min if pt else None)
     cks: dict[str, dict[str, Any]] = {}
     if t1.absent_raw_gate1 or t2.absent_raw_gate1:
         cks["raw_gate1"] = tm.sc(FAIL, 1.0, 0.0, "consumer", "absent_raw_gate1=True")
@@ -68,7 +99,7 @@ def eval_costs_gate(
         else:
             b = min(float(t1.borrow_cost_bps or 0.0), float(t2.borrow_cost_bps or 0.0))
             cks["short_borrow"] = tm.chk(b >= b_min, b, b_min, "consumer", "SHORT borrow")
-    return tm.agg("hftbacktest_1x_2x_cost_parity", cks, c.producer_gates, "cost_tier_parity")
+    return agg("hftbacktest_1x_2x_cost_parity", cks, c.producer_gates, "cost_tier_parity")
 
 
 def _q_ord(t: sm.CostTierEvidence) -> bool:
@@ -86,10 +117,10 @@ def eval_cpcv_gate(
     pt_s = pt.cpcv_min_samples if pt else None
     prod_s = max(pt_s, tier_min) if (pt_s is not None and tier_min is not None) else pt_s
     ps_flt = float(prod_s) if prod_s is not None else None
-    s_min, s_src, s_pok = tm.rmin(float(cfg.cpcv_min_samples), ps_flt)
+    s_min, s_src, s_pok = rmin(float(cfg.cpcv_min_samples), ps_flt)
     eff_s = max(s_min, float(tier_min)) if tier_min is not None else s_min
     pp = float(pt.cpcv_min_oos_paths) if pt and pt.cpcv_min_oos_paths is not None else None
-    p_min, p_src, p_pok = tm.rmin(float(cfg.cpcv_min_oos_paths), pp)
+    p_min, p_src, p_pok = rmin(float(cfg.cpcv_min_oos_paths), pp)
     ok_s = (
         t1.cpcv_splits == t2.cpcv_splits == es
         and t1.cpcv_oos_paths == t2.cpcv_oos_paths == ep
@@ -125,15 +156,15 @@ def eval_cpcv_gate(
         cks["embargo"] = tm.chk(ok_e, float(min(e1, e2)), float(max(h1, h2)), "consumer", "Embargo")
     if any(t.params_fitted and t.refit_per_fold is not True for t in (t1, t2)):
         cks["refit_per_fold"] = tm.sc(DISCARD, 0.0, 1.0, "consumer", "refit_per_fold required")
-    return tm.agg("cpcv_min_16_samples", cks, c.producer_gates, "samples")
+    return agg("cpcv_min_16_samples", cks, c.producer_gates, "samples")
 
 
 def eval_dsr_pbo_gate(
     m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig
 ) -> dict[str, Any]:
     t1, t2, pt = c.tier_1x, c.tier_2x, m.thresholds
-    d_min, d_src, d_pok = tm.rmin(cfg.dsr_min, pt.dsr_min if pt else None)
-    p_max, p_src, p_pok = tm.rmax(cfg.pbo_max, pt.pbo_max if pt else None)
+    d_min, d_src, d_pok = rmin(cfg.dsr_min, pt.dsr_min if pt else None)
+    p_max, p_src, p_pok = rmax(cfg.pbo_max, pt.pbo_max if pt else None)
     m_rec, c_rec = m.mlflow_reconciled_trials, cfg.expected_reconciled_trials
     reg_len = len(m.registered_cell_ids) if m.registered_cell_ids else 0
     nf = max(cfg.n_trials_floor, len(m.cells), reg_len, m_rec or 0, c_rec or 0)
@@ -187,4 +218,4 @@ def eval_dsr_pbo_gate(
     else:
         obs = min(float(t1.sr_trials_std or 0.0), float(t2.sr_trials_std or 0.0))
         cks["sr_trials_std"] = tm.chk(obs >= v_min, obs, v_min, "consumer", "Trial Sharpe std")
-    return tm.agg("dsr_pbo_mintrl_true_trial_n", cks, c.producer_gates, "dsr")
+    return agg("dsr_pbo_mintrl_true_trial_n", cks, c.producer_gates, "dsr")
