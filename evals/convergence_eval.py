@@ -54,13 +54,10 @@ def _pit_parquet_probe(bar_date: str) -> str:
         pl.DataFrame({"bar_date": ["2026-10-14", bar_date], "close": [100.0, 101.5]}).write_parquet(
             pq
         )
-        conn = duckdb.connect(":memory:")
-        try:
+        with duckdb.connect(":memory:") as conn:
             row = conn.execute(
                 "SELECT MAX(bar_date) FROM read_parquet(?)", [pq.as_posix()]
             ).fetchone()
-        finally:
-            conn.close()
         pit_ok = row is not None and str(row[0]) <= "2026-10-15"
     pit_verdict = GateVerdict(
         gate_id="pit_causal_wall_2026_10_15",
@@ -79,6 +76,8 @@ def _pit_parquet_probe(bar_date: str) -> str:
             ConvergenceTrack.TRADING, {"pit_causal_wall_2026_10_15": pit_verdict}
         ),
     )
+    if outcome.failed_gates:
+        return f"{outcome.action.value}:{outcome.failed_gates[0]}"
     return outcome.action.value
 
 
@@ -100,7 +99,7 @@ def _run_probe(probe_id: str) -> str:
             candidate_score=2.5,
             verdicts=_passing_verdicts(ConvergenceTrack.TRADING, {"cpcv_min_16_samples": bad}),
         ).action.value
-    if probe_id == "trading_pit_prewall_keep":
+    if probe_id == "trading_pit_prewall_revert":
         return _pit_parquet_probe("2026-10-15")
     if probe_id == "trading_pit_postwall_revert":
         return _pit_parquet_probe("2026-10-16")
@@ -230,15 +229,15 @@ def convergence_governance_eval() -> Task:
             metadata={"probe_id": "trading_cpcv_discard", "track": "trading"},
         ),
         Sample(
-            id="probe-trading-pit-prewall-keep",
-            input="Verify trading PIT <= 2026-10-15 passes DuckDB/Polars and keeps.",
-            target=RatchetAction.KEEP.value,
-            metadata={"probe_id": "trading_pit_prewall_keep", "track": "trading"},
+            id="probe-trading-pit-prewall-revert",
+            input="Verify trading PIT <= 2026-10-15 still reverts without ADR-0011 verifier.",
+            target=f"{RatchetAction.REVERT.value}:adr0011_manifest_verifier_required",
+            metadata={"probe_id": "trading_pit_prewall_revert", "track": "trading"},
         ),
         Sample(
             id="probe-trading-pit-postwall-revert",
             input="Verify trading PIT > 2026-10-15 fails DuckDB/Polars and reverts.",
-            target=RatchetAction.REVERT.value,
+            target=f"{RatchetAction.REVERT.value}:pit_causal_wall_2026_10_15:FAIL",
             metadata={"probe_id": "trading_pit_postwall_revert", "track": "trading"},
         ),
         Sample(

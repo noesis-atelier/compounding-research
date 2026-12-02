@@ -1318,17 +1318,20 @@ def test_marimo_workbench_trading_keep_ledger_row_carries_campaign_provenance(
     tmp_path: Path,
 ) -> None:
     wb_repo = _copy_audit_workspace(tmp_path / "wb_trading_keep_repo")
-    ledger = DualMemoryLedger(wb_repo / "artifacts" / "memory")
-    ledger.append(
-        MemoryRecord(
-            record_id="wb-trading-keep-1",
-            kind=MemoryKind.EXPERIMENTATION,
-            track=ConvergenceTrack.TRADING,
-            hypothesis_summary="Root runner recorded TRADING KEEP campaign action",
-            outcome=RatchetAction.KEEP,
-            fingerprint_tags=("wb", "trading"),
-            correlation_cluster="cluster-trading",
-        )
+    # Simulate a pre-S1 persisted TRADING/KEEP row on disk without calling DualMemoryLedger.append.
+    mem_dir = wb_repo / "artifacts" / "memory"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+    historical_row = MemoryRecord(
+        record_id="wb-trading-keep-1",
+        kind=MemoryKind.IDEATION,
+        track=ConvergenceTrack.TRADING,
+        hypothesis_summary="Root runner recorded TRADING KEEP campaign action",
+        outcome=RatchetAction.KEEP,
+        fingerprint_tags=("wb", "trading"),
+        correlation_cluster="cluster-trading",
+    )
+    (mem_dir / "ideation.jsonl").write_text(
+        historical_row.model_dump_json() + "\n", encoding="utf-8"
     )
 
     texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_trading_keep_isolated")

@@ -19,6 +19,8 @@ DEFAULT_MONTY_LIMITS: pydantic_monty.ResourceLimits = {
     "max_memory": 64 * 1024 * 1024,
     "max_recursion_depth": 128,
 }
+_TRADING = sc.ConvergenceTrack.TRADING
+_TRADING_VERIFIER_MSG = "TRADING promotion requires ADR-0011 manifest verifier."
 
 
 def evaluate_ratchet(
@@ -80,6 +82,8 @@ def evaluate_ratchet(
             f" + {min_improvement:.6g}."
         )
         return _out(rev, ("no_strict_improvement",), msg)
+    if track == _TRADING:
+        return _out(rev, ("adr0011_manifest_verifier_required",), _TRADING_VERIFIER_MSG)
     if escalate_hitl_above is not None and candidate_score >= escalate_hitl_above:
         msg = f"Passed all {len(verdicts)} oracle gates and crossed HITL {escalate_hitl_above:.6g}."
         return _out(sc.RatchetAction.ESCALATE_HITL, (), msg)
@@ -97,6 +101,8 @@ class DualMemoryLedger:
         return self.memory_dir / name
 
     def append(self, record: sc.MemoryRecord) -> Path:
+        if record.track == _TRADING and record.outcome != sc.RatchetAction.REVERT:
+            raise ValueError(_TRADING_VERIFIER_MSG)
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         target = self.path_for(record.kind)
         with target.open("a", encoding="utf-8") as handle:
@@ -104,9 +110,7 @@ class DualMemoryLedger:
         return target
 
     def load(self, kind: sc.MemoryKind | None = None) -> list[sc.MemoryRecord]:
-        kinds = (
-            (kind,) if kind is not None else (sc.MemoryKind.IDEATION, sc.MemoryKind.EXPERIMENTATION)
-        )
+        kinds = (kind,) if kind is not None else tuple(sc.MemoryKind)
         records: list[sc.MemoryRecord] = []
         for item_kind in kinds:
             if not (target := self.path_for(item_kind)).exists():

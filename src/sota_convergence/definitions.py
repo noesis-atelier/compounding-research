@@ -71,24 +71,23 @@ def broker_ports_clear() -> bool:
     return True
 
 
-def _load_receipt(env_var: str) -> tuple[dict[str, Any], dict[str, sc.GateStatus]]:
+def _load_receipt(env_var: str) -> dict[str, sc.GateStatus]:
     raw = _env(env_var)
     if not raw or not (p := Path(raw)).is_file():
-        return {}, {}
+        return {}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}, {}
+        return {}
     if not isinstance(data, dict):
-        return {}, {}
+        return {}
     raw_g = data.get("gates", data)
-    out = {
+    return {
         str(gid): sc.GateStatus(st)
         for gid, val in (raw_g.items() if isinstance(raw_g, dict) else ())
         if isinstance(st := val.get("status") if isinstance(val, dict) else val, str)
         and st in _VALID_STATUS
     }
-    return data, out
 
 
 def _mat(**kw: Any) -> MaterializeResult:
@@ -202,7 +201,7 @@ def architecture_adr_gate_asset() -> MaterializeResult:
     )
     if not (root / "docs" / "STARRED_AND_BEYOND_ATLAS.md").is_file():
         v.append("Missing docs/STARRED_AND_BEYOND_ATLAS.md")
-    _, rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
+    rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
     st = _PASS if not v else _FAIL
     out = _eval_track(
         "dagster-arch-adr",
@@ -248,7 +247,7 @@ def general_research_ratchet_asset() -> MaterializeResult:
             Path(m) if (m := _env("CONVERGENCE_MEMORY_DIR")) else tmp / "memory"
         )
         crowded = ledger.has_prior_failure_fingerprint(("monty", "optuna"))
-        _, rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
+        rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
         sm = {
             **rs,
             "zero_trust_sandbox_isolation": _PASS,

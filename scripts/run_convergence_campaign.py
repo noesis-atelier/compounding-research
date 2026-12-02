@@ -26,9 +26,11 @@ from sota_convergence.manifest import verify_convergence_manifest
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
 
-_TRADING_REFUSAL = (
-    "ADR-0011 manifest verifier required; bare receipt statuses are rejected for TRADING."
-)
+_TRADING_REFUSAL = "ADR-0011 manifest verifier required; bare receipt statuses rejected."
+
+
+class _TradingReceiptRefusedError(ValueError):
+    """Raised when bare --gate-receipt is supplied for --track TRADING."""
 
 
 def _repo_root() -> Path:
@@ -126,7 +128,7 @@ def _build_verdicts(
             st, obs, note = (
                 GateStatus.DISCARD_INSUFFICIENT_EVIDENCE,
                 None,
-                "No verified external oracle receipt supplied (fail-closed).",
+                "No verified oracle receipt (fail-closed).",
             )
         verdicts.append(
             GateVerdict(gate_id=gid, status=st, metric_name=gid, observed=obs, notes=note)
@@ -163,13 +165,11 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
     repo_root = _repo_root()
     track = ConvergenceTrack(args.track)
     if track == ConvergenceTrack.TRADING and args.gate_receipt.strip():
-        raise ValueError(f"--gate-receipt refused: {_TRADING_REFUSAL}")
+        raise _TradingReceiptRefusedError(f"--gate-receipt refused: {_TRADING_REFUSAL}")
     tags = tuple(t.strip() for t in args.tags.split(",") if t.strip())
     receipt = _load_gate_receipt(args.gate_receipt)
     mem_raw = args.memory_dir or os.environ.get("CONVERGENCE_MEMORY_DIR", "")
-    ledger = DualMemoryLedger(
-        Path(mem_raw) if mem_raw.strip() else repo_root / "artifacts" / "memory"
-    )
+    ledger = DualMemoryLedger(Path(mem_raw) if mem_raw.strip() else repo_root / "artifacts/memory")
     crowded = ledger.has_prior_failure_fingerprint(tags)
 
     mlflow_uri = _normalize_sqlite_uri(
@@ -288,7 +288,7 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     try:
         result = run_campaign(argv)
-    except ValueError as exc:
+    except _TradingReceiptRefusedError as exc:
         print(f"[REFUSED] {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))

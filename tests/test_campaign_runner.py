@@ -296,9 +296,49 @@ def test_campaign_runner_trading_refuses_bare_pass_gate_receipt(tmp_path: Path) 
             capture_output=True,
             text=True,
         )
-        assert proc.returncode != 0, f"TRADING accepted bare receipt: {proc.stdout}"
+        assert proc.returncode == 2, f"Expected refusal rc=2, got {proc.returncode}: {proc.stdout}"
         assert proc.stdout.strip() == ""
+        assert "[REFUSED]" in proc.stderr
         assert "ADR-0011" in proc.stderr
+
+    # Malformed JSON on GENERAL_RESEARCH must remain uncaught (rc=1, not TRADING refusal rc=2).
+    bad_json = tmp_path / "malformed_receipt.json"
+    bad_json.write_text("{not valid json", encoding="utf-8")
+    bad_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--topic",
+            "pytest-bad-json",
+            "--cluster",
+            "general-search",
+            "--track",
+            "GENERAL_RESEARCH",
+            "--hypothesis",
+            "Malformed JSON receipt must fail with uncaught rc=1.",
+            "--code",
+            "alpha + 1.0",
+            "--baseline",
+            "0.0",
+            "--trials",
+            "1",
+            "--gate-receipt",
+            str(bad_json),
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            str(optuna_db),
+            "--memory-dir",
+            str(mem_dir),
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_proc.returncode == 1, f"Expected uncaught rc=1, got {bad_proc.returncode}"
+    assert "[REFUSED]" not in bad_proc.stderr
 
     with pytest.raises(ValueError, match="ADR-0011"):
         campaign_mod.run_campaign(base_args)
