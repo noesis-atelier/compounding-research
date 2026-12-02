@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field
 
@@ -86,6 +86,68 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(
         strict=True, extra="forbid", frozen=True, allow_inf_nan=False, populate_by_name=True
     )
+
+
+# Paired verdict wire types for the aggregate blocks emitted by sc() and agg().
+VerdictStatus = Literal["PASS", "FAIL", "DISCARD_INSUFFICIENT_EVIDENCE"]
+
+
+class ScoreVerdict(StrictModel):
+    status: VerdictStatus
+    observed: float | None
+    effective_threshold: float | None
+    threshold_source: str
+    notes: str
+
+
+class GateResult(ScoreVerdict):
+    gate_id: str
+    subchecks: dict[str, ScoreVerdict] = Field(min_length=1)
+
+
+class PairedHoldout(ScoreVerdict):
+    disjoint_prewall: bool
+    paired_verified: bool
+    holdout_manifest_sha256: Hex64
+    pair_errors: list[str]
+    holdout_gates: dict[str, GateResult] | None
+
+
+class StressVerdict(StrictModel):
+    status: VerdictStatus | Literal["UNAVAILABLE_NO_FIT_VINTAGE"]
+    judged: bool
+    notes: str
+
+
+class RatchetScores(StrictModel):
+    baseline_score: float
+    candidate_score: float
+    metric: Literal["early_entry_control.early_oos_mean_bps_2x_vs_control_mean_bps_2x"]
+    comparator: Literal[">"]
+
+
+class AdvisoryFlags(StrictModel):
+    fit_keep_verified: bool
+    export_eligible: bool
+    paired_admission_passed: bool
+
+
+class PairedCell(AdvisoryFlags):
+    cell_id: NonEmpty
+    definition_id: NonEmpty
+    definition_source_sha256: Hex64
+    definition_params_sha256: Hex64
+    kind: Literal["IGNITION", "REVERSAL"]
+    direction: Literal["LONG", "SHORT", "COMBINED"]
+    trigger_timeframe: NonEmpty
+    gates: dict[str, GateResult]
+    unknown_producer_gates: dict[str, bool]
+    early_entry: ScoreVerdict
+    vol_gating_ablation: ScoreVerdict
+    stress_regimes: StressVerdict
+    holdout: PairedHoldout
+    ratchet_scores: RatchetScores | None
+    cell_admitted: bool
 
 
 class ConsumerConfig(StrictModel):

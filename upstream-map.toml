@@ -335,3 +335,9 @@ upstream = "pydantic"
 secondary_upstreams = ["skfolio", "ml4t-diagnostic", "arch", "statsmodels", "doubleml", "mapie"]
 feature = "Offline SHA-256-pinned ADR-0011 backtest manifest verifier CLI and raw-byte entrypoints"
 max_loc = 300
+
+[files."scripts/backtest_receipt_store.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "Read-only schema validation and aggregate projection of offline paired S3 verdicts"
+max_loc = 180
