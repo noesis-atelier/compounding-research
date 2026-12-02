@@ -74,12 +74,13 @@ def _split_bounds(
 
 def _holdout_split_invalid(
     sp: sm.SplitConfig,
-    fit_e_ns: int,
+    fit_b: tuple[int, int, str, str],
     hold_b: tuple[int | None, int, str | None, str],
     eff_wall: int,
     *,
     require_end: bool,
 ) -> bool:
+    _, fit_e_ns, _, fit_e_dt = fit_b
     hold_s_ns, hold_e_ns, hold_s_dt, hold_e_dt = hold_b
     hs, he = sp.holdout_start_ns, sp.holdout_end_ns
     has_end = require_end or he is not None or sp.holdout_end_date is not None
@@ -87,8 +88,8 @@ def _holdout_split_invalid(
         (hs is not None and hs > eff_wall)
         or (he is not None and he > eff_wall)
         or (hold_s_ns is not None and (hold_s_ns > hold_e_ns or hold_s_ns <= fit_e_ns))
-        or (hold_s_dt is not None and hold_s_dt > hold_e_dt)
-        or (has_end and hold_e_ns <= fit_e_ns)
+        or (hold_s_dt is not None and (hold_s_dt > hold_e_dt or hold_s_dt <= fit_e_dt))
+        or (has_end and (hold_e_ns <= fit_e_ns or hold_e_dt <= fit_e_dt))
     )
 
 
@@ -96,7 +97,7 @@ def _present_bound_violations(
     m: sm.BacktestManifest, c: sm.CellEvidence, eff_wall: int, eff_cut: str
 ) -> list[str]:
     fit_b, hold_b = _split_bounds(m.split_config, eff_wall, eff_cut)
-    fit_e_ns = fit_b[1]
+    fit_e_ns, fit_e_dt = fit_b[1], fit_b[3]
     eff_s_ns, eff_e_ns, eff_s_dt, eff_e_dt = fit_b if m.window == "FIT" else hold_b
     si, ei = c.min_input_ts_ns, c.max_input_ts_ns
     sl, el = c.min_label_start_ns, c.max_label_end_ns
@@ -125,9 +126,9 @@ def _present_bound_violations(
     if any(d > eff_e_dt for d in dt_present):
         errs.append("date > active window end")
     if m.window == "HOLDOUT":
-        if any(t <= fit_e_ns for t in ts_present):
+        if any(t <= _date_end_ns(fit_e_dt) for t in ts_present):
             errs.append("HOLDOUT ts <= effective fit_end")
-        if any(_date_end_ns(d) <= fit_e_ns for d in dt_present):
+        if any(_date_start_ns(d) <= fit_e_ns for d in dt_present):
             errs.append("HOLDOUT date <= effective fit_end")
     return errs
 
@@ -137,7 +138,8 @@ def _pit_violations(
 ) -> tuple[list[str], int]:
     sp, abs_wall = m.split_config, tm.PREWALL_WALL_NS
     eff_wall, eff_cut = _effective_wall(m, cfg)
-    (fit_s_ns, fit_e_ns, fit_s_dt, fit_e_dt), hold_b = _split_bounds(sp, eff_wall, eff_cut)
+    fit_b, hold_b = _split_bounds(sp, eff_wall, eff_cut)
+    fit_s_ns, fit_e_ns, fit_s_dt, fit_e_dt = fit_b
     hs, he = sp.holdout_start_ns, sp.holdout_end_ns
     is_f, us = m.window == "FIT", m.universe_selected_at_ns
     sp_dts = (sp.fit_start_date, sp.fit_end_date, sp.holdout_start_date, sp.holdout_end_date)
@@ -148,7 +150,7 @@ def _pit_violations(
         ),
         (fit_s_ns > fit_e_ns or fit_s_dt > fit_e_dt, "contradictory FIT bounds"),
         (
-            _holdout_split_invalid(sp, fit_e_ns, hold_b, eff_wall, require_end=not is_f),
+            _holdout_split_invalid(sp, fit_b, hold_b, eff_wall, require_end=not is_f),
             "invalid HOLDOUT split",
         ),
         (any(d is not None and d > eff_cut for d in sp_dts), f"split date > {eff_cut}"),
@@ -230,11 +232,11 @@ def eval_holdout(
     sp, thr = m.split_config, cfg.holdout_min_mean_bps_2x
     eff_wall, eff_cut = _effective_wall(m, cfg)
     fit_b, hold_b = _split_bounds(sp, eff_wall, eff_cut)
-    fit_e_ns, (hold_s_ns, hold_e_ns, _, _) = fit_b[1], hold_b
+    fit_e_dt, (hold_s_ns, hold_e_ns, _, _) = fit_b[3], hold_b
     pit_ok, pit_fail = pit_st == PASS.value, pit_st == FAIL.value
     if m.window == "HOLDOUT":
         has_split = sp.holdout_start_ns is not None and sp.holdout_end_ns is not None
-        split_bad = _holdout_split_invalid(sp, fit_e_ns, hold_b, eff_wall, require_end=True)
+        split_bad = _holdout_split_invalid(sp, fit_b, hold_b, eff_wall, require_end=True)
         b_errs = _present_bound_violations(m, c, eff_wall, eff_cut)
         has_starts = c.min_input_ts_ns is not None and c.min_label_start_ns is not None
         dp = pit_ok and has_split and not split_bad and not b_errs and has_starts
@@ -258,7 +260,7 @@ def eval_holdout(
             "disjoint_prewall": False,
             "paired_verified": False,
         }
-    h_bounds_ok = fit_e_ns < h.start_ns <= h.end_ns <= hold_e_ns and (
+    h_bounds_ok = _date_end_ns(fit_e_dt) < h.start_ns <= h.end_ns <= hold_e_ns and (
         hold_s_ns is None or h.start_ns >= hold_s_ns
     )
     dp = pit_ok and h_bounds_ok

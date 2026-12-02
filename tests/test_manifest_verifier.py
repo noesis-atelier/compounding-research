@@ -2235,3 +2235,39 @@ def test_r8_canonical_effective_bounds_and_embedded_fit_advisory_holdout(
     v_adv = _verify(fit_adv)
     assert v_adv["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
     assert v_adv["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+
+def test_r9_intraday_same_day_fit_holdout_calendar_overlap_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    oct1_12z = HOLDOUT_START_NS - 12 * HOUR_NS  # 2026-10-01T12:00:00Z
+    oct1_13z = HOLDOUT_START_NS - 11 * HOUR_NS  # 2026-10-01T13:00:00Z
+
+    # FIT ends 12:00Z Oct 1 (fit_end_date="2026-10-01"); HOLDOUT starts 13:00Z Oct 1
+    # (source_start_date="2026-10-01") -> MUST FAIL PIT and holdout with disjoint_prewall=False.
+    h_same = _valid_holdout_manifest("9" * 64)
+    h_same["split_config"]["fit_end_ns"] = oct1_12z
+    h_same["split_config"]["fit_end_date"] = "2026-10-01"
+    h_same["split_config"]["holdout_start_ns"] = oct1_13z
+    h_same["cells"][0]["min_input_ts_ns"] = oct1_13z
+    h_same["cells"][0]["min_label_start_ns"] = oct1_13z
+    h_same["cells"][0]["source_start_date"] = "2026-10-01"
+    h_same["cells"][0]["label_start_date"] = "2026-10-01"
+    v_same = _verify(h_same)
+    assert (
+        v_same["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_same["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_same["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # Same intraday overlap with null HOLDOUT split endpoints also FAILS (never DISCARD).
+    h_same_null = copy.deepcopy(h_same)
+    h_same_null["split_config"]["holdout_start_ns"] = None
+    h_same_null["split_config"]["holdout_end_ns"] = None
+    v_sn = _verify(h_same_null)
+    assert (
+        v_sn["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_sn["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_sn["cells"][0]["holdout"]["disjoint_prewall"] is False
