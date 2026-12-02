@@ -41,12 +41,9 @@ def _pit_violations(
     eff_wall = min(abs_wall, cfg_wall, sp.wall_ns)
     eff_cut = min(abs_cut, tm.ns_to_utc_date(eff_wall).isoformat())
     hs, he = sp.holdout_start_ns, sp.holdout_end_ns
-    mx = max(c.max_input_ts_ns, c.max_label_end_ns)
-    mn = (
-        min(c.min_input_ts_ns, c.min_label_start_ns)
-        if c.min_input_ts_ns is not None and c.min_label_start_ns is not None
-        else c.min_input_ts_ns
-    )
+    si, sl = c.min_input_ts_ns, c.min_label_start_ns
+    ei, el = c.max_input_ts_ns, c.max_label_end_ns
+    mx = max(ei, el)
     is_f, is_h, us = m.window == "FIT", m.window == "HOLDOUT", m.universe_selected_at_ns
     dts = (c.source_start_date, c.source_end_date, c.label_start_date, c.label_end_date)
     sp_dts = (sp.fit_start_date, sp.fit_end_date, sp.holdout_start_date, sp.holdout_end_date)
@@ -89,13 +86,28 @@ def _pit_violations(
         (cfg.expected_holdout_end_ns is not None and he != cfg.expected_holdout_end_ns, "he"),
         (cfg.expected_wall_ns is not None and sp.wall_ns != cfg.expected_wall_ns, "wall bind"),
         (mx > eff_wall, "cell > effective wall"),
-        (mn is not None and mn > min(c.max_input_ts_ns, c.max_label_end_ns), "min>max"),
+        (si is not None and (si > ei or si > eff_wall), "src_start > src_end/wall"),
+        (sl is not None and (sl > el or sl > eff_wall), "lbl_start > lbl_end/wall"),
         (is_f and mx > sp.fit_end_ns, "FIT > fit_end"),
-        (is_f and mn is not None and mn < sp.fit_start_ns, "FIT < start"),
+        (is_f and si is not None and si < sp.fit_start_ns, "FIT src < start"),
+        (is_f and sl is not None and (sl < sp.fit_start_ns or sl > sp.fit_end_ns), "FIT lbl oob"),
         (is_f and m.holdout_rows_accessed > 0, "FIT accessed holdout"),
         (is_h and (hs is None or he is None), "HOLDOUT missing bounds"),
         (is_h and he is not None and mx > he, "HOLDOUT > end"),
-        (is_h and hs is not None and mn is not None and mn < hs, "ov"),
+        (
+            is_h
+            and hs is not None
+            and si is not None
+            and (si < hs or (he is not None and si > he)),
+            "src ov",
+        ),
+        (
+            is_h
+            and hs is not None
+            and sl is not None
+            and (sl < hs or (he is not None and sl > he)),
+            "lbl ov",
+        ),
         (
             bool(
                 c.source_start_date
@@ -122,7 +134,11 @@ def eval_pit_gate(
     mx = max(c.max_input_ts_ns, c.max_label_end_ns)
     dts = (c.source_start_date, c.source_end_date, c.label_start_date, c.label_end_date)
     bad, eff_wall = _pit_violations(m, c, cfg)
-    miss = c.min_input_ts_ns is None or any(d is None for d in dts)
+    miss = (
+        c.min_input_ts_ns is None
+        or (m.window == "HOLDOUT" and c.min_label_start_ns is None)
+        or any(d is None for d in dts)
+    )
     bst = FAIL if bad else (DISCARD if miss else PASS)
     bnote = "; ".join(bad) if bad else ("Missing chronological bounds" if miss else "OK")
     cks: dict[str, dict[str, Any]] = {
@@ -131,6 +147,10 @@ def eval_pit_gate(
     if m.catalog_snapshot_sha256 is None:
         cks["catalog_snapshot"] = tm.sc(
             DISCARD, None, 1.0, "consumer", "Missing catalog_snapshot_sha256"
+        )
+    if c.truth_definition_sha256 is None:
+        cks["truth_definition"] = tm.sc(
+            DISCARD, None, 1.0, "consumer", "Missing truth_definition_sha256"
         )
     ui = cfg.prereg_unused_inputs
     unused = set(ui.get("*", ())) | set(ui.get(c.cell_id, ()))

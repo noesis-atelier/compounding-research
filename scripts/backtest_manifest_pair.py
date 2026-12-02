@@ -40,11 +40,8 @@ def _manifest_pair_errors(
     if hold_v["ineligibility_reasons"]:
         errs.append("holdout_manifest_ineligible")
     fit_has_h = fsp.holdout_start_ns is not None and fsp.holdout_end_ns is not None
-    cfg_has_h = (
-        cfg.expected_holdout_start_ns is not None and cfg.expected_holdout_end_ns is not None
-    )
-    if not (fit_has_h or cfg_has_h):
-        errs.append("holdout_interval_not_preregistered")
+    if not fit_has_h:
+        errs.append("holdout_interval_not_preregistered_in_fit")
     hs, he = hsp.holdout_start_ns, hsp.holdout_end_ns
     eff_wall = min(
         tm.PREWALL_WALL_NS,
@@ -79,6 +76,8 @@ def _cell_pair_errors(
     if hc is None or hv is None:
         errs.append("missing_cell_in_holdout_manifest")
         return errs
+    if fc.truth_definition_sha256 is None or hc.truth_definition_sha256 is None:
+        errs.append("missing_truth_definition_sha256")
     if (
         hc.definition_id != fc.definition_id
         or hc.definition_source_sha256 != fc.definition_source_sha256
@@ -104,21 +103,21 @@ def _cell_pair_errors(
         )
         if not same_delay:
             errs.append("holdout_cell_delay_mismatch")
-    fit_max_ns = max(fc.max_input_ts_ns, fc.max_label_end_ns)
-    hold_min_ns = (
-        min(hc.min_input_ts_ns, hc.min_label_start_ns)
-        if hc.min_input_ts_ns is not None and hc.min_label_start_ns is not None
-        else hc.min_input_ts_ns
-    )
-    if (
-        hs is None
-        or he is None
-        or hold_min_ns is None
-        or hold_min_ns < hs
-        or hold_min_ns <= fit_max_ns
-        or max(hc.max_input_ts_ns, hc.max_label_end_ns) > he
-    ):
-        errs.append("holdout_cell_timestamps_not_disjoint")
+    if hc.min_input_ts_ns is None or hc.min_label_start_ns is None:
+        errs.append("holdout_cell_missing_start_timestamps")
+    else:
+        fit_max_ns = max(fc.max_input_ts_ns, fc.max_label_end_ns)
+        order_ok = (
+            hs is not None
+            and he is not None
+            and hs <= hc.min_input_ts_ns <= hc.max_input_ts_ns <= he
+            and hs <= hc.min_label_start_ns <= hc.max_label_end_ns <= he
+            and (fc.min_input_ts_ns is None or fc.min_input_ts_ns <= fc.max_input_ts_ns)
+            and (fc.min_label_start_ns is None or fc.min_label_start_ns <= fc.max_label_end_ns)
+        )
+        hold_min_ns = min(hc.min_input_ts_ns, hc.min_label_start_ns)
+        if not order_ok or hold_min_ns <= fit_max_ns:
+            errs.append("holdout_cell_timestamps_not_disjoint")
     if None in (
         fc.source_end_date,
         fc.label_end_date,

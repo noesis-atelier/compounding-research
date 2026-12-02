@@ -143,18 +143,18 @@ def eval_dsr_pbo_gate(
     )
     if under:
         n_ck = tm.sc(FAIL, n_obs, float(nf), "consumer", "Under-reported n_trials_cumulative")
-    elif m_rec is None:
-        n_ck = tm.sc(DISCARD, n_obs, float(nf), "consumer", "Missing mlflow_reconciled_trials")
-    elif m.n_trials_cumulative != m_rec or (
-        c_rec is not None and (m.n_trials_cumulative != c_rec or m_rec != c_rec)
-    ):
+    elif m_rec is None or c_rec is None:
+        n_ck = tm.sc(
+            DISCARD, n_obs, float(nf), "consumer", "Missing reconciled or expected trial count"
+        )
+    elif not (m.n_trials_cumulative == m_rec == c_rec):
         n_ck = tm.sc(
             DISCARD, n_obs, float(nf), "consumer", "Trial count mismatch vs reconciliation"
         )
     elif m.n_trials_cumulative < nf:
         n_ck = tm.sc(DISCARD, n_obs, float(nf), "consumer", "n_trials_cumulative below floor")
     else:
-        n_ck = tm.sc(PASS, n_obs, float(nf), "consumer", "Exact reconciled N")
+        n_ck = tm.sc(PASS, n_obs, float(nf), "consumer", "Exact 3-way reconciled N")
     cks = {"n_trials_cumulative": n_ck}
     if None in (t1.dsr, t2.dsr) or t1.sharpe_unit != "PER_TRADE" or t2.sharpe_unit != "PER_TRADE":
         cks["dsr"] = tm.sc(DISCARD, None, d_min, d_src, "Missing DSR/unit")

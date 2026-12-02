@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field
 
 from sota_convergence.contracts import GateStatus
 
@@ -100,7 +100,9 @@ class ConsumerConfig(StrictModel):
     expected_holdout_start_ns: TimestampNs | None = None
     expected_holdout_end_ns: TimestampNs | None = None
     expected_wall_ns: PrewallNs | None = None
-    expected_reconciled_trials: PosInt | None = None
+    expected_reconciled_trials: PosInt | None = Field(
+        default=None, validation_alias=AliasChoices("expected_reconciled_trials", "expected_trials")
+    )
     prereg_unused_inputs: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     n_trials_floor: PosInt = 172
     cpcv_min_samples: Annotated[int, Field(ge=16, le=MAX_TRIALS)] = 16
@@ -199,3 +201,34 @@ def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str)
         "notes": note,
         "subchecks": cks,
     }
+
+
+FORBIDDEN_ROW_KEYS = frozenset(
+    (
+        "bars",
+        "rows",
+        "ohlcv",
+        "ticks",
+        "trades",
+        "candles",
+        "quotes",
+        "filings",
+        "market_rows",
+        "trade_rows",
+        "bar_rows",
+        "order_book",
+        "l1_quotes",
+        "l2_book",
+        "sec_filings",
+        "return_series",
+        "returns",
+    )
+)
+RAW_ROW_SIGNATURES = (
+    frozenset(("o", "h", "l", "c")),
+    frozenset(("open", "high", "low", "close")),
+    frozenset(("symbol", "t_ns")),
+    frozenset(("symbol", "price", "size")),
+    frozenset(("symbol", "sec_accepted_ns")),
+    frozenset(("symbol", "bar_date")),
+)

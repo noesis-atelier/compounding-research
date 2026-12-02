@@ -110,6 +110,7 @@ def _make_tier(
         "l1_coverage": 0.98,
         "borrow_cost_bps": borrow_cost_bps,
         "locate_model": locate_model,
+        "entry_price": 100.0,
         "stop_distance": "2.00",
         "stop_distance_unit": "USD_PER_SHARE",
         "stop_frac": 0.02,
@@ -313,6 +314,7 @@ def _valid_holdout_manifest(parent_fit_sha256: str) -> dict[str, Any]:
     hm["joint_spa"]["2x"]["spa_n_dates"] = 10
     for cell in hm["cells"]:
         cell["min_input_ts_ns"] = HOLDOUT_START_NS
+        cell["min_label_start_ns"] = HOLDOUT_START_NS
         cell["max_input_ts_ns"] = HOLDOUT_END_NS - HOUR_NS
         cell["max_label_end_ns"] = HOLDOUT_END_NS
         cell["source_start_date"] = "2026-10-02"
@@ -322,6 +324,12 @@ def _valid_holdout_manifest(parent_fit_sha256: str) -> dict[str, Any]:
     return hm
 
 
+def _valid_config(**overrides: Any) -> ConsumerConfig:
+    base: dict[str, Any] = {"expected_reconciled_trials": 176}
+    base.update(overrides)
+    return ConsumerConfig(**base)
+
+
 def _serialize_and_hash(payload: object) -> tuple[bytes, str]:
     raw = json.dumps(payload, sort_keys=True).encode("utf-8")
     return raw, hashlib.sha256(raw).hexdigest()
@@ -329,7 +337,9 @@ def _serialize_and_hash(payload: object) -> tuple[bytes, str]:
 
 def _verify(payload: object, *, config: ConsumerConfig | None = None) -> dict[str, Any]:
     raw, digest = _serialize_and_hash(payload)
-    return verify_manifest_bytes(raw, expected_sha256=digest, config=config)
+    return verify_manifest_bytes(
+        raw, expected_sha256=digest, config=config if config is not None else _valid_config()
+    )
 
 
 def _write_manifest(
@@ -350,7 +360,7 @@ def test_public_unverified_payload_bypass_removed_and_bytes_api_enforces_sha256(
     wrong = ("1" if digest[0] != "1" else "2") + digest[1:]
     with pytest.raises(ManifestRejectionError, match="digest mismatch"):
         verify_manifest_bytes(raw, expected_sha256=wrong)
-    verdict = verify_manifest_bytes(raw, expected_sha256=digest)
+    verdict = verify_manifest_bytes(raw, expected_sha256=digest, config=_valid_config())
     assert verdict["manifest_sha256"] == digest
     assert verdict["overall_admitted"] is True
     assert verdict["export_eligible"] is False
@@ -362,8 +372,8 @@ def test_valid_single_fit_manifest_passes_all_7_gates_but_never_sets_export_elig
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     path, digest = _write_manifest(tmp_path, _valid_long_manifest(include_holdout=True))
 
-    v1 = verify_manifest_file(path, expected_sha256=digest)
-    v2 = verify_manifest_file(path, expected_sha256=digest)
+    v1 = verify_manifest_file(path, expected_sha256=digest, config=_valid_config())
+    v2 = verify_manifest_file(path, expected_sha256=digest, config=_valid_config())
     assert json.dumps(v1, sort_keys=True) == json.dumps(v2, sort_keys=True)
     assert v1["schema_version"] == VERDICT_SCHEMA_VERSION
     assert v1["manifest_sha256"] == digest
@@ -408,7 +418,11 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
     # 1. Valid paired FIT + disjoint digest-verified HOLDOUT:
     #    paired_admission_passed=True, while export_eligible stays False without verified FIT KEEP.
     paired = verify_paired_manifests(
-        fit_path, fit_sha256=fit_sha, holdout_path=hold_path, holdout_sha256=hold_sha
+        fit_path,
+        fit_sha256=fit_sha,
+        holdout_path=hold_path,
+        holdout_sha256=hold_sha,
+        config=_valid_config(),
     )
     assert paired["overall_admitted"] is True
     assert paired["paired_holdout_verified"] is True
@@ -427,12 +441,18 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
     fit_raw, _ = _serialize_and_hash(fit_payload)
     alias_raw, alias_sha = _serialize_and_hash(alias_h)
     v_alias = verify_paired_manifest_bytes(
-        fit_raw, fit_sha256=fit_sha, holdout_bytes=alias_raw, holdout_sha256=alias_sha
+        fit_raw,
+        fit_sha256=fit_sha,
+        holdout_bytes=alias_raw,
+        holdout_sha256=alias_sha,
+        config=_valid_config(),
     )
     assert v_alias["paired_admission_passed"] is True
     assert v_alias["export_eligible"] is False
 
     # 2. CLI paired invocation with --holdout-manifest + --holdout-sha256 succeeds.
+    cfg_file = tmp_path / "cfg_trials.json"
+    cfg_file.write_text(json.dumps({"expected_reconciled_trials": 176}), encoding="utf-8")
     out_paired = tmp_path / "paired_verdict.json"
     rc = verifier_main(
         [
@@ -444,6 +464,8 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
             str(hold_path),
             "--holdout-sha256",
             hold_sha,
+            "--config",
+            str(cfg_file),
             "--output",
             str(out_paired),
         ]
@@ -468,28 +490,40 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
         == 2
     )
 
-    # 3. Wrong parent_manifest_sha256 -> export_eligible=False.
+    # 3. Wrong parent_manifest_sha256 -> paired_admission_passed=False & overall_admitted=False.
     bad_parent = _valid_holdout_manifest("9" * 64)
     bp_raw, bp_sha = _serialize_and_hash(bad_parent)
     v_bp = verify_paired_manifest_bytes(
-        fit_raw, fit_sha256=fit_sha, holdout_bytes=bp_raw, holdout_sha256=bp_sha
+        fit_raw,
+        fit_sha256=fit_sha,
+        holdout_bytes=bp_raw,
+        holdout_sha256=bp_sha,
+        config=_valid_config(),
     )
     assert v_bp["paired_holdout_verified"] is False
-    assert v_bp["export_eligible"] is False
+    assert v_bp["paired_admission_passed"] is False
     assert v_bp["overall_admitted"] is False
+    assert v_bp["export_eligible"] is False
 
-    # 4. Mismatched definition_source_sha256 on one cell -> that cell export_eligible=False.
+    # 4. Mismatched definition_source_sha256 on cell 0 -> paired_admission_passed=False.
     bad_def = _valid_holdout_manifest(fit_sha)
     bad_def["cells"][0]["definition_source_sha256"] = "1" * 64
     bd_raw, bd_sha = _serialize_and_hash(bad_def)
     v_bd = verify_paired_manifest_bytes(
-        fit_raw, fit_sha256=fit_sha, holdout_bytes=bd_raw, holdout_sha256=bd_sha
+        fit_raw,
+        fit_sha256=fit_sha,
+        holdout_bytes=bd_raw,
+        holdout_sha256=bd_sha,
+        config=_valid_config(),
     )
+    assert v_bd["paired_admission_passed"] is False
+    assert v_bd["overall_admitted"] is False
+    assert v_bd["cells"][0]["paired_admission_passed"] is False
+    assert "holdout_cell_identity_mismatch" in v_bd["cells"][0]["holdout"]["pair_errors"]
     assert v_bd["export_eligible"] is False
-    assert v_bd["cells"][0]["export_eligible"] is False
 
-    # 5. Registered holdout split mismatch in config -> export_eligible=False.
-    cfg_split = ConsumerConfig(
+    # 5. Registered holdout split mismatch in config -> paired_admission_passed=False.
+    cfg_split = _valid_config(
         expected_fit_start_ns=FIT_START_NS,
         expected_fit_end_ns=FIT_END_NS,
         expected_holdout_start_ns=HOLDOUT_START_NS + HOUR_NS,
@@ -502,6 +536,9 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
         holdout_sha256=hold_sha,
         config=cfg_split,
     )
+    assert v_sp["paired_admission_passed"] is False
+    assert v_sp["overall_admitted"] is False
+    assert "holdout_start_ns_mismatch_config" in v_sp["export_block_reasons"]
     assert v_sp["export_eligible"] is False
 
     # 6. Passing non-HOLDOUT window as holdout manifest -> refused.
@@ -516,6 +553,8 @@ def test_cli_atomic_output_safety_and_protected_path_refusals(
 ) -> None:
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     path, digest = _write_manifest(tmp_path, _valid_long_manifest(include_holdout=True))
+    cfg_file = tmp_path / "cli_cfg.json"
+    cfg_file.write_text(json.dumps({"expected_reconciled_trials": 176}), encoding="utf-8")
     out_file = tmp_path / "verdict.json"
 
     proc = subprocess.run(
@@ -526,6 +565,8 @@ def test_cli_atomic_output_safety_and_protected_path_refusals(
             str(path),
             "--expected-sha256",
             digest,
+            "--config",
+            str(cfg_file),
             "--output",
             str(out_file),
         ],
@@ -799,7 +840,7 @@ def test_post_wall_chronological_bounds_split_binding_and_partial_pit_violations
         _verify(zero_den)["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
         == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     )
-    cfg_unused = ConsumerConfig(prereg_unused_inputs={"ignition_long_1m": ("sec_acceptance",)})
+    cfg_unused = _valid_config(prereg_unused_inputs={"ignition_long_1m": ("sec_acceptance",)})
     assert (
         _verify(zero_den, config=cfg_unused)["cells"][0]["gates"]["pit_causal_wall_2026_10_15"][
             "status"
@@ -895,7 +936,7 @@ def test_joint_spa_registered_family_k_and_panel_unit_whitelist(
     )
 
     # Explicit consumer single-cell preregistration admits single-cell study.
-    cfg_single = ConsumerConfig(expected_cell_ids=("ignition_long_1m",))
+    cfg_single = _valid_config(expected_cell_ids=("ignition_long_1m",))
     assert _verify(shrunk, config=cfg_single)["overall_admitted"] is True
 
     # 3. Marginal SPA when registered family has K=2 -> DISCARD (or FAIL on count mismatch).
@@ -1319,7 +1360,9 @@ def test_regression_embargo_short_modeled_veto_equality_shadow_and_legacy_schema
     m_low_n["n_trials_cumulative"] = 50
     m_low_n["mlflow_reconciled_trials"] = 50
     assert (
-        _verify(m_low_n)["cells"][0]["gates"]["dsr_pbo_mintrl_true_trial_n"]["status"]
+        _verify(m_low_n, config=_valid_config(expected_reconciled_trials=50))["cells"][0]["gates"][
+            "dsr_pbo_mintrl_true_trial_n"
+        ]["status"]
         == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     )
 
@@ -1508,7 +1551,7 @@ def test_r2_cross_manifest_lineage_parity_prereg_holdout_and_cross_kind_disjoint
         uf_raw, fit_sha256=uf_sha, holdout_bytes=uh_raw, holdout_sha256=uh_sha
     )
     assert v_unreg["paired_admission_passed"] is False
-    assert "holdout_interval_not_preregistered" in v_unreg["export_block_reasons"]
+    assert "holdout_interval_not_preregistered_in_fit" in v_unreg["export_block_reasons"]
 
     # 3. Cross-kind date overlap: FIT label_end_date (Oct 3) > HOLDOUT source_start_date (Oct 2).
     ov_fit = _valid_long_manifest(include_holdout=False)
@@ -1667,3 +1710,119 @@ def test_r2_no_masking_bytes_subclass_private_pair_and_dir_fd_unlink(
     with pytest.raises(ManifestRejectionError, match="writing output"):
         iom.write_output_atomic(out_fail, "{}\n")
     assert not out_fail.exists()
+
+
+def test_r3_all_seven_micro_fixes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    fit_p = _valid_long_manifest(include_holdout=False)
+    fit_raw, fit_sha = _serialize_and_hash(fit_p)
+
+    # 1a. Missing explicit min_label_start_ns on HOLDOUT -> DISCARD (never substituted).
+    no_ls = _valid_holdout_manifest(fit_sha)
+    no_ls["cells"][0]["min_label_start_ns"] = None
+    v_nls = _verify(no_ls)
+    assert (
+        v_nls["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+    nls_raw, nls_sha = _serialize_and_hash(no_ls)
+    vp_nls = verify_paired_manifest_bytes(
+        fit_raw,
+        fit_sha256=fit_sha,
+        holdout_bytes=nls_raw,
+        holdout_sha256=nls_sha,
+        config=_valid_config(),
+    )
+    assert vp_nls["paired_admission_passed"] is False
+
+    # 1b. Post-wall label_start_ns cannot hide behind a smaller in-window min_input_ts_ns -> FAIL.
+    pw_ls = _valid_holdout_manifest(fit_sha)
+    pw_ls["cells"][0]["min_label_start_ns"] = PREWALL_WALL_NS + 1
+    assert (
+        _verify(pw_ls)["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
+        == GateStatus.FAIL.value
+    )
+
+    # 2. Missing entry_price -> DISCARD_INSUFFICIENT_EVIDENCE (cannot skip stop-distance cap).
+    no_ep = _valid_long_manifest()
+    no_ep["cells"][0]["2x"]["entry_price"] = None
+    v_nep = _verify(no_ep)
+    assert (
+        v_nep["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+    assert v_nep["overall_admitted"] is False
+
+    # 3. Omitted truth_definition_sha256 on BOTH FIT and HOLDOUT must NOT compare equal!
+    nt_fit = _valid_long_manifest(include_holdout=False)
+    nt_fit["cells"][0]["truth_definition_sha256"] = None
+    ntf_raw, ntf_sha = _serialize_and_hash(nt_fit)
+    nt_hold = _valid_holdout_manifest(ntf_sha)
+    nt_hold["cells"][0]["truth_definition_sha256"] = None
+    nth_raw, nth_sha = _serialize_and_hash(nt_hold)
+    vp_nt = verify_paired_manifest_bytes(
+        ntf_raw,
+        fit_sha256=ntf_sha,
+        holdout_bytes=nth_raw,
+        holdout_sha256=nth_sha,
+        config=_valid_config(),
+    )
+    assert vp_nt["paired_admission_passed"] is False
+    assert "missing_truth_definition_sha256" in vp_nt["cells"][0]["holdout"]["pair_errors"]
+
+    # 4. Missing third trial count (expected_reconciled_trials=None) -> DISCARD (not admitted).
+    v_no_exp = verify_manifest_bytes(fit_raw, expected_sha256=fit_sha, config=ConsumerConfig())
+    assert v_no_exp["overall_admitted"] is False
+    assert (
+        v_no_exp["cells"][0]["gates"]["dsr_pbo_mintrl_true_trial_n"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+
+    # 5. NOT_COMPUTED early-entry FAILS on mismatched delay or all_triggers_scored=False
+    #    even when require_early_entry=False!
+    nc_delay = _valid_long_manifest()
+    nc_delay["cells"][0]["early_entry_control"] = {"status": "NOT_COMPUTED", "delay_bars": 9}
+    v_ncd = _verify(
+        nc_delay, config=_valid_config(require_early_entry=False, control_entry_delay_bars=5)
+    )
+    assert v_ncd["cells"][0]["early_entry"]["status"] == GateStatus.FAIL.value
+    assert v_ncd["overall_admitted"] is False
+
+    nc_unscored = _valid_long_manifest()
+    nc_unscored["cells"][0]["all_triggers_scored"] = False
+    nc_unscored["cells"][0]["early_entry_control"] = {"status": "NOT_COMPUTED"}
+    v_ncu = _verify(nc_unscored, config=_valid_config(require_early_entry=False))
+    assert v_ncu["cells"][0]["early_entry"]["status"] == GateStatus.FAIL.value
+    assert v_ncu["overall_admitted"] is False
+
+    # 6. Consumer-only holdout interval rejected when FIT omitted registered holdout split.
+    no_fh = _valid_long_manifest(include_holdout=False)
+    no_fh["split_config"]["holdout_start_ns"] = None
+    no_fh["split_config"]["holdout_end_ns"] = None
+    nfh_raw, nfh_sha = _serialize_and_hash(no_fh)
+    ch = _valid_holdout_manifest(nfh_sha)
+    ch_raw, ch_sha = _serialize_and_hash(ch)
+    cfg_only_h = _valid_config(
+        expected_holdout_start_ns=HOLDOUT_START_NS, expected_holdout_end_ns=HOLDOUT_END_NS
+    )
+    v_coh = verify_paired_manifest_bytes(
+        nfh_raw, fit_sha256=nfh_sha, holdout_bytes=ch_raw, holdout_sha256=ch_sha, config=cfg_only_h
+    )
+    assert v_coh["paired_admission_passed"] is False
+    assert v_coh["overall_admitted"] is False
+    assert "holdout_interval_not_preregistered_in_fit" in v_coh["export_block_reasons"]
+
+    # 7. Nested protected path and case-variant protected path refused without creating dirs.
+    mpath, msha = _write_manifest(tmp_path, fit_p, name="r3_m.json")
+    nested_prot = tmp_path / "artifacts" / "memory" / "nested" / "verdict.json"
+    case_prot = tmp_path / "ARTIFACTS" / "MEMORY" / "verdict.json"
+    repo_case_prot = REPO_ROOT / "TEMPLATES" / "nested" / "verdict.json"
+    for prot in (nested_prot, case_prot, repo_case_prot):
+        assert (
+            verifier_main(
+                ["--manifest", str(mpath), "--expected-sha256", msha, "--output", str(prot)]
+            )
+            == 2
+        ), prot
+    assert not (tmp_path / "artifacts" / "memory" / "nested").exists()
+    assert not (tmp_path / "ARTIFACTS").exists()

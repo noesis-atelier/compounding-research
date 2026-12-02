@@ -27,12 +27,24 @@ PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
     ec, thr = c.early_entry_control, cfg.early_entry_hac_t_min
     min_exp = max(0.0, cfg.min_mean_bps_2x)
+    if not c.all_triggers_scored:
+        return tm.sc(FAIL, 0.0, 1.0, "consumer", "all_triggers_scored=False")
     if ec is None:
         return tm.sc(DISCARD, None, thr, "consumer", "Early-entry missing")
     if (ec.delay_bars is not None and ec.delay_bars <= 0) or (
         ec.delay_seconds is not None and ec.delay_seconds <= 0
     ):
         return tm.sc(FAIL, 0.0, 1.0, "consumer", "Non-positive control delay")
+    if (
+        cfg.control_entry_delay_bars is not None
+        and ec.delay_bars is not None
+        and ec.delay_bars != cfg.control_entry_delay_bars
+    ) or (
+        cfg.control_entry_delay_seconds is not None
+        and ec.delay_seconds is not None
+        and ec.delay_seconds != cfg.control_entry_delay_seconds
+    ):
+        return tm.sc(FAIL, 0.0, 1.0, "consumer", "Supplied control delay disagrees with config")
     if ec.trigger_precision is not None and not (0.0 <= ec.trigger_precision <= 1.0):
         return tm.sc(FAIL, ec.trigger_precision, 1.0, "consumer", "trigger_precision out of [0,1]")
     if ec.early_oos_mean_bps_2x is not None and ec.early_oos_mean_bps_2x <= min_exp:
@@ -65,7 +77,7 @@ def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, A
     )
     tv = float(ec.edge_vs_control_hac_t or 0.0)
     return tm.chk(
-        c.all_triggers_scored and d_ok,
+        d_ok,
         tv,
         thr,
         "consumer",

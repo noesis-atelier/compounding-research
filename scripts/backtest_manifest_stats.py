@@ -224,8 +224,17 @@ def eval_risk_gate(
         cks["quantized"] = tm.sc(
             FAIL, 0.0, s_max, s_src, "stop_distance violates Rule-612 tick or stop cap"
         )
-    elif None in (t1.rule612_quantized, t2.rule612_quantized, t1.stop_distance, t2.stop_distance):
-        cks["quantized"] = tm.sc(DISCARD, None, 1.0, "consumer", "Missing stop_distance/quantized")
+    elif None in (
+        t1.rule612_quantized,
+        t2.rule612_quantized,
+        t1.stop_distance,
+        t2.stop_distance,
+        t1.entry_price,
+        t2.entry_price,
+    ):
+        cks["quantized"] = tm.sc(
+            DISCARD, None, 1.0, "consumer", "Missing stop_distance, entry_price, or quantized"
+        )
     else:
         cks["quantized"] = tm.sc(PASS, 1.0, 1.0, "consumer", "Rule-612 tick verified")
     return tm.agg("decimal_rule612_and_drawdown_invariants", cks, c.producer_gates, "rule612_stop")
