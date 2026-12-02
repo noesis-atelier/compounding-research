@@ -189,8 +189,8 @@ def _run_probe(probe_id: str) -> str:
             "trading-non-market-catalysts",
         )
         adrs = {p.name for p in discover_adrs(repo_root / "docs" / "adr")}
-        req = ("ADR-0006", "ADR-0007", "ADR-0008", "ADR-0009", "ADR-0010")
-        adrs_ok = len(adrs) == 10 and all(any(f.startswith(n) for f in adrs) for n in req)
+        req = ("ADR-0006", "ADR-0007", "ADR-0008", "ADR-0009", "ADR-0010", "ADR-0011")
+        adrs_ok = len(adrs) == 11 and all(any(f.startswith(n) for f in adrs) for n in req)
         topics_ok = True
         for slug in slugs:
             cfg = tomllib.loads((repo_root / "topics" / slug / "topic.toml").read_text("utf-8"))
@@ -288,7 +288,7 @@ def convergence_governance_eval() -> Task:
         ),
         Sample(
             id="probe-trading-topics-and-wave3-adrs",
-            input="Verify ADR-0006..0010 and declarative TRADING pre-wall topics.",
+            input="Verify ADR-0006..0011 and declarative TRADING pre-wall topics.",
             target="VALID",
             metadata={"probe_id": "trading_topics_and_adrs", "track": "trading"},
         ),

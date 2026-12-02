@@ -78,7 +78,7 @@ def test_prometheus_collector_populates_registry() -> None:
     registry = CollectorRegistry()
     snapshot = collect_convergence_metrics(REPO_ROOT, registry=registry)
     assert snapshot["manifest_valid"] == 1
-    assert snapshot["adr_count"] == 10
+    assert snapshot["adr_count"] == 11
     assert snapshot["plane_winners_total"] >= 20
     metric_names = {family.name for family in registry.collect()}
     assert {
@@ -1207,7 +1207,7 @@ def test_convergence_eval_unknown_probe() -> None:
 
 def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
     manifest = build_convergence_manifest(REPO_ROOT)
-    assert manifest["adrs"]["count"] == 10
+    assert manifest["adrs"]["count"] == 11
     assert manifest["src_loc"]["total"] <= 1200
     assert manifest["src_loc"]["total"] == 1197
 
@@ -1225,6 +1225,17 @@ def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
             "RiskAdverseQueueModel",
             "FINRA T-1",
             "edgartools",
+            "tier0.conviction-universe-rank.v1",
+            "MAC_BROKER_PORTS=0",
+        ),
+        "ADR-0011-inbound-backtest-evidence-and-consumer-contract.md": (
+            "Backtest performance manifest",
+            "Early-entry falsification",
+            "backtest loop",
+            "BacktestRunManifestV1",
+            "prereg_sha256",
+            "n_trials_cumulative",
+            "SHA-256",
             "tier0.conviction-universe-rank.v1",
             "MAC_BROKER_PORTS=0",
         ),

@@ -1,6 +1,6 @@
 {
   "adrs": {
-    "count": 10,
+    "count": 11,
     "files": [
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md",
       "ADR-0002-dual-machine-self-hosted-convergence-platforms-and-airgapped-evolution-sandbox.md",
@@ -11,7 +11,8 @@
       "ADR-0007-options-design-volatility-surface-and-greeks.md",
       "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md",
       "ADR-0009-shared-lab-runner-and-cross-org-security-gate.md",
-      "ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md"
+      "ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md",
+      "ADR-0011-inbound-backtest-evidence-and-consumer-contract.md"
     ],
     "sha256": {
       "ADR-0001-seven-plane-sota-research-convergence-architecture.md": "6280c501fc7ff497792fc4e421872f268235701c42e034dc13bac0a58954d93b",
@@ -23,7 +24,8 @@
       "ADR-0007-options-design-volatility-surface-and-greeks.md": "2d3b8acc91abec941837b4a2c857c10e86886bce905e9c65f46f4b8faef6ba7b",
       "ADR-0008-cognitive-memory-hybrid-rag-and-code-graph.md": "edd33a56567f2b0dd2209be04960ac879c92d17408d4f76b24e3df265a6c3a4c",
       "ADR-0009-shared-lab-runner-and-cross-org-security-gate.md": "e113b5307b467fe890f5f77088b74273ffd6a7848311119a1f4e776734733169",
-      "ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md": "685fa375526f0a5602b70777f3be81c5e1c5cb079af621030ebff340866a9e9f"
+      "ADR-0010-tri-lane-trading-research-technical-market-incentive-and-non-market.md": "685fa375526f0a5602b70777f3be81c5e1c5cb079af621030ebff340866a9e9f",
+      "ADR-0011-inbound-backtest-evidence-and-consumer-contract.md": "406c91388bbfa39ec63129dbbb52a13dc8784905dcecf23a9070412fa472d013"
     }
   },
   "budget": {
@@ -176,7 +178,7 @@
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "e6c62376c5c94bd5e0cbd50835167e12c915781ab785d23adc9ca6ec776481e1",
+  "manifest_sha256": "1ee0762fa3df7bef0abdc601685752320a161b858ae37af43b24515b4385ee16",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
