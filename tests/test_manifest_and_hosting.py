@@ -1162,6 +1162,16 @@ def test_telemetry_invalid_manifest_custom_providers_and_collector(tmp_path: Pat
     assert "convergence_memory_records_total" in families
 
 
+def _run_isolated_workbench(wb_repo: Path, name: str) -> tuple[list[str], dict[str, Any]]:
+    wb_path = wb_repo / "notebooks" / "convergence_workbench.py"
+    spec = importlib.util.spec_from_file_location(name, wb_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    outputs, defs_ns = mod.app.run()
+    return [getattr(out, "text", str(out)) for out in outputs if out is not None], dict(defs_ns)
+
+
 def test_marimo_workbench_non_empty_jsonl_duckdb_polars_cell(tmp_path: Path) -> None:
     wb_repo = _copy_audit_workspace(tmp_path / "wb_repo")
     mem_dir = wb_repo / "artifacts" / "memory"
@@ -1190,15 +1200,88 @@ def test_marimo_workbench_non_empty_jsonl_duckdb_polars_cell(tmp_path: Path) -> 
     )
     (mem_dir / "blank.jsonl").write_text("\n   \n", encoding="utf-8")
 
-    wb_path = wb_repo / "notebooks" / "convergence_workbench.py"
-    spec = importlib.util.spec_from_file_location("wb_isolated", wb_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    _outputs, defs_ns = mod.app.run()
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_isolated")
     mem_df = defs_ns["mem_df"]
     assert mem_df.height == 2
     assert set(mem_df["record_id"].to_list()) == {"wb-idea-1", "wb-exp-1"}
+    memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+    assert "<marimo-table" in memory_view
+    assert "0 dual-memory records" not in memory_view
+
+
+def test_marimo_workbench_empty_state_shows_no_invented_result(tmp_path: Path) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_empty_repo")
+    assert not (wb_repo / "artifacts").exists()
+
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_empty_isolated")
+    rendered = "\n".join(texts)
+    assert defs_ns["mem_df"].height == 0
+    assert defs_ns["verdict_files"] == []
+    assert defs_ns["receipts_df"].height == 0
+    assert "KEEP" not in rendered
+    memory_view = next(t for t in texts if "Dual Persistent Memory" in t)
+    assert "0 dual-memory records" in memory_view
+    assert "No admission-grade manifest and no trading result yet" in memory_view
+    assert "<marimo-table" not in memory_view
+    receipts_view = next(t for t in texts if "Backtest Receipts" in t)
+    assert "0 admission-grade manifests" in receipts_view
+    assert "No trading result exists yet" in receipts_view
+    assert "<marimo-table" not in receipts_view
+    assert not (wb_repo / "artifacts").exists()
+
+    # Stray content under the receipts location is not a receipt: only <sha256>/verdict.json is.
+    receipts = wb_repo / "artifacts" / "receipts"
+    (receipts / "not-a-digest").mkdir(parents=True)
+    (receipts / "not-a-digest" / "verdict.json").write_text("{}", encoding="utf-8")
+    (receipts / ("0" * 64)).mkdir()
+    (receipts / ("A" * 64)).mkdir()
+    (receipts / ("A" * 64) / "verdict.json").write_text("{}", encoding="utf-8")
+    (receipts / ("1" * 64)).mkdir()
+    (receipts / ("1" * 64) / "verdict.json").write_text("\n  \n", encoding="utf-8")
+    (receipts / ("2" * 64 + ".partial")).mkdir()
+    (receipts / ("2" * 64 + ".partial") / "verdict.json").write_text("{}", encoding="utf-8")
+    (receipts / ("3" * 64) / "verdict.json").mkdir(parents=True)
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_stray_isolated")
+    rendered = "\n".join(texts)
+    assert defs_ns["verdict_files"] == []
+    assert "0 admission-grade manifests" in rendered
+    assert "No admission-grade manifest and no trading result yet" in rendered
+    assert "KEEP" not in rendered
+
+
+def test_marimo_workbench_receipts_cell_reads_digest_directories(tmp_path: Path) -> None:
+    wb_repo = _copy_audit_workspace(tmp_path / "wb_receipt_repo")
+    digest = hashlib.sha256(b"workbench receipts probe").hexdigest()
+    verdict_dir = wb_repo / "artifacts" / "receipts" / digest
+    verdict_dir.mkdir(parents=True)
+    # The verdict layout is owned by the future verifier; the cell must not assume field names.
+    (verdict_dir / "verdict.json").write_text(json.dumps({"probe": "opaque"}), encoding="utf-8")
+
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_receipt_isolated")
+    rendered = "\n".join(texts)
+    assert [p.parent.name for p in defs_ns["verdict_files"]] == [digest]
+    assert defs_ns["receipts_df"].height == 1
+    assert defs_ns["receipts_df"].columns == ["probe"]
+    receipts_view = next(t for t in texts if "Backtest Receipts" in t)
+    assert "1 admission-grade manifest." in receipts_view
+    assert "producer-attested" in receipts_view
+    assert "<marimo-table" in receipts_view
+    assert "No trading result exists yet" not in receipts_view
+    assert "0 admission-grade manifests" not in rendered
+    assert defs_ns["mem_df"].height == 0
+    assert "0 dual-memory records" in rendered
+    assert "No admission-grade manifest" not in rendered
+
+    # A column that is null for its first 100 rows must still load (no row-sampled type guess).
+    second = wb_repo / "artifacts" / "receipts" / hashlib.sha256(b"second probe").hexdigest()
+    second.mkdir()
+    late_rows = [{"probe": "opaque", "late": None}] * 100 + [{"probe": "opaque", "late": 1.5}]
+    (second / "verdict.json").write_text(json.dumps(late_rows), encoding="utf-8")
+    texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_receipts_isolated")
+    assert len(defs_ns["verdict_files"]) == 2
+    assert defs_ns["receipts_df"].height == 102
+    assert defs_ns["receipts_df"]["late"].drop_nulls().to_list() == [1.5]
+    assert "2 admission-grade manifests." in next(t for t in texts if "Backtest Receipts" in t)
 
 
 def test_convergence_eval_unknown_probe() -> None:

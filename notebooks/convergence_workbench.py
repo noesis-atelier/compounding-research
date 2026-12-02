@@ -14,14 +14,12 @@ def _():
     import polars as pl
     import yaml
 
-    from sota_convergence.contracts import MemoryKind
     from sota_convergence.lanes import load_and_validate_orca
     from sota_convergence.manifest import build_convergence_manifest, verify_convergence_manifest
     from sota_convergence.ratchet import run_monty_sandbox
     from sota_convergence.tracks import TRACK_REGISTRY
 
     return (
-        MemoryKind,
         Path,
         TRACK_REGISTRY,
         build_convergence_manifest,
@@ -126,7 +124,48 @@ def _(load_and_validate_orca, mo, pl, re, repo_root, yaml):
 
 
 @app.cell
-def _(MemoryKind, duckdb, mo, pl, repo_root, run_monty_sandbox):
+def _(re, repo_root):
+    # Accepted manifests: artifacts/receipts/<sha256>/verdict.json (git-ignored; absent means zero).
+    verdict_files = sorted(
+        p
+        for p in (repo_root / "artifacts" / "receipts").glob("*/verdict.json")
+        if re.fullmatch(r"[0-9a-f]{64}", p.parent.name) and p.is_file() and p.read_bytes().strip()
+    )
+    return (verdict_files,)
+
+
+@app.cell
+def _(duckdb, mo, pl, verdict_files):
+    plural = "" if len(verdict_files) == 1 else "s"
+    receipts_view = [
+        mo.md("## Backtest Receipts (producer-attested)"),
+        mo.md(f"**{len(verdict_files)} admission-grade manifest{plural}.**"),
+    ]
+    if verdict_files:
+        verdicts = duckdb.execute(
+            "SELECT * FROM read_json_auto(?, union_by_name=true)",
+            [[p.as_posix() for p in verdict_files]],
+        )
+        verdict_cols = [col[0] for col in verdicts.description or []]
+        receipts_df = pl.DataFrame(
+            verdicts.fetchall(), schema=verdict_cols, orient="row", infer_schema_length=None
+        )
+        receipts_view.append(mo.ui.table(receipts_df))
+    else:
+        receipts_df = pl.DataFrame()
+        receipts_view.append(
+            mo.md(
+                "No trading result exists yet. Accepted manifests will be listed here, one row "
+                "per cell, trigger time frame and cost tier, with the observed value, the "
+                "effective threshold, its source and the status."
+            )
+        )
+    mo.vstack(receipts_view)
+    return (receipts_df,)
+
+
+@app.cell
+def _(duckdb, mo, pl, repo_root, run_monty_sandbox, verdict_files):
     schema = ["record_id", "kind", "track", "outcome", "cluster", "summary"]
     memory_files = sorted(
         p
@@ -141,19 +180,17 @@ def _(MemoryKind, duckdb, mo, pl, repo_root, run_monty_sandbox):
             [[p.as_posix() for p in memory_files]],
         ).fetchall()
     else:
-        rows = duckdb.execute(
-            "SELECT 'none' AS record_id, ? AS kind, 'GENERAL_RESEARCH' AS track, "
-            "'KEEP' AS outcome, 'empty' AS cluster, "
-            "'No dual-memory records materialized yet.' AS summary",
-            [MemoryKind.IDEATION.value],
-        ).fetchall()
+        rows = []
     mem_df = pl.DataFrame(rows, schema=schema, orient="row")
+    mem_note = "**0 dual-memory records.**" + (
+        "" if verdict_files else " No admission-grade manifest and no trading result yet."
+    )
 
     sandbox_probe = run_monty_sandbox("sum(v * v for v in xs)", inputs={"xs": [2, 3, 4]})
     heading = (
         f"## Dual Persistent Memory (DuckDB/Polars) & Monty Probe (`sum(xs^2) = {sandbox_probe}`)"
     )
-    mo.vstack([mo.md(heading), mo.ui.table(mem_df)])
+    mo.vstack([mo.md(heading), mo.ui.table(mem_df) if rows else mo.md(mem_note)])
     return mem_df, sandbox_probe
 
 
