@@ -171,16 +171,16 @@
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
-    "src_sha256": "72a31ac8572cd0ac779c0d7236745e66dfa17eb34d00b7d8e2b0f121b7e17b5d",
+    "src_sha256": "3c2c88ec78f6cb6c60e31040f9b58684e2b91002ff5c02f08546b7b4f60a6366",
     "templates_sha256": "7e187c8189d5fa5d9efe37c153a8e9cdaf40326a9a25399f4867c5bf54f95da5",
     "trading_prereg_v1": "731bf190a78786d06d449a86a27923ed2a23b3834ae7d1fb457ff8101dc78dbf",
-    "upstream_map_toml": "94919504a441dc77efe46a385ac6051c18047d0e3acc727b123d19f414d48d52",
-    "upstream_md": "9d7877ae5a185294fc439a8d6f419fe32769c3e8b05186023d6f333a5c52c546",
+    "upstream_map_toml": "25e70d0de81fb781cdf84670196b4b8c0d9dd77aea14c0855d5905c75c16cdbc",
+    "upstream_md": "66ad281e30fa428b1770467866c6e21144ddea75175ae6d01094ea45fe99cdf2",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932",
-    "verifier": "bbd30075897365eec1c0aba78733705d843936f174a5df45b9ffda0f0dfb1bdb"
+    "verifier": "4b751c65a00706c9a21eedda85ea2dc11a56b1d6d23ca64c32a5ab59bec932bc"
   },
-  "manifest_sha256": "26169d85586052a12ef291b4c5fd03b7c82f7a877fe508dedae14427c610938b",
+  "manifest_sha256": "76ad1ca6a266ee568d0a4749eae210e9e581dabe9f42550a1e60b36bddb57ca5",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
@@ -367,14 +367,14 @@
   "src_loc": {
     "modules": {
       "__init__.py": 23,
-      "contracts.py": 134,
-      "definitions.py": 228,
+      "contracts.py": 128,
+      "definitions.py": 233,
       "lanes.py": 171,
-      "manifest.py": 221,
-      "ratchet.py": 199,
+      "manifest.py": 227,
+      "ratchet.py": 198,
       "telemetry.py": 100,
       "tracks.py": 117
     },
-    "total": 1193
+    "total": 1197
   }
 }

@@ -75,11 +75,18 @@ def _load_trading_receipt(root: Path) -> tuple[sc.VerifiedPairedReceipt | None, 
     rdir = Path(raw_dir) if raw_dir else root / "artifacts/backtest_receipts"
     if not raw_dir and not rdir.is_dir():
         return None, _TRADING_NOTE, pin
+    trials: int | None = None
+    if raw_t := _env("COMPOUNDING_RECONCILED_TRIALS"):
+        if not raw_t.isdigit() or int(raw_t) < 1:
+            return None, f"{_TRADING_NOTE} (Invalid COMPOUNDING_RECONCILED_TRIALS)", pin
+        trials = int(raw_t)
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
     from scripts.backtest_manifest_prereg import select_verified_trading_receipt
 
-    rec, msg = select_verified_trading_receipt(rdir, expected_prereg_sha256=pin)
+    kw: dict[str, Any] = {"expected_prereg_sha256": pin, "expected_reconciled_trials": trials}
+    kw |= {"expected_study_id": _env("COMPOUNDING_STUDY_ID") or None, "repo_root": root}
+    rec, msg = select_verified_trading_receipt(rdir, **kw)
     return (rec, msg, pin) if rec is not None else (None, f"{_TRADING_NOTE} ({msg})", pin)
 
 
@@ -174,14 +181,13 @@ def architecture_adr_gate_asset() -> MaterializeResult:
     v = sm.verify_convergence_manifest(root) + [
         f"Forbidden UI asset: {p.relative_to(root)}"
         for d in ("src", "docs", "notebooks", "evals")
-        if (b := root / d).is_dir()
-        for p in b.rglob("*")
+        for p in ((root / d).rglob("*") if (root / d).is_dir() else ())
         if p.is_file() and p.suffix.lower() in {".html", ".js", ".css"}
     ]
     if not (root / "docs/STARRED_AND_BEYOND_ATLAS.md").is_file():
         v.append("Missing docs/STARRED_AND_BEYOND_ATLAS.md")
     st = _FAIL if v else _PASS
-    smap = {**_load_receipt("CONVERGENCE_GATE_RECEIPT"), **{g: st for g in _ARCH_LOCAL}}
+    smap = _load_receipt("CONVERGENCE_GATE_RECEIPT") | {g: st for g in _ARCH_LOCAL}
     out = _eval_track("dagster-arch-adr", sc.ConvergenceTrack.ARCHITECTURE_ADR, 1, 0.5, 1.0, smap)
     d = {"passed": not v, "violations": v, "ratchet_action": out.action.value}
     return _mat(d | {"failed_gates": list(out.failed_gates)})
@@ -198,12 +204,12 @@ def general_research_ratchet_asset() -> MaterializeResult:
         lambda t: float(run_monty_sandbox("a * a + 1", inputs={"a": t.suggest_int("a", 2, 3)})),
         n_trials=gepa.MaxMetricCallsStopper(2).max_metric_calls,
     )
-    tr_e = sc.ConvergenceTrack.GENERAL_RESEARCH
+    tr_e, en = sc.ConvergenceTrack.GENERAL_RESEARCH, "convergence_general_research"
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp, uri = Path(tmp_dir), _env("MLFLOW_TRACKING_URI") or _env("CONVERGENCE_MLFLOW_URI")
         client = mlflow.MlflowClient(uri or f"sqlite:///{(tmp / 'mlflow.db').as_posix()}")
-        exp = client.get_experiment_by_name("convergence_general_research")
-        eid = exp.experiment_id if exp else client.create_experiment("convergence_general_research")
+        exp = client.get_experiment_by_name(en)
+        eid = exp.experiment_id if exp else client.create_experiment(en)
         rid = "none"
         for tr in study.trials:
             rid = client.create_run(eid).info.run_id
@@ -212,8 +218,7 @@ def general_research_ratchet_asset() -> MaterializeResult:
         tn = count_mlflow_runs(client, eid)
         lg = DualMemoryLedger(Path(m) if (m := _env("CONVERGENCE_MEMORY_DIR")) else tmp / "memory")
         cr = lg.has_prior_failure_fingerprint(("monty", "optuna"))
-        smap = {
-            **_load_receipt("CONVERGENCE_GATE_RECEIPT"),
+        smap = _load_receipt("CONVERGENCE_GATE_RECEIPT") | {
             "zero_trust_sandbox_isolation": _PASS,
             "novelty_anti_crowding_memory_check": _FAIL if cr else _PASS,
             "mlflow_cumulative_trial_logged": _PASS if tn >= 1 else _FAIL,

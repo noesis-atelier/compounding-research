@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr
+import pydantic as pd
 
 from sota_convergence.contracts import GateStatus
 
@@ -64,31 +66,33 @@ def _stop_dist(value: str | float) -> str | float:
     return value
 
 
-Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-Hex40 = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-NonEmpty = Annotated[str, Field(min_length=1, max_length=256), AfterValidator(_non_empty)]
-IsoDate = Annotated[str, AfterValidator(_iso_date)]
-IsoTs = Annotated[str, AfterValidator(lambda v: (datetime.fromisoformat(v), v)[1])]
-StopDist = Annotated[str | float, AfterValidator(_stop_dist)]
-NonNegInt = Annotated[int, Field(ge=0, le=MAX_TRIALS)]
-PosInt = Annotated[int, Field(ge=1, le=MAX_TRIALS)]
-TimestampNs = Annotated[int, Field(ge=1, le=MAX_NS)]
-PrewallNs = Annotated[int, Field(ge=1, le=PREWALL_WALL_NS)]
-DurationNs = Annotated[int, Field(ge=0, le=MAX_NS)]
-BoundedFloat = Annotated[float, Field(ge=-MAX_STAT_ABS, le=MAX_STAT_ABS)]
-NonNegFloat = Annotated[float, Field(ge=0.0, le=MAX_STAT_ABS)]
-PosFloat = Annotated[float, Field(gt=0.0, le=MAX_STAT_ABS)]
-Prob = Annotated[float, Field(ge=0.0, le=1.0)]
-OpenProb = Annotated[float, Field(gt=0.0, lt=1.0)]
-UpperProb = Annotated[float, Field(gt=0.0, le=1.0)]
+Hex64 = Annotated[str, pd.Field(pattern=r"^[0-9a-f]{64}$")]
+Hex40 = Annotated[str, pd.Field(pattern=r"^[0-9a-f]{40}$")]
+NonEmpty = Annotated[str, pd.Field(min_length=1, max_length=256), pd.AfterValidator(_non_empty)]
+IsoDate = Annotated[str, pd.AfterValidator(_iso_date)]
+IsoTs = Annotated[str, pd.AfterValidator(lambda v: (datetime.fromisoformat(v), v)[1])]
+StopDist = Annotated[str | float, pd.AfterValidator(_stop_dist)]
+NonNegInt = Annotated[int, pd.Field(ge=0, le=MAX_TRIALS)]
+PosInt = Annotated[int, pd.Field(ge=1, le=MAX_TRIALS)]
+TimestampNs = Annotated[int, pd.Field(ge=1, le=MAX_NS)]
+PrewallNs = Annotated[int, pd.Field(ge=1, le=PREWALL_WALL_NS)]
+DurationNs = Annotated[int, pd.Field(ge=0, le=MAX_NS)]
+BoundedFloat = Annotated[float, pd.Field(ge=-MAX_STAT_ABS, le=MAX_STAT_ABS)]
+NonNegFloat = Annotated[float, pd.Field(ge=0.0, le=MAX_STAT_ABS)]
+PosFloat = Annotated[float, pd.Field(gt=0.0, le=MAX_STAT_ABS)]
+Prob = Annotated[float, pd.Field(ge=0.0, le=1.0)]
+OpenProb = Annotated[float, pd.Field(gt=0.0, lt=1.0)]
+UpperProb = Annotated[float, pd.Field(gt=0.0, le=1.0)]
+_StopMax = Annotated[float, pd.Field(gt=0.0, le=IMMUTABLE_MAX_STOP_FRAC)]
+_DdMax = Annotated[float, pd.Field(gt=0.0, le=IMMUTABLE_MAX_DRAWDOWN_ABS_PCT)]
 
 
 class ManifestRejectionError(ValueError):
     """Fail-closed pre-check, digest, schema, or aggregate-only admission refusal."""
 
 
-class StrictModel(BaseModel):
-    model_config = ConfigDict(
+class StrictModel(pd.BaseModel):
+    model_config = pd.ConfigDict(
         strict=True, extra="forbid", frozen=True, allow_inf_nan=False, populate_by_name=True
     )
 
@@ -108,7 +112,7 @@ class ScoreVerdict(StrictModel):
 
 class GateResult(ScoreVerdict):
     gate_id: str
-    subchecks: dict[str, ScoreVerdict] = Field(min_length=1)
+    subchecks: dict[str, ScoreVerdict] = pd.Field(min_length=1)
 
 
 class PairedHoldout(ScoreVerdict):
@@ -162,31 +166,43 @@ class PairedCell(AdvisoryFlags):
     cell_admitted: bool
 
 
+def _freeze_map(v: Mapping[str, Any]) -> Mapping[str, Any]:
+    return MappingProxyType(dict(v))
+
+
+def _empty_map() -> Mapping[str, Any]:
+    return MappingProxyType({})
+
+
 _Kind = Literal["IGNITION", "REVERSAL"]
 _Dir = Literal["LONG", "SHORT", "COMBINED"]
 CellBinding = tuple[NonEmpty, Hex64, Hex64, NonEmpty, _Kind, _Dir]
+_FM = (pd.AfterValidator(_freeze_map), pd.PlainSerializer(dict))
+_FrozenBindings = Annotated[Mapping[NonEmpty, CellBinding], *_FM]
+_FrozenUnused = Annotated[Mapping[str, tuple[str, ...]], *_FM]
 
 
 class ConsumerConfig(StrictModel):
-    _prereg_enforced: bool = PrivateAttr(default=False)
+    _prereg_enforced: bool = pd.PrivateAttr(default=False)
     expected_prereg_sha256: Hex64 | None = None
     expected_study_id: NonEmpty | None = None
     expected_git_commit: Hex40 | None = None
     expected_catalog_snapshot_sha256: Hex64 | None = None
     expected_risk_kernel_sha256: Hex64 | None = None
-    expected_cell_ids: tuple[NonEmpty, ...] = Field(default=(), max_length=MAX_CELLS)
-    expected_cell_bindings: dict[NonEmpty, CellBinding] = Field(default_factory=dict)
+    expected_cell_ids: tuple[NonEmpty, ...] = pd.Field(default=(), max_length=MAX_CELLS)
+    expected_cell_bindings: _FrozenBindings = pd.Field(default_factory=_empty_map)
     expected_fit_start_ns: TimestampNs | None = None
     expected_fit_end_ns: TimestampNs | None = None
     expected_holdout_start_ns: TimestampNs | None = None
     expected_holdout_end_ns: TimestampNs | None = None
     expected_wall_ns: PrewallNs | None = None
-    expected_reconciled_trials: PosInt | None = Field(
-        default=None, validation_alias=AliasChoices("expected_reconciled_trials", "expected_trials")
+    expected_reconciled_trials: PosInt | None = pd.Field(
+        default=None,
+        validation_alias=pd.AliasChoices("expected_reconciled_trials", "expected_trials"),
     )
-    prereg_unused_inputs: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    prereg_unused_inputs: _FrozenUnused = pd.Field(default_factory=_empty_map)
     n_trials_floor: PosInt = 172
-    cpcv_min_samples: Annotated[int, Field(ge=16, le=MAX_TRIALS)] = 16
+    cpcv_min_samples: Annotated[int, pd.Field(ge=16, le=MAX_TRIALS)] = 16
     cpcv_min_oos_paths: PosInt = 16
     cpcv_min_samples_scope: NonEmpty = "total_input_trades"
     cpcv_p05_min_bps: BoundedFloat = 0.0
@@ -202,12 +218,8 @@ class ConsumerConfig(StrictModel):
     min_mean_bps_2x: BoundedFloat = 0.0
     l1_coverage_min: Prob = 0.95
     short_borrow_bps_min: NonNegFloat = 0.0
-    rule612_stop_frac_max: Annotated[float, Field(gt=0.0, le=IMMUTABLE_MAX_STOP_FRAC)] = (
-        IMMUTABLE_MAX_STOP_FRAC
-    )
-    session_drawdown_abs_max_pct: Annotated[
-        float, Field(gt=0.0, le=IMMUTABLE_MAX_DRAWDOWN_ABS_PCT)
-    ] = IMMUTABLE_MAX_DRAWDOWN_ABS_PCT
+    rule612_stop_frac_max: _StopMax = IMMUTABLE_MAX_STOP_FRAC
+    session_drawdown_abs_max_pct: _DdMax = IMMUTABLE_MAX_DRAWDOWN_ABS_PCT
     control_entry_delay_bars: PosInt | None = None
     control_entry_delay_seconds: PosInt | None = None
     early_entry_hac_t_min: NonNegFloat = 2.0
@@ -217,35 +229,33 @@ class ConsumerConfig(StrictModel):
     holdout_min_trades: PosInt = 16
     holdout_min_mean_bps_2x: BoundedFloat = HOLDOUT_MIN_MEAN_BPS_2X
 
+    def model_copy(self, **kw: Any) -> ConsumerConfig:
+        cp = super().model_copy(**kw)
+        cp._prereg_enforced = False
+        return cp
+
+
+def _rbound(c: float, p: float | None, gt: bool) -> tuple[float, str, bool]:
+    if p is None:
+        return float(c), "missing_producer_threshold", False
+    if (c > p) if gt else (c < p):
+        return float(c), "consumer", True
+    return (
+        (float(p), "producer", True) if ((p > c) if gt else (p < c)) else (float(c), "both", True)
+    )
+
 
 def rmin(consumer: float, producer: float | None) -> tuple[float, str, bool]:
-    if producer is None:
-        return float(consumer), "missing_producer_threshold", False
-    if consumer > producer:
-        return float(consumer), "consumer", True
-    if producer > consumer:
-        return float(producer), "producer", True
-    return float(consumer), "both", True
+    return _rbound(consumer, producer, True)
 
 
 def rmax(consumer: float, producer: float | None) -> tuple[float, str, bool]:
-    if producer is None:
-        return float(consumer), "missing_producer_threshold", False
-    if consumer < producer:
-        return float(consumer), "consumer", True
-    if producer < consumer:
-        return float(producer), "producer", True
-    return float(consumer), "both", True
+    return _rbound(consumer, producer, False)
 
 
 def sc(st: GateStatus, obs: float | None, thr: float | None, src: str, note: str) -> dict[str, Any]:
-    return {
-        "status": st.value,
-        "observed": obs,
-        "effective_threshold": thr,
-        "threshold_source": src,
-        "notes": note,
-    }
+    d = {"status": st.value, "observed": obs, "effective_threshold": thr}
+    return d | {"threshold_source": src, "notes": note}
 
 
 def chk(ok: bool, obs: float | None, thr: float | None, src: str, note: str) -> dict[str, Any]:
@@ -257,9 +267,8 @@ def chk_req(
 ) -> dict[str, Any]:
     if not ok:
         return sc(FAIL, obs, thr, src, note)
-    if not prod_ok:
-        return sc(DISCARD, obs, thr, src, f"Missing producer threshold ({note})")
-    return sc(PASS, obs, thr, src, note)
+    nt = note if prod_ok else f"Missing producer threshold ({note})"
+    return sc(PASS if prod_ok else DISCARD, obs, thr, src, nt)
 
 
 def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str) -> dict[str, Any]:
@@ -273,25 +282,17 @@ def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str)
         gov, st, note = cks[pri], DISCARD, f"Producer vetoed {gid}."
     else:
         gov, st, note = cks[pri], PASS, "All criteria satisfied."
-    return {
-        "gate_id": gid,
-        "status": st.value,
-        "observed": gov["observed"],
+    d = {"gate_id": gid, "status": st.value, "observed": gov["observed"], "notes": note}
+    e = {
         "effective_threshold": gov["effective_threshold"],
         "threshold_source": gov["threshold_source"],
-        "notes": note,
-        "subchecks": cks,
     }
+    return d | e | {"subchecks": cks}
 
 
 _FRK_1 = ("bars", "rows", "ohlcv", "ticks", "trades", "candles", "quotes", "filings")
 _FRK_2 = ("market_rows", "trade_rows", "bar_rows", "order_book", "l1_quotes", "l2_book")
 FORBIDDEN_ROW_KEYS = frozenset((*_FRK_1, *_FRK_2, "sec_filings", "return_series", "returns"))
-RAW_ROW_SIGNATURES = (
-    frozenset(("o", "h", "l", "c")),
-    frozenset(("open", "high", "low", "close")),
-    frozenset(("symbol", "t_ns")),
-    frozenset(("symbol", "price", "size")),
-    frozenset(("symbol", "sec_accepted_ns")),
-    frozenset(("symbol", "bar_date")),
-)
+_R1 = (("o", "h", "l", "c"), ("open", "high", "low", "close"), ("symbol", "t_ns"))
+_R2 = (("symbol", "price", "size"), ("symbol", "sec_accepted_ns"), ("symbol", "bar_date"))
+RAW_ROW_SIGNATURES = tuple(frozenset(s) for s in (*_R1, *_R2))

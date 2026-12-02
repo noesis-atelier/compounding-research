@@ -109,9 +109,15 @@ def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[
     if any(not isinstance(s, str) for s in specs):
         raise TypeError("pyproject.toml direct/optional dependencies must be strings")
     for grp in dgs.values():
-        if not isinstance(grp, list) or any(not isinstance(x, str | dict) for x in grp):
-            raise TypeError("pyproject.toml dependency-groups entries must be str or dict")
-        specs.extend(x for x in grp if isinstance(x, str))
+        if not isinstance(grp, list):
+            raise TypeError("pyproject.toml dependency-groups must be lists")
+        for x in grp:
+            if isinstance(x, str):
+                specs.append(x)
+                continue
+            ok = isinstance(x, dict) and set(x) == {"include-group"}
+            if not (ok and isinstance(g := x["include-group"], str) and g.strip()):
+                raise ValueError("Invalid pyproject.toml dependency-groups entry")
     direct = {
         re.split(r"[<>=!~;\[\s@]", s.strip(), maxsplit=1)[0].lower().replace("_", "-")
         for s in specs

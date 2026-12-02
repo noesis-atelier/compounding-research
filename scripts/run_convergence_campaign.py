@@ -136,6 +136,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         p.add_argument(f, default="")
     for f in ("--gate-receipt", "--receipts-dir", "--expected-study-id"):
         p.add_argument(f, default="")
+    p.add_argument("--expected-reconciled-trials", type=int, default=None)
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--no-ideation-record", action="store_true")
     args = p.parse_args(argv)
@@ -211,10 +212,13 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
                 sys.path.insert(0, str(root))
             from scripts.backtest_manifest_prereg import select_verified_trading_receipt
 
-            sid = args.expected_study_id.strip() or None
-            prec, msg = select_verified_trading_receipt(
-                r_path, expected_prereg_sha256=pin, expected_study_id=sid
-            )
+            kw: dict[str, Any] = {
+                "expected_prereg_sha256": pin,
+                "expected_study_id": args.expected_study_id.strip() or None,
+                "expected_reconciled_trials": args.expected_reconciled_trials,
+                "repo_root": root,
+            }
+            prec, msg = select_verified_trading_receipt(r_path, **kw)
             tnote = msg if prec is not None else f"{_TRADING_REFUSAL} ({msg})"
     v_kw: dict[str, Any] = {
         "repo_root": root,

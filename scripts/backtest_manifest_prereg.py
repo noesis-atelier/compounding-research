@@ -1,16 +1,19 @@
-"""Pinned trading_prereg.v1.json loader, stricter-wins merger & verified paired receipt selector."""
+"""Pinned trading_prereg.v1.json loader, stricter-wins merger & live S3+S4 promotion verifier."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import re
+import stat
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from sota_convergence.contracts import VerifiedPairedReceipt, _mint_verified_receipt
+from sota_convergence.contracts import _RECEIPT_TOKEN, VerifiedPairedReceipt
 from sota_convergence.manifest import load_sealed_prereg_sha256
 
 try:
@@ -20,7 +23,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     import backtest_manifest_io as iom
     import backtest_manifest_types as tm
 
-__all__ = ["load_prereg_config", "select_verified_trading_receipt"]
+__all__ = ["load_prereg_config", "select_promotion_receipt", "select_verified_trading_receipt"]
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _CELL_RE = re.compile(r"^legs\.(ignition|reversal)\.(long|short|combined)$")
@@ -28,41 +31,32 @@ _KIND_STRAT = {
     "ignition": "noesis.playback.mtf_ignition.v1",
     "reversal": "noesis.playback.mtf_reversal.v1",
 }
+_BUNDLE_FILES = ["fit_manifest.json", "holdout_manifest.json"]
+_BUNDLE_LABEL = "fit_manifest.json+holdout_manifest.json"
 _VPR_KEYS = tuple(
     k
     for k in VerifiedPairedReceipt.model_fields
     if k not in ("baseline_score", "candidate_score", "prereg_enforced")
 )
+_MN1 = ("n_trials_floor", "cpcv_min_samples", "cpcv_min_oos_paths", "cpcv_p05_min_bps", "dsr_min")
+_MN2 = (
+    "sr_trials_std_min",
+    "hac_t_min",
+    "doubleml_ate_min",
+    "mapie_min_coverage",
+    "l1_coverage_min",
+)
+_MN3 = (
+    "cost_bps_per_side_1x_min",
+    "min_mean_bps_2x",
+    "short_borrow_bps_min",
+    "early_entry_hac_t_min",
+)
 _MIN_F = frozenset(
-    (
-        "n_trials_floor",
-        "cpcv_min_samples",
-        "cpcv_min_oos_paths",
-        "cpcv_p05_min_bps",
-        "dsr_min",
-        "sr_trials_std_min",
-        "hac_t_min",
-        "doubleml_ate_min",
-        "mapie_min_coverage",
-        "cost_bps_per_side_1x_min",
-        "min_mean_bps_2x",
-        "l1_coverage_min",
-        "short_borrow_bps_min",
-        "early_entry_hac_t_min",
-        "stress_min_mean_bps_2x",
-        "holdout_min_trades",
-        "holdout_min_mean_bps_2x",
-    )
+    (*_MN1, *_MN2, *_MN3, "stress_min_mean_bps_2x", "holdout_min_trades", "holdout_min_mean_bps_2x")
 )
-_MAX_F = frozenset(
-    (
-        "pbo_max",
-        "spa_alpha",
-        "doubleml_p_max",
-        "rule612_stop_frac_max",
-        "session_drawdown_abs_max_pct",
-    )
-)
+_MX1 = ("pbo_max", "spa_alpha", "doubleml_p_max", "rule612_stop_frac_max")
+_MAX_F = frozenset((*_MX1, "session_drawdown_abs_max_pct"))
 _BOOL_OR_F = frozenset(("require_early_entry", "require_vol_gating_ablation"))
 
 
@@ -91,29 +85,30 @@ def _build_cell_bindings(
     return bindings
 
 
-def load_prereg_config(
-    prereg_path: Path, *, override_config: tm.ConsumerConfig | None = None
+def _parse_prereg_bytes(
+    raw: bytes,
+    *,
+    expected_reconciled_trials: int | None = None,
+    expected_study_id: str | None = None,
 ) -> tuple[tm.ConsumerConfig, str]:
-    """Load canonical trading_prereg.v1.json, compute raw SHA-256, and merge stricter overrides."""
-    iom.require_mac_broker_ports_zero()
-    raw = iom.read_regular_file_bytes(prereg_path)
     prereg_sha = hashlib.sha256(raw).hexdigest()
     data = iom.parse_strict_json_object(raw)
     if data.get("schema_version") != "tier0.compounding-trading-prereg.v1":
         raise tm.ManifestRejectionError("Unsupported prereg schema_version.")
-    fw, hw = data.get("fit_window"), data.get("holdout_window")
-    ec, strats = data.get("early_entry_control"), data.get("strategies")
-    cells, cc = data.get("registered_cells"), data.get("consumer_config")
-    if (
-        not isinstance(fw, dict)
-        or not isinstance(hw, dict)
-        or not isinstance(ec, dict)
-        or not isinstance(strats, dict)
-        or not isinstance(cc, dict)
-        or not isinstance(cells, list)
-        or not cells
+    fw, hw, ec = data.get("fit_window"), data.get("holdout_window"), data.get("early_entry_control")
+    strats, cells, cc = (
+        data.get("strategies"),
+        data.get("registered_cells"),
+        data.get("consumer_config"),
+    )
+    if not (
+        all(isinstance(x, dict) for x in (fw, hw, ec, strats, cc))
+        and isinstance(cells, list)
+        and cells
     ):
         raise tm.ManifestRejectionError("Malformed preregistration contract structure.")
+    assert isinstance(fw, dict) and isinstance(hw, dict) and isinstance(ec, dict)  # noqa: S101
+    assert isinstance(strats, dict) and isinstance(cc, dict)  # noqa: S101
     bindings = _build_cell_bindings(cells, strats)
     pins: dict[str, Any] = {
         "expected_prereg_sha256": prereg_sha,
@@ -138,12 +133,25 @@ def load_prereg_config(
             raise tm.ManifestRejectionError(f"Prereg consumer_config contradicts pinned {k}.")
         cfg_d[k] = val
     cfg_d["expected_cell_bindings"] = bindings
+    if expected_reconciled_trials is not None:
+        cfg_d["expected_reconciled_trials"] = expected_reconciled_trials
+    if expected_study_id is not None:
+        cfg_d["expected_study_id"] = expected_study_id
     try:
         base = tm.ConsumerConfig.model_validate(cfg_d)
     except ValidationError as exc:
         raise tm.ManifestRejectionError(f"Preregistration validation failed: {exc}") from exc
+    base._prereg_enforced = True
+    return base, prereg_sha
+
+
+def load_prereg_config(
+    prereg_path: Path, *, override_config: tm.ConsumerConfig | None = None
+) -> tuple[tm.ConsumerConfig, str]:
+    """Load canonical trading_prereg.v1.json, compute raw SHA-256, and merge stricter overrides."""
+    iom.require_mac_broker_ports_zero()
+    base, prereg_sha = _parse_prereg_bytes(iom.read_regular_file_bytes(prereg_path))
     if override_config is None:
-        base._prereg_enforced = True
         return base, prereg_sha
     merged = base.model_dump()
     for f in override_config.model_fields_set:
@@ -161,7 +169,7 @@ def load_prereg_config(
                     raise tm.ManifestRejectionError(
                         f"Config adds prereg_unused_inputs exemption not in prereg: {ck}"
                     )
-            merged[f] = {k: tuple(sorted(set(v))) for k, v in ov.items() if v} if ov else bv
+            merged[f] = {k: tuple(sorted(set(v))) for k, v in ov.items() if v} if ov else dict(bv)
         else:
             if bv not in (None, (), {}) and ov != bv:
                 raise tm.ManifestRejectionError(f"Config overrides pinned prereg field: {f}")
@@ -175,46 +183,116 @@ def load_prereg_config(
     return out, prereg_sha
 
 
+def _read_dir_file(dir_fd: int, name: str) -> bytes:
+    fflags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    ffd = os.open(name, fflags, dir_fd=dir_fd)
+    st = os.fstat(ffd)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > tm.MAX_MANIFEST_BYTES:
+        os.close(ffd)
+        raise tm.ManifestRejectionError(f"Invalid source manifest file: {name}")
+    with os.fdopen(ffd, "rb") as fh:
+        raw = fh.read(tm.MAX_MANIFEST_BYTES + 1)
+    if len(raw) > tm.MAX_MANIFEST_BYTES:
+        raise tm.ManifestRejectionError(f"Source manifest exceeds max bytes: {name}")
+    return raw
+
+
+def _read_source_bundle(bundle_dir: Path) -> tuple[bytes, bytes] | tuple[None, str]:
+    from scripts.backtest_receipt_store import _directory
+
+    path = bundle_dir.absolute()
+    bad_env = any(p.casefold().startswith(".env") for p in path.parts)
+    if not bundle_dir.name or "\x00" in str(path) or ".." in path.parts or bad_env:
+        return None, "Unsafe paired manifest bundle directory."
+    try:
+        with _directory(path) as fd:
+            with os.scandir(fd) as it:
+                batch = list(islice(it, 4))
+            if not batch:
+                return None, "No paired manifest bundle present."
+            if sorted(e.name for e in batch) != _BUNDLE_FILES or not all(
+                e.is_file(follow_symlinks=False) for e in batch
+            ):
+                return None, "Unsigned verdicts are advisory-only; exact FIT+HOLDOUT bundle needed."
+            return _read_dir_file(fd, _BUNDLE_FILES[0]), _read_dir_file(fd, _BUNDLE_FILES[1])
+    except FileNotFoundError:
+        return None, "No paired manifest bundle present."
+    except (OSError, tm.ManifestRejectionError) as exc:
+        return None, f"Paired manifest bundle rejected: {exc}"
+
+
 def select_verified_trading_receipt(
     receipts_dir: Path | None = None,
     *,
     expected_prereg_sha256: str | None = None,
     expected_study_id: str | None = None,
+    expected_reconciled_trials: int | None = None,
+    repo_root: Path | None = None,
 ) -> tuple[VerifiedPairedReceipt | None, str]:
-    """Fail-closed selector requiring 0 rejected files and exactly 1 admitted prereg receipt."""
-    from scripts.backtest_receipt_store import _scan_receipts
-
-    _, rows, meta, rejected = _scan_receipts(receipts_dir)
-    if rejected:
-        return None, f"Rejected receipt(s) in store: {rejected[0]['reason']}"
-    if not rows:
-        return None, "No verified paired receipts present."
-    if len(rows) != 1:
-        return None, f"Expected exactly 1 verified paired receipt, found {len(rows)}."
-    sealed = load_sealed_prereg_sha256()
-    if not isinstance(sealed, str) or not _HEX64_RE.fullmatch(sealed):
-        return None, "Missing or invalid sealed prereg_sha256."
+    """Verify paired source FIT+HOLDOUT manifests live in-process against sealed trading_prereg."""
+    if os.getenv("MAC_BROKER_PORTS") != "0":
+        return None, "mac_broker_ports_guard_failed"
+    t_exp = expected_reconciled_trials
+    if isinstance(t_exp, bool) or (t_exp is not None and (not isinstance(t_exp, int) or t_exp < 1)):
+        return None, "Invalid expected_reconciled_trials."
+    root = repo_root or Path(__file__).resolve().parents[1]
+    try:
+        prereg_raw = iom.read_regular_file_bytes(root / "configs/trading_prereg.v1.json")
+        m_raw = iom.read_regular_file_bytes(root / "SOTA_CONVERGENCE_MANIFEST.json")
+        m_doc = iom.parse_strict_json_object(m_raw)
+    except tm.ManifestRejectionError as exc:
+        return None, f"Sealed pre-registration unreadable: {exc}"
+    actual = hashlib.sha256(prereg_raw).hexdigest()
+    inp = m_doc.get("inputs_sha256")
+    s_pin = inp.get("trading_prereg_v1") if isinstance(inp, dict) else None
+    sealed = load_sealed_prereg_sha256() if repo_root is None else load_sealed_prereg_sha256(root)
+    ok_s = (
+        isinstance(s_pin, str)
+        and bool(_HEX64_RE.fullmatch(s_pin))
+        and hmac.compare_digest(actual, s_pin)
+    )
+    if not ok_s or not isinstance(sealed, str) or not hmac.compare_digest(actual, sealed):
+        return None, "Missing or mismatched sealed prereg_sha256."
     if expected_prereg_sha256 is not None and (
         not isinstance(expected_prereg_sha256, str)
-        or not hmac.compare_digest(expected_prereg_sha256, sealed)
+        or not hmac.compare_digest(expected_prereg_sha256, actual)
     ):
         return None, "Expected prereg_sha256 mismatches sealed manifest."
-    row = rows[0]
-    if not hmac.compare_digest(str(row["prereg_sha256"]), sealed):
-        return None, "Receipt prereg_sha256 mismatch."
-    prereg_enforced, study_id, scores = meta[row["receipt_file"]]
-    if not prereg_enforced:
-        return None, "Receipt missing prereg_enforced=True."
-    if expected_study_id is not None and study_id != expected_study_id:
-        return None, "Receipt study_id mismatch."
-    if not row["paired_admission_passed"] or scores is None:
-        return None, "Paired receipt did not pass S4 admission."
-    rec = _mint_verified_receipt(
-        {
-            **{k: row[k] for k in _VPR_KEYS},
-            "prereg_enforced": True,
-            "baseline_score": scores[0],
-            "candidate_score": scores[1],
-        }
+    b_dir = receipts_dir or Path(
+        os.getenv("COMPOUNDING_RECEIPTS_DIR") or (root / "artifacts/backtest_receipts")
     )
-    return rec, f"Verified S3+S4 paired receipt {rec.receipt_file}"
+    bundle = _read_source_bundle(b_dir)
+    if bundle[0] is None:
+        return None, str(bundle[1])
+    fit_raw, hold_raw = bundle
+    from scripts.backtest_receipt_store import _Refusal, validate_paired_verdict
+    from scripts.verify_backtest_manifest import verify_paired_manifest_bytes
+
+    try:
+        cfg, _ = _parse_prereg_bytes(
+            prereg_raw, expected_reconciled_trials=t_exp, expected_study_id=expected_study_id
+        )
+        fit_sha, hold_sha = (
+            hashlib.sha256(fit_raw).hexdigest(),
+            hashlib.sha256(hold_raw).hexdigest(),
+        )
+        verdict = verify_paired_manifest_bytes(
+            fit_raw, fit_sha256=fit_sha, holdout_bytes=hold_raw, holdout_sha256=hold_sha, config=cfg
+        )
+        row, (enforced, study_id, scores) = validate_paired_verdict(verdict, _BUNDLE_LABEL)
+    except (tm.ManifestRejectionError, _Refusal, ValidationError) as exc:
+        return None, f"Live S3+S4 verification failed: {exc}"
+    ok_v = enforced and hmac.compare_digest(str(row["prereg_sha256"]), actual)
+    ok_s_id = expected_study_id is None or study_id == expected_study_id
+    ok_ad = (
+        bool(row["paired_admission_passed"]) and not row["export_eligible"] and scores is not None
+    )
+    if not (ok_v and ok_s_id and ok_ad) or scores is None or scores[1] <= max(0.0, scores[0]):
+        return None, "Paired source manifests did not pass live S3+S4 admission."
+    data = {k: row[k] for k in _VPR_KEYS} | {"prereg_enforced": True, "baseline_score": scores[0]}
+    rec = VerifiedPairedReceipt.model_validate(data | {"candidate_score": scores[1]})
+    rec._token = _RECEIPT_TOKEN
+    return rec, f"Verified live S3+S4 paired manifests ({fit_sha[:12]}:{hold_sha[:12]})"
+
+
+select_promotion_receipt = select_verified_trading_receipt

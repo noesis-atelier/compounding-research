@@ -26,7 +26,6 @@ DEFAULT_MONTY_LIMITS: pydantic_monty.ResourceLimits = {
     "max_recursion_depth": 128,
 }
 _BROKER_PORTS = (4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8)
-_IPV6_UNAVAIL = frozenset((errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL))
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _TRADING = sc.ConvergenceTrack.TRADING
 _TRADING_VERIFIER_MSG = "TRADING promotion requires ADR-0011 manifest verifier."
@@ -42,13 +41,13 @@ def _probe_closed(family: socket.AddressFamily, addr: tuple[Any, ...]) -> bool:
             sock.settimeout(0.1)
             rc = sock.connect_ex(addr)
     except OSError as exc:
-        return family == socket.AF_INET6 and exc.errno in _IPV6_UNAVAIL
-    return rc == errno.ECONNREFUSED or (family == socket.AF_INET6 and rc in _IPV6_UNAVAIL)
+        return family == socket.AF_INET6 and exc.errno == errno.EAFNOSUPPORT
+    return rc == errno.ECONNREFUSED or (family == socket.AF_INET6 and rc == errno.EAFNOSUPPORT)
 
 
 def broker_ports_clear() -> bool:
-    """Fail-closed check: MAC_BROKER_PORTS==0 and zero IPv4/IPv6 broker listeners."""
-    if os.environ.get("MAC_BROKER_PORTS", "0").strip() != "0":
+    """Fail-closed check: explicit MAC_BROKER_PORTS=='0' and zero IPv4/IPv6 broker listeners."""
+    if os.environ.get("MAC_BROKER_PORTS") != "0":
         return False
     return all(
         _probe_closed(socket.AF_INET, ("127.0.0.1", port))

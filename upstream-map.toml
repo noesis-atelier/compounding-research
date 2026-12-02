@@ -332,8 +332,8 @@ max_loc = 300
 [files."scripts/backtest_manifest_prereg.py"]
 how = "integrate"
 upstream = "pydantic"
-feature = "Pinned trading_prereg.v1.json loader, stricter-wins merger, and verified paired receipt selector"
-max_loc = 260
+feature = "Pinned trading_prereg.v1.json loader, stricter-wins merger, and live S3+S4 paired manifest promotion verifier"
+max_loc = 300
 
 [files."scripts/verify_backtest_manifest.py"]
 how = "integrate"

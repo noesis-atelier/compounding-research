@@ -16,13 +16,12 @@ from pydantic import ValidationError
 from scripts import backtest_manifest_io as io
 from scripts import backtest_manifest_types as tm
 from scripts.backtest_manifest_eval import valid_holdout_expectancy, valid_pass_measurement
-from scripts.backtest_manifest_prereg import select_verified_trading_receipt
 from scripts.backtest_manifest_schema import PairedVerdict
 
 from sota_convergence.contracts import ConvergenceTrack
 from sota_convergence.tracks import TRACK_REGISTRY
 
-__all__ = ["load_verified_receipts", "select_verified_trading_receipt"]
+__all__ = ["load_verified_receipts", "validate_paired_verdict"]
 _GATES = set(TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates)
 _CHECKS = {
     # The first subcheck supplies the measurements in each passing S3 gate summary.
@@ -290,6 +289,9 @@ def _scan_receipts(
         rejected.append({"receipt_file": label, "reason": reason})
     status = ("OK" if rows else "EMPTY") if not rejected else ("PARTIAL" if rows else "REJECTED")
     return status, rows, meta, rejected
+
+
+validate_paired_verdict = _summarize
 
 
 def load_verified_receipts(receipts_dir: Path | None = None) -> dict[str, Any]:

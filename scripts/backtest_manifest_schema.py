@@ -284,7 +284,7 @@ class PairedVerdict(tm.AdvisoryFlags):
     manifest_sha256: tm.Hex64
     holdout_manifest_sha256: tm.Hex64
     prereg_sha256: tm.Hex64
-    prereg_enforced: bool
+    prereg_enforced: bool = False
     compounding_run_id: tm.NonEmpty
     study_id: tm.NonEmpty
     git_commit: tm.Hex40

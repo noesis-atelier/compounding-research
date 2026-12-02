@@ -88,12 +88,6 @@ class VerifiedPairedReceipt(BaseModel):
         return cp
 
 
-def _mint_verified_receipt(data: dict[str, Any]) -> VerifiedPairedReceipt:
-    rec = VerifiedPairedReceipt.model_validate(data)
-    rec._token = _RECEIPT_TOKEN
-    return rec
-
-
 class RatchetOutcome(_Frozen):
     candidate_id: _Str
     track: ConvergenceTrack
