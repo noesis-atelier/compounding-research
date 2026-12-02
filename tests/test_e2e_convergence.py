@@ -418,6 +418,8 @@ def _assert_dagster_metadata(res: Any) -> None:
     assert trading_meta["mandatory_gates"] == len(
         TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
     )
+    assert trading_meta["ratchet_action"] == RatchetAction.REVERT.value
+    assert float(trading_meta["candidate_score"]) <= float(trading_meta["baseline_score"])
 
     mem_meta = _dagster_asset_metadata(res, "dual_memory_snapshot_asset")
     assert "ideation_records" in mem_meta
@@ -2108,15 +2110,9 @@ class TestTier4RealWorldWorkflows:
         )
         assert ledger.has_prior_failure_fingerprint(("evalfail", "overreg")) is True
 
-    def test_tier4_workflow_2_trading_pit_wall_and_noesis_bridge(self, tmp_path: Path) -> None:
-        with DagsterInstance.ephemeral() as instance:
-            dag_res = materialize(_dagster_assets(), instance=instance)
-        assert dag_res.success is True
-        trading_meta = _dagster_asset_metadata(dag_res, "trading_track_gate_asset")
-        assert trading_meta["reference_repo"] == "noesis"
-        assert trading_meta["pit_wall"] == "<= 2026-10-15"
-        assert trading_meta["mandatory_gates"] == 7
-
+    def test_tier4_workflow_2_trading_pit_wall_and_noesis_bridge(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         pre_parquet = tmp_path / "pre_wall.parquet"
         post_parquet = tmp_path / "post_wall.parquet"
         pl.DataFrame({"dt": ["2026-10-14", "2026-10-15"], "pnl": [12.5, 18.0]}).write_parquet(
@@ -2125,6 +2121,37 @@ class TestTier4RealWorldWorkflows:
         pl.DataFrame({"dt": ["2026-10-15", "2026-10-16"], "pnl": [18.0, 99.0]}).write_parquet(
             post_parquet
         )
+
+        # Bare all-PASS trading receipt cannot promote trading_track_gate_asset to KEEP (ADR-0011).
+        bare_receipt = tmp_path / "bare_trading_receipt.json"
+        bare_receipt.write_text(
+            json.dumps(
+                {
+                    "pit_parquet": str(pre_parquet),
+                    "gates": {
+                        g: "PASS" for g in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("CONVERGENCE_TRADING_RECEIPT", str(bare_receipt))
+        monkeypatch.setenv("CONVERGENCE_GATE_RECEIPT_PATH", str(bare_receipt))
+        with DagsterInstance.ephemeral() as instance:
+            dag_res = materialize(_dagster_assets(), instance=instance)
+        assert dag_res.success is True
+        trading_meta = _dagster_asset_metadata(dag_res, "trading_track_gate_asset")
+        assert trading_meta["reference_repo"] == "noesis"
+        assert trading_meta["pit_wall"] == "<= 2026-10-15"
+        assert trading_meta["mandatory_gates"] == 7
+        assert trading_meta["ratchet_action"] == RatchetAction.REVERT.value
+        assert float(trading_meta["candidate_score"]) <= float(trading_meta["baseline_score"])
+        for gid in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates:
+            if gid != "mac_broker_ports_zero":
+                assert (
+                    f"{gid}:{GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value}"
+                    in trading_meta["failed_gates"]
+                )
 
         pre_row = duckdb.execute(
             "SELECT MAX(dt) FROM read_parquet(?)",

@@ -171,14 +171,14 @@
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
-    "src_sha256": "c8513cd934088c9bc095e64e3b99fcb4baaf2ea6eb1371623ea9017914966b1b",
-    "templates_sha256": "91aef455f600728515c93dd2d47d6d9f2e84c15984a02179d37415c20c7a3a61",
+    "src_sha256": "8c6cc29b866a1c87e81437d87a26c269688b4f4580513e49ba908f572cd69877",
+    "templates_sha256": "7e187c8189d5fa5d9efe37c153a8e9cdaf40326a9a25399f4867c5bf54f95da5",
     "upstream_map_toml": "3742842410e300ab2a70e29c87908a0097589a2d9c838d7ee0dd7cad2b761435",
     "upstream_md": "3218e3ad1b8cc4abb6e63e5f0a5ed757cc78aed651e8160c54c000726ee8990a",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "03f7008ab62d0e3b63cb10b56a3235a5508f6514da20af556036c7c4b377efb2",
+  "manifest_sha256": "8847957319f87e3728a771c83ec18e2247a44bbbda437e002284238447b3afef",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
@@ -366,13 +366,13 @@
     "modules": {
       "__init__.py": 36,
       "contracts.py": 116,
-      "definitions.py": 290,
+      "definitions.py": 288,
       "lanes.py": 171,
       "manifest.py": 218,
       "ratchet.py": 140,
       "telemetry.py": 106,
       "tracks.py": 120
     },
-    "total": 1197
+    "total": 1195
   }
 }
