@@ -117,7 +117,10 @@ IN_WALL = [("2026-10-15", WALL), ("2026-10-14", WALL - DAY_NS)]
 
 
 def export(
-    raw: str, ports: str | None = "0", extra_env: dict[str, str] | None = None
+    raw: str,
+    ports: str | None = "0",
+    extra_env: dict[str, str] | None = None,
+    script: Path = SCRIPT,
 ) -> subprocess.CompletedProcess[str]:
     uv = shutil.which("uv")
     assert uv
@@ -126,7 +129,7 @@ def export(
         env["MAC_BROKER_PORTS"] = ports
     env |= extra_env or {}
     return subprocess.run(
-        [uv, "run", "--locked", "--script", str(SCRIPT)],
+        [uv, "run", "--locked", "--script", str(script)],
         input=raw,
         capture_output=True,
         text=True,
@@ -236,6 +239,25 @@ def test_export_refuses_padded_cutoff_dates(padding: str, day: str, ns: int) -> 
     result = export(json.dumps([SIGNAL, row | {"prewall_cutoff_date": padding.format(day)}]))
     assert result.returncode != 0 and not result.stdout
     assert f"1.prewall_cutoff_date {NON_CANONICAL}" in result.stderr.splitlines()
+
+
+def test_catalyst_fixture_is_accepted_without_the_guard(tmp_path: Path) -> None:
+    # Positive control for the refusal of CATALYST. A throwaway copy of the exporter without its
+    # catalyst_factor line accepts the fixture, so that line is what refuses it, and the factor
+    # changes the result. The copy keeps the port check and every other validation.
+    source = SCRIPT.read_text(encoding="utf-8")
+    guard = [line for line in source.splitlines(keepends=True) if "catalyst_factor: None" in line]
+    assert len(guard) == 1
+    unguarded = tmp_path / SCRIPT.name
+    unguarded.write_text(source.replace(guard[0], ""), encoding="utf-8")
+    shutil.copy(f"{SCRIPT}.lock", f"{unguarded}.lock")
+    plain = export(json.dumps([SIGNAL]), script=unguarded)
+    with_factor = export(json.dumps([SIGNAL | {"catalyst_factor": CATALYST}]), script=unguarded)
+    assert plain.returncode == 0, plain.stderr
+    assert plain.stdout == export(json.dumps([SIGNAL])).stdout
+    assert with_factor.returncode == 0, with_factor.stderr
+    assert json.loads(with_factor.stdout)["ranked_count"] == 1
+    assert with_factor.stdout != plain.stdout
 
 
 def test_export_treats_null_catalyst_factor_as_no_factor() -> None:
