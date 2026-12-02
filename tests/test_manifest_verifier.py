@@ -2118,3 +2118,69 @@ def test_r6_full_pit_binding_present_end_breaches_and_holdout_embedded_block(
     assert v_ed["cells"][0]["holdout"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     assert v_ed["cells"][0]["holdout"]["observed"] == h_emb_disc["cells"][0]["2x"]["mean_bps"]
     assert v_ed["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+
+def test_r7_intersected_date_ns_bounds_and_absent_standalone_split(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # 1a. Narrower holdout_end_date="2026-10-12" + Oct 15 holdout_end_ns and measured ends,
+    #     cell reports Oct 12 end dates -> PIT FAIL AND holdout FAIL.
+    h_narrow = _valid_holdout_manifest("9" * 64)
+    h_narrow["split_config"]["holdout_end_date"] = "2026-10-12"
+    for cell in h_narrow["cells"]:
+        cell["source_end_date"] = "2026-10-12"
+        cell["label_end_date"] = "2026-10-12"
+    v_n = _verify(h_narrow)
+    assert v_n["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    assert v_n["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_n["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 1b. Same narrower holdout_end_date="2026-10-12" + Oct 15 measured timestamps with
+    #     missing cell end dates -> STILL PIT FAIL AND holdout FAIL (NOT DISCARD).
+    h_narrow_miss = copy.deepcopy(h_narrow)
+    h_narrow_miss["cells"][0]["source_end_date"] = None
+    h_narrow_miss["cells"][0]["label_end_date"] = None
+    v_nm = _verify(h_narrow_miss)
+    assert (
+        v_nm["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_nm["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_nm["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 1c. Symmetric narrower FIT fit_end_date="2026-09-25" catches Oct 1 measured timestamps.
+    f_narrow = _valid_long_manifest(include_holdout=False)
+    f_narrow["split_config"]["fit_end_date"] = "2026-09-25"
+    f_narrow["cells"][0]["source_end_date"] = "2026-09-25"
+    f_narrow["cells"][0]["label_end_date"] = "2026-09-25"
+    assert (
+        _verify(f_narrow)["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
+        == GateStatus.FAIL.value
+    )
+
+    # 2a. Standalone HOLDOUT with absent split endpoints (no consumer pin) + clean pre-wall
+    #     metrics -> DISCARD_INSUFFICIENT_EVIDENCE (not FAIL), disjoint_prewall=False, not admitted.
+    h_nosplit = _valid_holdout_manifest("9" * 64)
+    h_nosplit["split_config"]["holdout_start_ns"] = None
+    h_nosplit["split_config"]["holdout_end_ns"] = None
+    v_ns = _verify(h_nosplit)
+    assert (
+        v_ns["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+    assert v_ns["cells"][0]["holdout"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    assert v_ns["cells"][0]["holdout"]["disjoint_prewall"] is False
+    assert v_ns["cells"][0]["cell_admitted"] is False
+    assert v_ns["export_eligible"] is False
+
+    # 2b. Same absent-split standalone HOLDOUT with post-wall timestamp breach -> STILL FAIL.
+    h_nosplit_pw = copy.deepcopy(h_nosplit)
+    h_nosplit_pw["cells"][0]["max_label_end_ns"] = PREWALL_WALL_NS + 1
+    v_nspw = _verify(h_nosplit_pw)
+    assert (
+        v_nspw["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_nspw["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_nspw["cells"][0]["holdout"]["disjoint_prewall"] is False
+    assert v_nspw["cells"][0]["cell_admitted"] is False
