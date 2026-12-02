@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1449,6 +1450,14 @@ def test_wave6b_check_sh_osv_classifier_fails_closed_on_unknown_severity(tmp_pat
     # High/Critical (>= 7.0) or fixable low (< 7.0) fails closed (rc=1)
     assert _run_case("high_unfixed", "7.5").returncode == 1
     assert _run_case("fixable_low", "3.1", fixed_ver="1.0.1").returncode == 1
+
+
+def test_research_entry_points_disable_usage_telemetry(
+    telemetry_env: Callable[..., list[str]],
+) -> None:
+    assert telemetry_env(REPO_ROOT, "bash", "scripts/check.sh") == ["true", "1", "true", "true"]
+    for target in ("campaign", "eval"):
+        assert telemetry_env(REPO_ROOT, "make", "-e", target, "TOPIC=probe")[0] == "true", target
 
 
 def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
