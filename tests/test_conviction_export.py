@@ -30,14 +30,20 @@ CATALYST = {
     "event_blackout_active": False,
     "trailing_tightness_mult": "1.00",
 }
+REFUSAL = "Set MAC_BROKER_PORTS=0 for the read-only research export."
+# Malformed, and one day past the wall: pinned Noesis reads this variable while it is imported.
+BAD_ENV_CUTOFFS = ["not-a-date", "2026-10-16"]
 
 
-def export(raw: str, ports: str | None = "0") -> subprocess.CompletedProcess[str]:
+def export(
+    raw: str, ports: str | None = "0", extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     uv = shutil.which("uv")
     assert uv
     env = {k: os.environ[k] for k in ("PATH", "HOME", "UV_CACHE_DIR") if k in os.environ}
     if ports is not None:
         env["MAC_BROKER_PORTS"] = ports
+    env |= extra_env or {}
     return subprocess.run(
         [uv, "run", "--locked", "--script", str(SCRIPT)],
         input=raw,
@@ -134,3 +140,21 @@ def test_export_requires_zero_broker_ports(ports: str | None) -> None:
     result = export(json.dumps([SIGNAL]), ports)
     assert result.returncode != 0 and not result.stdout
     assert "MAC_BROKER_PORTS" in result.stderr
+
+
+@pytest.mark.parametrize("ports", [None, "1"])
+@pytest.mark.parametrize("cutoff", BAD_ENV_CUTOFFS)
+def test_export_checks_broker_ports_before_noesis_runs(ports: str | None, cutoff: str) -> None:
+    # If any Noesis module were imported before the port check, its error would replace the refusal.
+    result = export(json.dumps([SIGNAL]), ports, {"TIER0_PREWALL_CUTOFF": cutoff})
+    assert result.returncode != 0 and not result.stdout
+    assert REFUSAL in result.stderr.splitlines()
+    assert "Traceback" not in result.stderr and cutoff not in result.stderr
+
+
+@pytest.mark.parametrize("cutoff", BAD_ENV_CUTOFFS)
+def test_export_fails_closed_on_invalid_environment_cutoff(cutoff: str) -> None:
+    # Control for the test above: with zero ports, the same values do abort the Noesis import.
+    result = export(json.dumps([SIGNAL]), extra_env={"TIER0_PREWALL_CUTOFF": cutoff})
+    assert result.returncode != 0 and not result.stdout
+    assert cutoff in result.stderr and REFUSAL not in result.stderr

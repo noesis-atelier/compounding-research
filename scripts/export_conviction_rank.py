@@ -14,24 +14,25 @@ from decimal import Decimal, DecimalException
 from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError
-from tier0_sota.conviction import (  # ty: ignore[import-not-found]  # PEP 723 environment
-    ConvictionSignalInput,
-    rank_conviction_universe,
-)
-
-
-class ResearchSignal(ConvictionSignalInput):
-    """Require a causal SEC timestamp and enforce the upstream pre-wall checks on every row."""
-
-    sec_accepted_ns: Annotated[int, Field(strict=True, gt=0)]
-    as_of_ns: Annotated[int, Field(strict=True, gt=0)]
-    enforce_prewall: Literal[True] = True
-    catalyst_factor: None = None  # A Noesis catalyst factor carries no SEC timestamp.
 
 
 def main() -> int:
     if os.environ.get("MAC_BROKER_PORTS") != "0":
         sys.exit("Set MAC_BROKER_PORTS=0 for the read-only research export.")
+    # Import Noesis only after the port check: its import closure reads the environment.
+    from tier0_sota.conviction import (  # ty: ignore[import-not-found]  # PEP 723 environment
+        ConvictionSignalInput,
+        rank_conviction_universe,
+    )
+
+    class ResearchSignal(ConvictionSignalInput):
+        """Require a causal SEC timestamp and enforce the upstream pre-wall checks on every row."""
+
+        sec_accepted_ns: Annotated[int, Field(strict=True, gt=0)]
+        as_of_ns: Annotated[int, Field(strict=True, gt=0)]
+        enforce_prewall: Literal[True] = True
+        catalyst_factor: None = None  # A Noesis catalyst factor carries no SEC timestamp.
+
     try:
         data = json.load(sys.stdin, parse_float=Decimal)
         signals = TypeAdapter(list[ResearchSignal]).validate_python(data)

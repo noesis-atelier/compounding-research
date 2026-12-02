@@ -162,7 +162,7 @@
     "atlas_md": "28ab016f35ba3741bac2d826ad6fc1d1879a17bf836835be555c70b2907a78ee",
     "claude_md": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
     "convergence_lanes_yaml": "bd019c362dd52a6be42ae9e945c3fe7ff2e7555b27abc1b85800eea86cf5e51c",
-    "conviction_export": "7c49989fb80baa113d2e1b036471245cbd8e40db739c5b3208ddee3d718cacb3",
+    "conviction_export": "a9ce69fa375a3f298bd183d5b2ff45fbc716b70b1fc17172b61892b17a2358c9",
     "conviction_lock": "3075bd901d7275400efc67a530194c2ec6c530f536b5e24439b696c343612a94",
     "dockerfiles_sha256": "40eb7150a3d423f463140e10569badda20cbfa922c5797014e4e23b3112a6c02",
     "gemini_md": "6d5300030c8e8dea18db561ccf237332055b40338c01e96385fef9405287b9d5",
@@ -176,7 +176,7 @@
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932"
   },
-  "manifest_sha256": "b982e4272a5cb3b200efad4f7c981a284c6a2213de2d7c87fd72289f9d6f8236",
+  "manifest_sha256": "6b3354bf91642285d38d70360bf52613ee1b66da05b850790cb9500f3c7ae577",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
