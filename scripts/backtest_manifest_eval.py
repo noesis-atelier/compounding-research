@@ -152,75 +152,6 @@ def _eval_stress(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
     return {"status": PASS.value, "judged": True, "notes": "Stress regimes evaluated."}
 
 
-def _eval_holdout(
-    m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig, pit_st: str
-) -> dict[str, Any]:
-    h, sp, wall, thr = c.holdout, m.split_config, tm.PREWALL_WALL_NS, cfg.holdout_min_mean_bps_2x
-    eff_wall = min(
-        wall, cfg.expected_wall_ns if cfg.expected_wall_ns is not None else wall, sp.wall_ns
-    )
-    pit_ok, pit_fail = pit_st == PASS.value, pit_st == FAIL.value
-    if h is None and m.window == "HOLDOUT":
-        hs, he = sp.holdout_start_ns, sp.holdout_end_ns
-        bounds_ok = hs is not None and he is not None and sp.fit_end_ns < hs <= he <= eff_wall
-        dp = (
-            pit_ok
-            and bounds_ok
-            and hs is not None
-            and he is not None
-            and c.min_input_ts_ns is not None
-            and c.min_label_start_ns is not None
-            and hs <= c.min_input_ts_ns <= c.max_input_ts_ns <= he
-            and hs <= c.min_label_start_ns <= c.max_label_end_ns <= he
-        )
-        m_fail = (
-            pit_fail
-            or not bounds_ok
-            or (he is not None and max(c.max_input_ts_ns, c.max_label_end_ns) > he)
-            or (
-                hs is not None
-                and he is not None
-                and c.min_input_ts_ns is not None
-                and not (hs <= c.min_input_ts_ns <= c.max_input_ts_ns <= he)
-            )
-            or (
-                hs is not None
-                and he is not None
-                and c.min_label_start_ns is not None
-                and not (hs <= c.min_label_start_ns <= c.max_label_end_ns <= he)
-            )
-            or c.tier_2x.n_trades < cfg.holdout_min_trades
-            or c.tier_2x.mean_bps <= thr
-        )
-        st = FAIL if m_fail else (PASS if dp else DISCARD)
-        return {
-            **tm.sc(st, c.tier_2x.mean_bps, thr, "consumer", "HOLDOUT"),
-            "disjoint_prewall": dp,
-            "paired_verified": False,
-        }
-    if h is None:
-        return {
-            **tm.sc(DISCARD, None, thr, "consumer", "Requires paired HOLDOUT manifest"),
-            "disjoint_prewall": False,
-            "paired_verified": False,
-        }
-    dp = pit_ok and sp.fit_end_ns < h.start_ns <= h.end_ns <= eff_wall
-    ok = (
-        dp
-        and h.prereg_sha256 == m.prereg_sha256
-        and h.n_trades >= cfg.holdout_min_trades
-        and h.mean_bps_2x > thr
-    )
-    st, note = (
-        (DISCARD, "Advisory only; paired HOLDOUT required") if ok else (FAIL, "Invalid holdout")
-    )
-    return {
-        **tm.sc(st, h.mean_bps_2x, thr, "consumer", note),
-        "disjoint_prewall": dp,
-        "paired_verified": False,
-    }
-
-
 def evaluate_cell_verdict(
     m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig, ineligible: list[str]
 ) -> dict[str, Any]:
@@ -241,9 +172,9 @@ def evaluate_cell_verdict(
         ),
     }
     ordered = {gid: gate_map[gid] for gid in _TRADING_GATES}
-    pit_st = ordered["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
+    pit_st = ordered["pit_causal_wall_2026_10_15"]["status"]
     ee, vol, stress = _eval_early_entry(c, cfg), _eval_vol_gating(c), _eval_stress(c, cfg)
-    holdout = _eval_holdout(m, c, cfg, pit_st)
+    holdout = pitm.eval_holdout(m, c, cfg, pit_st)
     unk_pg = {k: v for k, v in sorted(c.producer_gates.items()) if k not in _TRADING_GATES}
     all_7 = all(g["status"] == PASS.value for g in ordered.values())
     ee_ok = ee["status"] == PASS.value if cfg.require_early_entry else ee["status"] != FAIL.value

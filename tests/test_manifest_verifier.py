@@ -2031,3 +2031,90 @@ def test_r5_contaminated_fit_holdout_precedence_and_subdollar_missing_price_boun
         _verify(sat_sub)["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"]["status"]
         == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     )
+
+
+def test_r6_full_pit_binding_present_end_breaches_and_holdout_embedded_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # 1. FIT SEC-acceptance violation MUST fail paired holdout status and paired flags.
+    fit_sec = _valid_long_manifest(include_holdout=False)
+    fit_sec["cells"][0]["causality"]["sec_acceptance"]["violations"] = 1
+    fs_raw, fs_sha = _serialize_and_hash(fit_sec)
+    h_raw, h_sha = _serialize_and_hash(_valid_holdout_manifest(fs_sha))
+    vp_sec = verify_paired_manifest_bytes(
+        fs_raw,
+        fit_sha256=fs_sha,
+        holdout_bytes=h_raw,
+        holdout_sha256=h_sha,
+        config=_valid_config(),
+    )
+    assert (
+        vp_sec["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert vp_sec["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert vp_sec["cells"][0]["holdout"]["disjoint_prewall"] is False
+    assert vp_sec["cells"][0]["holdout"]["paired_verified"] is False
+    assert vp_sec["paired_holdout_verified"] is False
+    assert vp_sec["paired_admission_passed"] is False
+    assert vp_sec["export_eligible"] is False
+
+    # 1b. Standalone HOLDOUT SEC-acceptance violation MUST also FAIL holdout status.
+    h_sec = _valid_holdout_manifest("9" * 64)
+    h_sec["cells"][0]["causality"]["sec_acceptance"]["violations"] = 1
+    v_hsec = _verify(h_sec)
+    assert (
+        v_hsec["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_hsec["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_hsec["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 2a. Standalone HOLDOUT: min_input_ts_ns=None and max_input_ts_ns < holdout_start_ns -> FAIL.
+    h_early_src = _valid_holdout_manifest("9" * 64)
+    h_early_src["cells"][0]["min_input_ts_ns"] = None
+    h_early_src["cells"][0]["max_input_ts_ns"] = HOLDOUT_START_NS - 1
+    v_es = _verify(h_early_src)
+    assert (
+        v_es["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_es["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_es["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 2b. Standalone HOLDOUT: min_label_start_ns=None & max_label_end_ns < holdout_start -> FAIL.
+    h_early_lbl = _valid_holdout_manifest("9" * 64)
+    h_early_lbl["cells"][0]["min_label_start_ns"] = None
+    h_early_lbl["cells"][0]["max_label_end_ns"] = HOLDOUT_START_NS - 1
+    v_el = _verify(h_early_lbl)
+    assert (
+        v_el["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+    )
+    assert v_el["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_el["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 3. Standalone HOLDOUT with embedded c.holdout MUST NOT divert to the FIT advisory branch.
+    embedded_ok = {
+        "prereg_sha256": PREREG_SHA,
+        "start_ns": HOLDOUT_START_NS,
+        "end_ns": HOLDOUT_END_NS,
+        "n_trades": 24,
+        "mean_bps_2x": 11.4,
+        "holdout_manifest_sha256": "f" * 64,
+    }
+    # 3a. Failing cell 2x mean + passing embedded summary -> FAIL (NOT masked as DISCARD).
+    h_emb_fail = _valid_holdout_manifest("9" * 64)
+    h_emb_fail["cells"][0]["holdout"] = copy.deepcopy(embedded_ok)
+    h_emb_fail["cells"][0]["2x"]["mean_bps"] = -1.5
+    v_ef = _verify(h_emb_fail)
+    assert v_ef["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_ef["cells"][0]["holdout"]["observed"] == -1.5
+    assert v_ef["cells"][0]["holdout"]["disjoint_prewall"] is True
+
+    # 3b. Missing only source_start_date + passing metrics + embedded summary -> DISCARD.
+    h_emb_disc = _valid_holdout_manifest("9" * 64)
+    h_emb_disc["cells"][0]["holdout"] = copy.deepcopy(embedded_ok)
+    h_emb_disc["cells"][0]["source_start_date"] = None
+    v_ed = _verify(h_emb_disc)
+    assert v_ed["cells"][0]["holdout"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    assert v_ed["cells"][0]["holdout"]["observed"] == h_emb_disc["cells"][0]["2x"]["mean_bps"]
+    assert v_ed["cells"][0]["holdout"]["disjoint_prewall"] is False

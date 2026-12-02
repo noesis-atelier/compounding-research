@@ -172,17 +172,14 @@ def _evaluate_paired_verdict(
         cid = fv["cell_id"]
         hv = hv_cells.get(cid)
         c_errs = _cell_pair_errors(f_cells[cid], h_cells.get(cid), hv, hs, he, m_errs)
-        fit_pit_ok = (
-            fv["gates"]["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
-            == tm.PASS.value
-        )
+        fit_pit_ok = fv["gates"]["pit_causal_wall_2026_10_15"]["status"] == tm.PASS.value
         hold_pit_ok = (
-            hv is not None
-            and hv["gates"]["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
-            == tm.PASS.value
+            hv is not None and hv["gates"]["pit_causal_wall_2026_10_15"]["status"] == tm.PASS.value
         )
         if not fit_pit_ok:
-            c_errs.append("fit_pit_bounds_not_passed")
+            c_errs.append("fit_pit_not_passed")
+        if hv is not None and not hold_pit_ok:
+            c_errs.append("holdout_pit_not_passed")
         dp_ok = (
             hv is not None
             and bool(hv["holdout"].get("disjoint_prewall"))
