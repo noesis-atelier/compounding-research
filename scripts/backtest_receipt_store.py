@@ -84,9 +84,12 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         raise _Refusal("invalid_pair")
     latest_fit = 0
     earliest_holdout_min: int | None = None
+    net_floors: set[float | None] = set()
+    cost_gate = "hftbacktest_1x_2x_cost_parity"
     for c in v.cells:
         h = c.holdout
         fit_pass = _gates_pass(c.gates, c.direction)
+        net_floors.add(c.gates[cost_gate].subchecks["net_expectancy_2x"].effective_threshold)
         trials = c.gates["dsr_pbo_mintrl_true_trial_n"].subchecks["n_trials_cumulative"]
         if trials.observed != v.n_trials_cumulative or (
             trials.status == "PASS" and v.n_trials_cumulative < len(ids)
@@ -135,7 +138,8 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
                     raise _Refusal("overlapping_windows")
                 if earliest_holdout_min is None or hold_min < earliest_holdout_min:
                     earliest_holdout_min = hold_min
-            net = h.holdout_gates["hftbacktest_1x_2x_cost_parity"].subchecks["net_expectancy_2x"]
+            net = h.holdout_gates[cost_gate].subchecks["net_expectancy_2x"]
+            net_floors.add(net.effective_threshold)
             if h.status == "PASS" and not valid_holdout_expectancy(h, net):
                 raise _Refusal("inconsistent_holdout_expectancy")
         stress = c.stress_regimes
@@ -158,6 +162,11 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         cell_pass = passed and h.paired_verified
         if c.paired_admission_passed != cell_pass or c.export_eligible or c.fit_keep_verified:
             raise _Refusal("invalid_cell_admission")
+    if len(net_floors) != 1 or None in net_floors:
+        raise _Refusal("inconsistent_net_expectancy_floors")
+    holdout_floors = {c.holdout.effective_threshold for c in v.cells}
+    if len(holdout_floors) != 1 or None in holdout_floors:
+        raise _Refusal("inconsistent_holdout_floors")
     if earliest_holdout_min is not None and earliest_holdout_min <= latest_fit:
         raise _Refusal("overlapping_windows")
     admitted = sum(c.paired_admission_passed for c in v.cells)

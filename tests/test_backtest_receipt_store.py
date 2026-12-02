@@ -399,6 +399,35 @@ def test_genuine_positive_holdout_passes_zero_floor(receipts):
     assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
 
 
+@pytest.mark.parametrize(("fault", "index"), [(None, 1), ("pbo", 0), ("missing", 1)])
+def test_siblings_must_report_one_effective_holdout_floor(receipts, fault, index):
+    emit_pair(receipts, holdout_fault=fault, holdout_means=(1.0, 0.75))
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    first, second = (cell["holdout"] for cell in verdict["cells"])
+    assert first["observed"] == 1.0 and first["effective_threshold"] == 0.0
+    if fault is None:
+        assert second["observed"] == 18.26 and second["status"] == "PASS"
+    verdict["cells"][index]["holdout"]["effective_threshold"] = 16.76
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "inconsistent_holdout_floors")
+
+
+@pytest.mark.parametrize("windows", [("FIT",), ("HOLDOUT",), ("FIT", "HOLDOUT")])
+def test_siblings_must_report_one_net_expectancy_floor(receipts, windows):
+    emit_pair(receipts, config={"holdout_min_mean_bps_2x": 3.0})
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    cell = verdict["cells"][1]
+    legs = {"FIT": cell["gates"], "HOLDOUT": cell["holdout"]["holdout_gates"]}
+    for window in windows:
+        net = legs[window]["hftbacktest_1x_2x_cost_parity"]["subchecks"]["net_expectancy_2x"]
+        assert net["status"] == "PASS" and net["effective_threshold"] == 0.0
+        net["effective_threshold"] = 2.0
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "inconsistent_net_expectancy_floors")
+
+
 @pytest.mark.parametrize(
     ("mean", "net_floor", "hold_floor"),
     [
