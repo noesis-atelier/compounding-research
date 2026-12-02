@@ -1880,3 +1880,141 @@ def test_r4_copy_deepcopy_fork_safe_hmac_and_fail_closed_seal_reads(
         ]
     )
     assert res_bad_seal["action"] == RatchetAction.REVERT.value
+
+
+def test_r5_dict_shadow_exclude_copy_real_fork_and_non_ascii_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    loaded_cfg, _ = load_prereg_config(PREREG_PATH)
+    bundle = tmp_path / "bundle"
+    _, fit_sha, _, hold_sha = _write_source_bundle(bundle)
+    rec, note = select_verified_trading_receipt(
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_reconciled_trials=176,
+    )
+    assert rec is not None, note
+
+    # (a) __dict__ signature shadowing via copy/model_copy/BaseModel.copy/direct __dict__ fails.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rec_c_shadow = rec.copy(update={"_sig": rec._sig})
+        rec_b_shadow = BaseModel.copy(rec, update={"_sig": rec._sig})  # ty: ignore[deprecated]
+        cfg_c_shadow = loaded_cfg.copy(update={"_prereg_sig": loaded_cfg._prereg_sig})
+        cfg_b_shadow = BaseModel.copy(  # ty: ignore[deprecated]
+            loaded_cfg, update={"_prereg_sig": loaded_cfg._prereg_sig}
+        )
+    rec_mc_shadow = rec.model_copy(update={"_sig": rec._sig})
+    rec_d_shadow = VerifiedPairedReceipt.model_validate(rec.model_dump())
+    rec_d_shadow.__dict__["_sig"] = rec._sig
+    for label, cand_rec in (
+        ("rec_copy_shadow", rec_c_shadow),
+        ("rec_model_copy_shadow", rec_mc_shadow),
+        ("rec_base_copy_shadow", rec_b_shadow),
+        ("rec_direct_dict_shadow", rec_d_shadow),
+    ):
+        assert is_verified_receipt(cand_rec) is False, label
+        out_s = evaluate_ratchet(
+            candidate_id=f"r5-{label}",
+            track_name=ConvergenceTrack.TRADING.value,
+            trial_number=176,
+            baseline_score=rec.baseline_score,
+            candidate_score=rec.candidate_score,
+            verdicts=_passing_trading_verdicts(),
+            paired_receipt=cand_rec,
+        )
+        assert out_s.action == RatchetAction.REVERT, label
+        assert "unverified_paired_receipt" in out_s.failed_gates, label
+
+    cfg_mc_shadow = loaded_cfg.model_copy(update={"_prereg_sig": loaded_cfg._prereg_sig})
+    cfg_d_shadow = ConsumerConfig.model_validate(loaded_cfg.model_dump())
+    cfg_d_shadow.__dict__["_prereg_sig"] = loaded_cfg._prereg_sig
+    for label, cand_cfg in (
+        ("cfg_copy_shadow", cfg_c_shadow),
+        ("cfg_model_copy_shadow", cfg_mc_shadow),
+        ("cfg_base_copy_shadow", cfg_b_shadow),
+        ("cfg_direct_dict_shadow", cfg_d_shadow),
+    ):
+        assert is_prereg_enforced(cand_cfg) is False, label
+        assert cand_cfg.prereg_enforced is False, label
+
+    # (b) Legacy ConsumerConfig.copy(deep=True, exclude=...) omits mapping fields without error.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex_bind = loaded_cfg.copy(deep=True, exclude={"expected_cell_bindings"})
+        ex_unused = loaded_cfg.copy(deep=True, exclude={"prereg_unused_inputs"})
+        ex_both = loaded_cfg.copy(
+            deep=True, exclude={"expected_cell_bindings", "prereg_unused_inputs"}
+        )
+    for label, ex_cfg in (("ex_bind", ex_bind), ("ex_unused", ex_unused), ("ex_both", ex_both)):
+        assert is_prereg_enforced(ex_cfg) is False, label
+        assert ex_cfg.prereg_enforced is False, label
+    assert "expected_cell_bindings" not in ex_bind.__dict__
+    assert "prereg_unused_inputs" not in ex_unused.__dict__
+    with pytest.raises(TypeError):
+        cast(Any, ex_bind.prereg_unused_inputs)["*"] = ("bar_close",)
+
+    # (c) Real POSIX os.fork() in a clean single-threaded subprocess verifies register_at_fork.
+    if hasattr(os, "fork") and hasattr(os, "register_at_fork"):
+        fork_script = (
+            "import os\n"
+            "from pathlib import Path\n"
+            "import sota_convergence.contracts as sc\n"
+            "import scripts.backtest_manifest_types as tm\n"
+            "from scripts.backtest_manifest_prereg import load_prereg_config\n"
+            "cfg, psha = load_prereg_config(Path('configs/trading_prereg.v1.json'))\n"
+            "rec = sc.VerifiedPairedReceipt(\n"
+            "    receipt_file='pair.json', fit_manifest_sha256='1'*64,\n"
+            "    holdout_manifest_sha256='2'*64, prereg_sha256=psha,\n"
+            "    prereg_enforced=True, paired_verified=True, paired_holdout_verified=True,\n"
+            "    paired_admission_passed=True, admitted_cells=6, total_cells=6,\n"
+            "    baseline_score=1.0, candidate_score=2.0, export_eligible=False,\n"
+            ")\n"
+            "rec._sig = sc._sign_receipt(rec)\n"
+            "assert sc.is_verified_receipt(rec) and tm.is_prereg_enforced(cfg)\n"
+            "pk_r, pk_p = sc._RECEIPT_KEY, tm._PREREG_KEY\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    ok = (\n"
+            "        sc._RECEIPT_KEY != pk_r and tm._PREREG_KEY != pk_p\n"
+            "        and not sc.is_verified_receipt(rec) and not tm.is_prereg_enforced(cfg)\n"
+            "    )\n"
+            "    os._exit(0 if ok else 42)\n"
+            "_, status = os.waitpid(pid, 0)\n"
+            "assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status\n"
+            "assert sc.is_verified_receipt(rec) and tm.is_prereg_enforced(cfg)\n"
+        )
+        fork_proc = subprocess.run(
+            [sys.executable, "-c", fork_script],
+            cwd=REPO_ROOT,
+            env={**os.environ, "MAC_BROKER_PORTS": "0"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert fork_proc.returncode == 0, fork_proc.stderr or fork_proc.stdout
+
+    # (d) Non-ASCII caller prereg pin cleanly fails closed (REVERT / None, never TypeError).
+    for non_ascii in ("café" * 16, "é" + ("0" * 63), "\ud800"):
+        out_na = evaluate_ratchet(
+            candidate_id="r5-non-ascii",
+            track_name=ConvergenceTrack.TRADING.value,
+            trial_number=176,
+            baseline_score=rec.baseline_score,
+            candidate_score=rec.candidate_score,
+            verdicts=_passing_trading_verdicts(),
+            paired_receipt=rec,
+            expected_prereg_sha256=non_ascii,
+        )
+        assert out_na.action == RatchetAction.REVERT
+        assert "prereg_sha256_mismatch" in out_na.failed_gates
+        sel_na, _ = select_verified_trading_receipt(
+            bundle,
+            expected_fit_sha256=fit_sha,
+            expected_holdout_sha256=hold_sha,
+            expected_prereg_sha256=non_ascii,
+            expected_reconciled_trials=176,
+        )
+        assert sel_na is None

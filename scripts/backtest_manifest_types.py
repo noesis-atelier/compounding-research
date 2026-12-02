@@ -226,9 +226,10 @@ class ConsumerConfig(StrictModel):
         return is_prereg_enforced(self)
 
     def _clean_copy(self, cp: ConsumerConfig) -> ConsumerConfig:
+        cp.__dict__.pop("_prereg_sig", None)
         cp._prereg_sig = b""
         for f in ("expected_cell_bindings", "prereg_unused_inputs"):
-            if isinstance(v := getattr(cp, f), Mapping):
+            if f in cp.__dict__ and isinstance(v := cp.__dict__[f], Mapping):
                 object.__setattr__(cp, f, _freeze_map(v))
         return cp
 
@@ -275,11 +276,13 @@ def _sign_prereg_config(cfg: ConsumerConfig) -> bytes:
 
 
 def is_prereg_enforced(cfg: Any) -> bool:
-    if type(cfg) is not ConsumerConfig or type(s := cfg._prereg_sig) is not bytes:
+    if type(cfg) is not ConsumerConfig or "_prereg_sig" in cfg.__dict__:
         return False
+    s = (getattr(cfg, "__pydantic_private__", None) or {}).get("_prereg_sig", b"")
     try:
-        return len(s) == 32 and hmac.compare_digest(s, _sign_prereg_config(cfg))
-    except (TypeError, ValueError):
+        ok = type(s) is bytes and len(s) == 32
+        return ok and hmac.compare_digest(s, _sign_prereg_config(cfg))
+    except (AttributeError, TypeError, ValueError):
         return False
 
 

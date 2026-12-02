@@ -97,6 +97,7 @@ class VerifiedPairedReceipt(BaseModel):
         return {k: getattr(self, k) for k in _PROV_KEYS}
 
     def _strip(self, cp: VerifiedPairedReceipt) -> VerifiedPairedReceipt:
+        cp.__dict__.pop("_sig", None)
         cp._sig = b""
         return cp
 
@@ -120,11 +121,12 @@ def _sign_receipt(r: VerifiedPairedReceipt) -> bytes:
 
 
 def is_verified_receipt(r: Any) -> bool:
-    if type(r) is not VerifiedPairedReceipt or not isinstance(sig := r._sig, bytes):
+    if type(r) is not VerifiedPairedReceipt or "_sig" in r.__dict__:
         return False
+    sig = (getattr(r, "__pydantic_private__", None) or {}).get("_sig", b"")
     try:
-        return len(sig) == 32 and hmac.compare_digest(sig, _sign_receipt(r))
-    except (TypeError, ValueError):
+        return type(sig) is bytes and len(sig) == 32 and hmac.compare_digest(sig, _sign_receipt(r))
+    except (AttributeError, TypeError, ValueError):
         return False
 
 

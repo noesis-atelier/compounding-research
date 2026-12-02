@@ -68,10 +68,10 @@ def _validate_trading_receipt(
     sealed = load_sealed_prereg_sha256()
     if not isinstance(sealed, str) or not _HEX64_RE.fullmatch(sealed):
         return ("invalid_prereg_sha256_pin", "Missing or invalid sealed prereg_sha256.")
-    if pin is not None and (not isinstance(pin, str) or not hmac.compare_digest(pin, sealed)):
-        return ("prereg_sha256_mismatch", "Caller prereg_sha256 mismatches sealed manifest.")
-    if not hmac.compare_digest(r.prereg_sha256, sealed):
-        return ("prereg_sha256_mismatch", "Receipt prereg_sha256 mismatches sealed prereg.")
+    ok_pin = isinstance(pin, str) and pin.isascii() and hmac.compare_digest(pin, sealed)
+    ok_rec = r.prereg_sha256.isascii() and hmac.compare_digest(r.prereg_sha256, sealed)
+    if (pin is not None and not ok_pin) or not ok_rec:
+        return ("prereg_sha256_mismatch", "prereg_sha256 mismatches sealed manifest.")
     rb, rc = r.baseline_score, r.candidate_score
     if not (_is_finite_real(rb) and _is_finite_real(rc)) or rc <= max(0.0, rb) or rc <= rb + mi:
         return ("invalid_paired_ratchet_scores", "Paired receipt scores failed improvement.")

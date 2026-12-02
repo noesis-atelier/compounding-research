@@ -252,9 +252,9 @@ def select_verified_trading_receipt(
     )
     if not ok_s or not isinstance(sealed, str) or not hmac.compare_digest(actual, sealed):
         return None, "Missing or mismatched sealed prereg_sha256."
-    if expected_prereg_sha256 is not None and (
-        not isinstance(expected_prereg_sha256, str)
-        or not hmac.compare_digest(expected_prereg_sha256, actual)
+    ep = expected_prereg_sha256
+    if ep is not None and not (
+        isinstance(ep, str) and ep.isascii() and hmac.compare_digest(ep, actual)
     ):
         return None, "Expected prereg_sha256 mismatches sealed manifest."
     b_dir = receipts_dir or Path(
