@@ -131,7 +131,7 @@ def eval_pit_gate(
     cks = {"prewall_bounds": sc(bst, float(mx), float(wall), "consumer", bnote)}
     ui = cfg.prereg_unused_inputs
     unused = set(ui.get("*", ())) | set(ui.get(c.cell_id, ()))
-    for name in ("bar_close", "finra_t1", "sec_filing"):
+    for name in ("bar_close", "finra_t1_lag", "sec_acceptance"):
         cnt = getattr(c.causality, name) if c.causality is not None else None
         if cnt is None:
             cks[name] = sc(DISCARD, None, 0.0, "consumer", f"Missing {name}")

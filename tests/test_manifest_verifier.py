@@ -139,8 +139,8 @@ def _make_cell(
         "label_end_date": "2026-10-01",
         "causality": {
             "bar_close": {"eligible": 120, "checked": 120, "violations": 0},
-            "finra_t1": {"eligible": 120, "checked": 120, "violations": 0},
-            "sec_filing": {"eligible": 120, "checked": 120, "violations": 0},
+            "finra_t1_lag": {"eligible": 120, "checked": 120, "violations": 0},
+            "sec_acceptance": {"eligible": 120, "checked": 120, "violations": 0},
         },
         "1x": _make_tier(
             multiplier=1.0,
@@ -162,8 +162,10 @@ def _make_cell(
             borrow_cost_bps=borrow_cost_bps,
             locate_model=locate_model,
         ),
-        "doubleml": {"ate": 0.0042, "p_value": 0.009, "ci_lower": 0.0012},
-        "mapie": {"empirical_coverage": 0.93, "target_coverage": 0.90},
+        "hansen_spa_and_newey_west_hac": {
+            "doubleml": {"ate": 0.0042, "p_value": 0.009, "ci_lower": 0.0012},
+            "mapie": {"empirical_coverage": 0.93, "target_coverage": 0.90},
+        },
         "early_entry_control": {
             "status": "COMPUTED",
             "delay_bars": 5,
@@ -534,14 +536,20 @@ def test_post_wall_bounds_and_within_window_causality_rules(
     )
 
     # 3. Within-window SEC accepted_ns <= as_of_ns violation > 0 (even with <= 2026-10-15 bounds
-    #    AND even alongside incomplete finra_t1 coverage!) -> FAIL precedes DISCARD!
+    #    AND even alongside incomplete finra_t1_lag coverage!) -> FAIL precedes DISCARD!
     sec_viol = _valid_long_manifest()
-    sec_viol["cells"][0]["causality"]["sec_filing"]["violations"] = 1
-    sec_viol["cells"][0]["causality"]["finra_t1"]["checked"] = 50
+    sec_viol["cells"][0]["causality"]["sec_acceptance"]["violations"] = 1
+    sec_viol["cells"][0]["causality"]["finra_t1_lag"]["checked"] = 50
     v_sec = verify_manifest_payload(sec_viol, manifest_sha256="a" * 64)
     assert (
         v_sec["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
     )
+    assert set(v_sec["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["subchecks"].keys()) == {
+        "prewall_bounds",
+        "bar_close",
+        "finra_t1_lag",
+        "sec_acceptance",
+    }
 
     # 4. Incomplete coverage (checked < eligible, violations == 0) -> DISCARD_INSUFFICIENT_EVIDENCE
     inc_cov = _valid_long_manifest()
@@ -554,7 +562,7 @@ def test_post_wall_bounds_and_within_window_causality_rules(
 
     # 5. eligible == 0 without pre-registered unused-input attestation -> DISCARD
     zero_den = _valid_long_manifest()
-    zero_den["cells"][0]["causality"]["sec_filing"] = {
+    zero_den["cells"][0]["causality"]["sec_acceptance"] = {
         "eligible": 0,
         "checked": 0,
         "violations": 0,
@@ -566,7 +574,7 @@ def test_post_wall_bounds_and_within_window_causality_rules(
     )
 
     # 6. eligible == 0 WITH pre-registered unused-input attestation -> PASS
-    cfg_unused = ConsumerConfig(prereg_unused_inputs={"ignition_long_1m": ("sec_filing",)})
+    cfg_unused = ConsumerConfig(prereg_unused_inputs={"ignition_long_1m": ("sec_acceptance",)})
     v_attested = verify_manifest_payload(zero_den, manifest_sha256="a" * 64, config=cfg_unused)
     assert (
         v_attested["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
@@ -589,18 +597,18 @@ def test_marginal_spa_and_missing_doubleml_or_mapie_stay_undecided(
         == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     )
 
-    # 2. Missing DoubleML -> DISCARD_INSUFFICIENT_EVIDENCE
+    # 2. Missing nested DoubleML -> DISCARD_INSUFFICIENT_EVIDENCE
     no_dml = _valid_long_manifest()
-    no_dml["cells"][0]["doubleml"] = None
+    no_dml["cells"][0]["hansen_spa_and_newey_west_hac"]["doubleml"] = None
     v_dml = verify_manifest_payload(no_dml, manifest_sha256="a" * 64)
     assert (
         v_dml["cells"][0]["gates"]["hansen_spa_and_newey_west_hac"]["status"]
         == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     )
 
-    # 3. Missing MAPIE -> DISCARD_INSUFFICIENT_EVIDENCE
+    # 3. Missing nested MAPIE -> DISCARD_INSUFFICIENT_EVIDENCE
     no_mapie = _valid_long_manifest()
-    no_mapie["cells"][0]["mapie"] = None
+    no_mapie["cells"][0]["hansen_spa_and_newey_west_hac"]["mapie"] = None
     v_mapie = verify_manifest_payload(no_mapie, manifest_sha256="a" * 64)
     assert (
         v_mapie["cells"][0]["gates"]["hansen_spa_and_newey_west_hac"]["status"]
@@ -609,13 +617,72 @@ def test_marginal_spa_and_missing_doubleml_or_mapie_stay_undecided(
 
     # 4. Measured DoubleML breach + missing MAPIE -> FAIL precedes DISCARD
     bad_dml = _valid_long_manifest()
-    bad_dml["cells"][0]["doubleml"]["p_value"] = 0.05  # strict < 0.05
-    bad_dml["cells"][0]["mapie"] = None
+    bad_dml["cells"][0]["hansen_spa_and_newey_west_hac"]["doubleml"]["p_value"] = 0.05
+    bad_dml["cells"][0]["hansen_spa_and_newey_west_hac"]["mapie"] = None
     v_bad = verify_manifest_payload(bad_dml, manifest_sha256="a" * 64)
     assert (
         v_bad["cells"][0]["gates"]["hansen_spa_and_newey_west_hac"]["status"]
         == GateStatus.FAIL.value
     )
+
+
+def test_v1_top_level_shadow_mapie_without_nested_doubleml_stays_discard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    # 1. v1-style top-level shadow MAPIE with no nested hansen_spa_and_newey_west_hac (no DoubleML)
+    #    MUST remain DISCARD_INSUFFICIENT_EVIDENCE (never PASS!).
+    v1_shadow = _valid_long_manifest()
+    v1_shadow["shadow"] = {
+        "harmful_shift_detected": False,
+        "mapie": {"empirical_coverage": 0.96, "target_coverage": 0.90},
+    }
+    for cell in v1_shadow["cells"]:
+        cell["hansen_spa_and_newey_west_hac"] = None
+    verdict = verify_manifest_payload(v1_shadow, manifest_sha256="a" * 64)
+    assert verdict["overall_admitted"] is False
+    assert verdict["export_eligible"] is False
+    for cell in verdict["cells"]:
+        gate = cell["gates"]["hansen_spa_and_newey_west_hac"]
+        assert gate["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+        assert (
+            gate["subchecks"]["doubleml"]["status"]
+            == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+        )
+        assert (
+            gate["subchecks"]["mapie"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+        )
+        assert cell["ratchet_scores"] is None
+
+    # 2. Even with nested DoubleML present, top-level shadow.mapie cannot satisfy nested MAPIE.
+    partial_v1 = copy.deepcopy(v1_shadow)
+    partial_v1["cells"][0]["hansen_spa_and_newey_west_hac"] = {
+        "doubleml": {"ate": 0.0042, "p_value": 0.009, "ci_lower": 0.0012},
+        "mapie": None,
+    }
+    v_partial = verify_manifest_payload(partial_v1, manifest_sha256="a" * 64)
+    g0 = v_partial["cells"][0]["gates"]["hansen_spa_and_newey_west_hac"]
+    assert g0["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    assert g0["subchecks"]["doubleml"]["status"] == GateStatus.PASS.value
+    assert g0["subchecks"]["mapie"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+
+    # 3. Top-level shadow.harmful_shift_detected=True flags ineligibility even if root is False.
+    shift_m = _valid_long_manifest()
+    shift_m["shadow"] = {"harmful_shift_detected": True, "mapie": None}
+    v_shift = verify_manifest_payload(shift_m, manifest_sha256="a" * 64)
+    assert "harmful_shift_detected" in v_shift["ineligibility_reasons"]
+    assert v_shift["overall_admitted"] is False
+    assert v_shift["export_eligible"] is False
+
+    # 4. Old/non-v2 causality block names (finra_t1 / sec_filing) refused by strict schema.
+    legacy_c = _valid_long_manifest()
+    legacy_c["cells"][0]["causality"] = {
+        "bar_close": {"eligible": 120, "checked": 120, "violations": 0},
+        "finra_t1": {"eligible": 120, "checked": 120, "violations": 0},
+        "sec_filing": {"eligible": 120, "checked": 120, "violations": 0},
+    }
+    with pytest.raises(ManifestRejectionError):
+        verify_manifest_payload(legacy_c, manifest_sha256="a" * 64)
 
 
 def test_embargo_short_borrow_early_entry_and_holdout_fail_closed(
@@ -731,8 +798,7 @@ def test_realistic_incomplete_pre_pr2_pr3_trading_sample_rejected_and_undecided(
     sample["harmful_shift_detected"] = True
     sample["joint_spa"] = None
     sample["cells"][0]["causality"] = None
-    sample["cells"][0]["doubleml"] = None
-    sample["cells"][0]["mapie"] = None
+    sample["cells"][0]["hansen_spa_and_newey_west_hac"] = None
     sample["cells"][0]["2x"]["absent_raw_gate1"] = True
     sample["cells"][0]["early_entry_control"] = {"status": "NOT_COMPUTED"}
     sample["cells"][1]["direction"] = "SHORT"
@@ -740,8 +806,11 @@ def test_realistic_incomplete_pre_pr2_pr3_trading_sample_rejected_and_undecided(
     sample["cells"][1]["1x"]["locate_model"] = "UNMODELED"
     sample["cells"][1]["2x"]["borrow_cost_bps"] = None
     sample["cells"][1]["2x"]["locate_model"] = "UNMODELED"
-    sample["cells"][1]["doubleml"] = None
-    sample["cells"][1]["mapie"] = None
+    sample["cells"][1]["hansen_spa_and_newey_west_hac"] = None
+    sample["shadow"] = {
+        "harmful_shift_detected": True,
+        "mapie": {"empirical_coverage": 0.94, "target_coverage": 0.90},
+    }
 
     path, digest = _write_manifest(tmp_path, sample, name="pre_pr2_sample.json")
     verdict = verify_manifest_file(path, expected_sha256=digest)
@@ -809,7 +878,7 @@ def test_producer_status_veto_and_rule612_drawdown_failures(
 
 @given(
     violations=st.integers(min_value=1, max_value=10_000),
-    stream=st.sampled_from(["bar_close", "finra_t1", "sec_filing"]),
+    stream=st.sampled_from(["bar_close", "finra_t1_lag", "sec_acceptance"]),
 )
 def test_hypothesis_any_nonzero_causality_violation_always_fails_pit_gate(
     violations: int, stream: str
@@ -951,7 +1020,11 @@ def test_cli_config_binding_and_standalone_cwd_and_zero_network_audit_hook(
 ) -> None:
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     payload = _valid_long_manifest()
-    payload["cells"][0]["causality"]["sec_filing"] = {"eligible": 0, "checked": 0, "violations": 0}
+    payload["cells"][0]["causality"]["sec_acceptance"] = {
+        "eligible": 0,
+        "checked": 0,
+        "violations": 0,
+    }
     mpath, digest = _write_manifest(tmp_path, payload, name="m_cfg.json")
 
     good_cfg = tmp_path / "good_cfg.json"
@@ -963,7 +1036,7 @@ def test_cli_config_binding_and_standalone_cwd_and_zero_network_audit_hook(
                 "expected_git_commit": GIT_COMMIT,
                 "expected_risk_kernel_sha256": RISK_KERNEL_SHA,
                 "expected_cell_ids": ["ignition_long_1m", "reversal_long_1m"],
-                "prereg_unused_inputs": {"ignition_long_1m": ["sec_filing"]},
+                "prereg_unused_inputs": {"ignition_long_1m": ["sec_acceptance"]},
             }
         ),
         encoding="utf-8",
@@ -1008,7 +1081,7 @@ def test_cli_config_binding_and_standalone_cwd_and_zero_network_audit_hook(
     verdict = verify_manifest_file(
         mpath,
         expected_sha256=digest,
-        config=ConsumerConfig(prereg_unused_inputs={"ignition_long_1m": ("sec_filing",)}),
+        config=ConsumerConfig(prereg_unused_inputs={"ignition_long_1m": ("sec_acceptance",)}),
     )
     assert verdict["overall_admitted"] is True
     assert forbidden_events == []

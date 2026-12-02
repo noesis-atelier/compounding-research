@@ -69,8 +69,8 @@ class CausalityCounts(StrictModel):
 
 class CausalityAudit(StrictModel):
     bar_close: CausalityCounts | None = None
-    finra_t1: CausalityCounts | None = None
-    sec_filing: CausalityCounts | None = None
+    finra_t1_lag: CausalityCounts | None = None
+    sec_acceptance: CausalityCounts | None = None
 
 
 class SplitConfig(StrictModel):
@@ -148,6 +148,16 @@ class DoubleMlEvidence(StrictModel):
 class MapieEvidence(StrictModel):
     empirical_coverage: float
     target_coverage: float
+
+
+class HansenSpaHacEvidence(StrictModel):
+    doubleml: DoubleMlEvidence | None = None
+    mapie: MapieEvidence | None = None
+
+
+class ShadowBlock(StrictModel):
+    harmful_shift_detected: bool = False
+    mapie: MapieEvidence | None = None
 
 
 class EarlyEntryControl(StrictModel):
@@ -232,8 +242,7 @@ class CellEvidence(StrictModel):
     causality: CausalityAudit | None = None
     tier_1x: CostTierEvidence = Field(alias="1x")
     tier_2x: CostTierEvidence = Field(alias="2x")
-    doubleml: DoubleMlEvidence | None = None
-    mapie: MapieEvidence | None = None
+    hansen_spa_and_newey_west_hac: HansenSpaHacEvidence | None = None
     early_entry_control: EarlyEntryControl | None = None
     vol_gating_ablation: VolGatingAblation | None = None
     stress_regimes: StressRegimes | None = None
@@ -262,6 +271,7 @@ class BacktestManifest(StrictModel):
     live_execution_enabled: bool
     broker_ports_open: NonNegInt
     harmful_shift_detected: bool = False
+    shadow: ShadowBlock | None = None
     holdout_rows_accessed: NonNegInt
     parent_manifest_sha256: Hex64 | None = None
     universe_selected_at_ns: PosInt | None = None

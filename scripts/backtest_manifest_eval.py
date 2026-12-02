@@ -73,19 +73,19 @@ def _eval_spa_hac(
             raw_ok and obs >= hac_min, obs, hac_min, hac_src, "HAC vs HLZ"
         )
 
+    hs = c.hansen_spa_and_newey_west_hac
+    dml, mp = (hs.doubleml, hs.mapie) if hs is not None else (None, None)
     dml_p, dml_src = gm.rmax(cfg.doubleml_p_max, pt.doubleml_p_max if pt else None)
-    if c.doubleml is None:
+    if dml is None:
         cks["doubleml"] = gm.sc(DISCARD, None, dml_p, dml_src, "Missing DoubleML")
     else:
-        d = c.doubleml
-        ok = 0.0 <= d.p_value <= 1.0 and d.ate > cfg.doubleml_ate_min and d.p_value < dml_p
-        cks["doubleml"] = gm.chk(ok, d.p_value, dml_p, dml_src, "DoubleML")
+        ok = 0.0 <= dml.p_value <= 1.0 and dml.ate > cfg.doubleml_ate_min and dml.p_value < dml_p
+        cks["doubleml"] = gm.chk(ok, dml.p_value, dml_p, dml_src, "DoubleML")
 
     m_min, m_src = gm.rmin(cfg.mapie_min_coverage, pt.mapie_min_coverage if pt else None)
-    if c.mapie is None:
+    if mp is None:
         cks["mapie"] = gm.sc(DISCARD, None, m_min, m_src, "Missing MAPIE")
     else:
-        mp = c.mapie
         ecov, esrc = (
             (m_min, m_src) if m_min >= mp.target_coverage else (mp.target_coverage, "producer")
         )

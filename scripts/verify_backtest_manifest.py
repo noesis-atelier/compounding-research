@@ -189,7 +189,9 @@ def verify_manifest_payload(
         ineligible.append("synthetic_manifest")
     if not manifest.promotion_eligible:
         ineligible.append("producer_not_promotion_eligible")
-    if manifest.harmful_shift_detected:
+    if manifest.harmful_shift_detected or (
+        manifest.shadow is not None and manifest.shadow.harmful_shift_detected
+    ):
         ineligible.append("harmful_shift_detected")
 
     cells = [
