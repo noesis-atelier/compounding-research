@@ -24,6 +24,50 @@ _TRADING_GATES = TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
 PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 
 
+def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
+    """Check the observable portion of an S3 PASS against its reported effective threshold."""
+    if score.status != "PASS":
+        return True
+    x, limit = score.observed, score.effective_threshold
+    if x is None or limit is None or score.threshold_source not in ("consumer", "producer", "both"):
+        return False
+    if check in ("bar_close", "finra_t1_lag", "sec_acceptance", "local_and_manifest_ports"):
+        return x == limit == 0
+    if check in ("raw_gate1", "quantized"):
+        return x == limit == 1
+    if check in ("pbo", "doubleml", "joint_spa"):
+        return 0 <= x < limit <= 1 and (check == "pbo" or limit < 1)
+    if check in ("net_expectancy_2x", "oos_p05", "holdout"):
+        return x > limit
+    if check == "vol_gating_ablation":
+        return x > limit == 0
+    if check in ("dsr", "l1_coverage", "mapie"):
+        return 0 <= limit <= x <= 1
+    if check == "rule612_stop":
+        return 0 < x <= limit <= tm.IMMUTABLE_MAX_STOP_FRAC
+    if check == "drawdown_fuse":
+        return 0 <= x <= limit <= tm.IMMUTABLE_MAX_DRAWDOWN_ABS_PCT and limit > 0
+    if check == "prewall_bounds":
+        return x.is_integer() and limit.is_integer() and 0 < x <= limit <= float(tm.PREWALL_WALL_NS)
+    if check in ("cpcv_structure", "n_trials_cumulative"):
+        return x.is_integer() and x == limit and x > 0
+    if check in ("oos_paths", "samples"):
+        floor = 16 if check == "samples" else 1
+        return x.is_integer() and limit.is_integer() and floor <= limit <= x
+    if check in ("min_trl", "embargo"):
+        # S3 compares each tier separately, then reports min(observed) and max(required).
+        return x.is_integer() and x > 0 and limit > 0 and (check == "min_trl" or limit.is_integer())
+    if check in (
+        "cost_tier_parity",
+        "short_borrow",
+        "sr_trials_std",
+        "newey_west_hac",
+        "early_entry",
+    ):
+        return 0 <= limit <= x
+    return False
+
+
 def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
     ec, thr = c.early_entry_control, cfg.early_entry_hac_t_min
     min_exp = max(0.0, cfg.min_mean_bps_2x)

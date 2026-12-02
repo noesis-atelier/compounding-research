@@ -135,7 +135,14 @@ def _(Path, mo, repo_root):
 
     _dir = Path(os.getenv("COMPOUNDING_RECEIPTS_DIR") or repo_root / "artifacts/backtest_receipts")
     _store = load_verified_receipts(_dir)
-    _view = [mo.md("## Verified Backtest Receipts (ADR-0011)")]
+    _view = [
+        mo.md("## Verified Backtest Receipts (ADR-0011)"),
+        mo.callout(
+            "This view checks the schema and internal consistency of paired S3 verdicts from a "
+            "trusted local writer. S3 records the source digests. This view does not re-hash the "
+            "manifests or independently confirm the cell roster. ADR-0011 defers signatures."
+        ),
+    ]
     if _store["rows"]:
         _view.append(mo.ui.table(_store["rows"]))
     elif not _store["rejected"]:

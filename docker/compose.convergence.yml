@@ -206,6 +206,7 @@ services:
     volumes:
       - ..:/workspace
     environment:
+      - MAC_BROKER_PORTS=0
       - HOME=/tmp
       - USER=sota
       - LOGNAME=sota

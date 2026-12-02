@@ -468,7 +468,7 @@ launch_service() {
         --log-dir "$REPO_ROOT/artifacts/inspect-logs" </dev/null >>"$log_file" 2>&1 &
       ;;
     marimo)
-      PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT" \
+      MAC_BROKER_PORTS=0 PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT" \
         MLFLOW_TRACKING_URI="http://127.0.0.1:$(service_port mlflow)" \
         XERJ_URL="http://127.0.0.1:$(service_port xerj)" \
         nohup "$REPO_ROOT/.venv/bin/marimo" run "$REPO_ROOT/notebooks/convergence_workbench.py" \
