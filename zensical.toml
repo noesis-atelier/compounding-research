@@ -46,12 +46,6 @@ features = [
   "search.highlight",
 ]
 
-# Self-host the diagram runtime for visitors. Only this theme asset is fetched at build time.
-[project.plugins.privacy]
-assets_include = ["unpkg.com/mermaid@*/dist/mermaid.min.js"]
-assets_exclude = ["*"]
-links = false
-
 [[project.theme.palette]]
 media = "(prefers-color-scheme)"
 toggle.icon = "lucide/sun-moon"

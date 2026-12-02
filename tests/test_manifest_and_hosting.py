@@ -1457,7 +1457,14 @@ def test_research_entry_points_disable_usage_telemetry(
 ) -> None:
     assert telemetry_env(REPO_ROOT, "bash", "scripts/check.sh") == ["true", "1", "true", "true"]
     for target in ("campaign", "eval"):
-        assert telemetry_env(REPO_ROOT, "make", "-e", target, "TOPIC=probe")[0] == "true", target
+        settings = telemetry_env(REPO_ROOT, "make", "-e", target, "TOPIC=probe")
+        assert settings[:2] == ["true", "1"], target
+
+
+def test_root_docs_use_system_fonts_and_skip_privacy_asset_fetches() -> None:
+    project = tomllib.loads((REPO_ROOT / "zensical.toml").read_text("utf-8"))["project"]
+    assert project["theme"]["font"] is False
+    assert "privacy" not in project.get("plugins", {})
 
 
 def test_wave6b_check_sh_ro_hardening_and_fail_closed_gitleaks_git() -> None:
