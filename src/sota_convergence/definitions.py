@@ -27,12 +27,8 @@ _PASS, _FAIL = sc.GateStatus.PASS, sc.GateStatus.FAIL
 _MISS, _VALID = sc.GateStatus.DISCARD_INSUFFICIENT_EVIDENCE, {s.value for s in sc.GateStatus}
 _MAC_G = "mac_broker_ports_zero"
 _TRADING_NOTE = "ADR-0011 manifest verifier required; bare receipt statuses are rejected."
-_ARCH_LOCAL = (
-    "zero_overlap_plane_bijection",
-    "delete_to_add_loc_ratchet",
-    "bounded_1_to_12_madr4_adrs",
-    "deterministic_sha256_manifest_parity",
-)
+_A1 = ("zero_overlap_plane_bijection", "delete_to_add_loc_ratchet")
+_ARCH_LOCAL = (*_A1, "bounded_1_to_12_madr4_adrs", "deterministic_sha256_manifest_parity")
 _MMAP = {bool: MetadataValue.bool, int: MetadataValue.int, float: MetadataValue.float}
 
 
@@ -87,46 +83,35 @@ def _load_trading_receipt(root: Path) -> tuple[sc.VerifiedPairedReceipt | None, 
     return (rec, msg, pin) if rec is not None else (None, f"{_TRADING_NOTE} ({msg})", pin)
 
 
-def _gv(
-    g: str, st: sc.GateStatus, obs: float | None, thr: float | None, note: str = ""
-) -> sc.GateVerdict:
-    return sc.GateVerdict(
-        gate_id=g, status=st, metric_name=g, observed=obs, threshold=thr, notes=note
-    )
-
-
-def _mval(v: Any) -> Any:
-    if isinstance(v, str):
-        return MetadataValue.text(v)
-    return next((fn for t, fn in _MMAP.items() if isinstance(v, t)), MetadataValue.json)(v)
+def _gv(g: str, st: sc.GateStatus, obs: float | None, thr: float | None, note: str = ""):
+    d: dict[str, Any] = {"gate_id": g, "status": st, "metric_name": g}
+    return sc.GateVerdict(**d, observed=obs, threshold=thr, notes=note)
 
 
 def _mat(meta: dict[str, Any]) -> MaterializeResult:
-    return MaterializeResult(metadata={k: _mval(v) for k, v in meta.items()})
+    def _w(v: Any) -> Any:
+        if isinstance(v, str):
+            return MetadataValue.text(v)
+        return next((fn for t, fn in _MMAP.items() if isinstance(v, t)), MetadataValue.json)(v)
+
+    return MaterializeResult(metadata={k: _w(v) for k, v in meta.items()})
 
 
 def _eval_track(
     cid: str, tr: sc.ConvergenceTrack, n: int, b: float, c: float, smap: dict[str, sc.GateStatus]
 ) -> sc.RatchetOutcome:
-    gates = TRACK_REGISTRY[tr].mandatory_gates
-    vs = tuple(_gv(g, smap.get(g, _MISS), float(smap.get(g) == _PASS), 1.0) for g in gates)
+    gs = TRACK_REGISTRY[tr].mandatory_gates
+    vs = tuple(_gv(g, smap.get(g, _MISS), float(smap.get(g) == _PASS), 1.0) for g in gs)
     kw: dict[str, Any] = {"candidate_id": cid, "track_name": tr.value, "trial_number": n}
     return evaluate_ratchet(**kw, baseline_score=b, candidate_score=c, verdicts=vs)
 
 
 def _exp_rec(
-    rid: str,
-    tr: sc.ConvergenceTrack,
-    hyp: str,
-    out: sc.RatchetOutcome,
-    tags: tuple[str, ...],
-    uri: str = "",
-    prov: dict[str, str | int] | None = None,
+    rid: str, tr: sc.ConvergenceTrack, hyp: str, out: sc.RatchetOutcome, tags: tuple[str, ...], **kw
 ) -> sc.MemoryRecord:
     d: dict[str, Any] = {"record_id": rid, "kind": sc.MemoryKind.EXPERIMENTATION, "track": tr}
     d |= {"hypothesis_summary": hyp, "outcome": out.action, "fingerprint_tags": tags}
-    d |= {"failed_gates": out.failed_gates, "evidence_uri": uri, "provenance": prov or {}}
-    return sc.MemoryRecord(**d)
+    return sc.MemoryRecord(**d, failed_gates=out.failed_gates, **kw)
 
 
 @asset(group_name="convergence_governance")
@@ -153,11 +138,13 @@ def trading_track_gate_asset() -> MaterializeResult:
     mac_ok = broker_ports_clear() and not load_and_validate_orca(root)[1]
     rec, note, pin = _load_trading_receipt(root)
     ok_v = rec is not None and mac_ok and _env("MAC_BROKER_PORTS") == "0"
-    v_st, v_n = (_PASS, 1.0) if ok_v else (_MISS, None)
+    v_st, v_n, v_nt = (
+        (_PASS, 1.0, note) if ok_v else (_MISS, None, note if rec is None else _TRADING_NOTE)
+    )
     vs = tuple(
         _gv(g, _PASS if mac_ok else _FAIL, float(mac_ok), 1.0)
         if g == _MAC_G
-        else _gv(g, v_st, v_n, v_n, note)
+        else _gv(g, v_st, v_n, v_n, v_nt)
         for g in ct.mandatory_gates
     )
     b_sc, c_sc = (rec.baseline_score, rec.candidate_score) if ok_v and rec else (0.0, 0.0)
@@ -168,16 +155,16 @@ def trading_track_gate_asset() -> MaterializeResult:
     prov = rec.provenance_dict() if out.action == sc.RatchetAction.KEEP and rec else {}
     if prov and rec and (mem := _env("CONVERGENCE_MEMORY_DIR")):
         rid, hyp = f"dagster-trading-{rec.fit_manifest_sha256[:12]}", f"Verified {rec.receipt_file}"
+        tgs = ("trading", "paired_verdict")
         mrec = _exp_rec(
-            rid, ct.track, hyp, out, ("trading", "paired_verdict"), rec.receipt_file, prov
+            rid, ct.track, hyp, out, tgs, evidence_uri=rec.receipt_file, provenance=prov
         )
         DualMemoryLedger(Path(mem)).append(mrec, paired_receipt=rec, expected_prereg_sha256=pin)
     r: dict[str, Any] = {"reference_repo": ct.reference_repo, "pit_wall": "<= 2026-10-15"}
     r |= {"mandatory_gates": len(ct.mandatory_gates), "ratchet_action": out.action.value}
     r |= {"baseline_score": out.baseline_score, "candidate_score": out.candidate_score}
-    return _mat(
-        r | {"failed_gates": list(out.failed_gates), "reason": out.reason if ok_v else note} | prov
-    )
+    rsn = note if rec is None else out.reason
+    return _mat(r | {"failed_gates": list(out.failed_gates), "reason": rsn} | prov)
 
 
 @asset(group_name="convergence_tracks", deps=[convergence_manifest_asset])

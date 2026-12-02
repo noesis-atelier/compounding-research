@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr
 
 from sota_convergence.contracts import GateStatus
 
@@ -40,8 +40,12 @@ def _iso_date(value: str) -> str:
 
 
 def _non_empty(value: str) -> str:
-    if not value.strip() or len(value) > 256:
-        raise ValueError("Identifier must be non-empty and <= 256 chars")
+    if (
+        not value.strip()
+        or len(value) > 256
+        or any(bad in value for bad in ("/", "\\", "..", "\x00"))
+    ):
+        raise ValueError("Identifier must be non-empty, <= 256 chars, and free of path separators")
     return value
 
 
@@ -135,6 +139,11 @@ class AdvisoryFlags(StrictModel):
     paired_admission_passed: bool
 
 
+class EarlyEntryVerdict(ScoreVerdict):
+    early_oos_mean_bps_2x: BoundedFloat | None = None
+    control_mean_bps_2x: BoundedFloat | None = None
+
+
 class PairedCell(AdvisoryFlags):
     cell_id: NonEmpty
     definition_id: NonEmpty
@@ -145,7 +154,7 @@ class PairedCell(AdvisoryFlags):
     trigger_timeframe: NonEmpty
     gates: dict[str, GateResult]
     unknown_producer_gates: dict[str, bool]
-    early_entry: ScoreVerdict
+    early_entry: EarlyEntryVerdict
     vol_gating_ablation: ScoreVerdict
     stress_regimes: StressVerdict
     holdout: PairedHoldout
@@ -153,14 +162,20 @@ class PairedCell(AdvisoryFlags):
     cell_admitted: bool
 
 
+_Kind = Literal["IGNITION", "REVERSAL"]
+_Dir = Literal["LONG", "SHORT", "COMBINED"]
+CellBinding = tuple[NonEmpty, Hex64, Hex64, NonEmpty, _Kind, _Dir]
+
+
 class ConsumerConfig(StrictModel):
+    _prereg_enforced: bool = PrivateAttr(default=False)
     expected_prereg_sha256: Hex64 | None = None
     expected_study_id: NonEmpty | None = None
     expected_git_commit: Hex40 | None = None
     expected_catalog_snapshot_sha256: Hex64 | None = None
     expected_risk_kernel_sha256: Hex64 | None = None
     expected_cell_ids: tuple[NonEmpty, ...] = Field(default=(), max_length=MAX_CELLS)
-    expected_strategies: dict[NonEmpty, tuple[Hex64, Hex64, NonEmpty]] = Field(default_factory=dict)
+    expected_cell_bindings: dict[NonEmpty, CellBinding] = Field(default_factory=dict)
     expected_fit_start_ns: TimestampNs | None = None
     expected_fit_end_ns: TimestampNs | None = None
     expected_holdout_start_ns: TimestampNs | None = None
@@ -269,27 +284,9 @@ def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str)
     }
 
 
-FORBIDDEN_ROW_KEYS = frozenset(
-    (
-        "bars",
-        "rows",
-        "ohlcv",
-        "ticks",
-        "trades",
-        "candles",
-        "quotes",
-        "filings",
-        "market_rows",
-        "trade_rows",
-        "bar_rows",
-        "order_book",
-        "l1_quotes",
-        "l2_book",
-        "sec_filings",
-        "return_series",
-        "returns",
-    )
-)
+_FRK_1 = ("bars", "rows", "ohlcv", "ticks", "trades", "candles", "quotes", "filings")
+_FRK_2 = ("market_rows", "trade_rows", "bar_rows", "order_book", "l1_quotes", "l2_book")
+FORBIDDEN_ROW_KEYS = frozenset((*_FRK_1, *_FRK_2, "sec_filings", "return_series", "returns"))
 RAW_ROW_SIGNATURES = (
     frozenset(("o", "h", "l", "c")),
     frozenset(("open", "high", "low", "close")),

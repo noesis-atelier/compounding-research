@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 _Str = Annotated[str, Field(min_length=1)]
 _Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Tup = Annotated[tuple[str, ...], Field(min_length=1)]
 _PROV_KEYS = ("fit_manifest_sha256", "holdout_manifest_sha256", "prereg_sha256", "admitted_cells")
+_RECEIPT_TOKEN = object()
 
 
 class _Frozen(BaseModel):
@@ -63,10 +64,12 @@ class GateVerdict(_Frozen):
 
 class VerifiedPairedReceipt(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_nan=False)
+    _token: object | None = PrivateAttr(default=None)
     receipt_file: _Str
     fit_manifest_sha256: _Hex64
     holdout_manifest_sha256: _Hex64
     prereg_sha256: _Hex64
+    prereg_enforced: bool
     paired_verified: bool
     paired_holdout_verified: bool
     paired_admission_passed: bool
@@ -78,6 +81,17 @@ class VerifiedPairedReceipt(BaseModel):
 
     def provenance_dict(self) -> dict[str, str | int]:
         return {k: getattr(self, k) for k in _PROV_KEYS}
+
+    def model_copy(self, **kw: Any) -> VerifiedPairedReceipt:
+        cp = super().model_copy(**kw)
+        cp._token = None
+        return cp
+
+
+def _mint_verified_receipt(data: dict[str, Any]) -> VerifiedPairedReceipt:
+    rec = VerifiedPairedReceipt.model_validate(data)
+    rec._token = _RECEIPT_TOKEN
+    return rec
 
 
 class RatchetOutcome(_Frozen):

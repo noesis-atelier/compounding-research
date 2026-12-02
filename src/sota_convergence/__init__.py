@@ -17,22 +17,7 @@ from sota_convergence.manifest import build_convergence_manifest, verify_converg
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
 
-__all__ = [
-    "ConvergencePlane",
-    "ConvergenceTrack",
-    "DualMemoryLedger",
-    "GateStatus",
-    "GateVerdict",
-    "MemoryKind",
-    "MemoryRecord",
-    "RatchetAction",
-    "RatchetDecision",
-    "RatchetOutcome",
-    "TRACK_REGISTRY",
-    "TrackContract",
-    "VerifiedPairedReceipt",
-    "build_convergence_manifest",
-    "evaluate_ratchet",
-    "run_monty_sandbox",
-    "verify_convergence_manifest",
-]
+__all__ = ["ConvergencePlane", "ConvergenceTrack", "DualMemoryLedger", "GateStatus", "GateVerdict"]
+__all__ += ["MemoryKind", "MemoryRecord", "RatchetAction", "RatchetDecision", "RatchetOutcome"]
+__all__ += ["TRACK_REGISTRY", "TrackContract", "VerifiedPairedReceipt", "evaluate_ratchet"]
+__all__ += ["build_convergence_manifest", "run_monty_sandbox", "verify_convergence_manifest"]

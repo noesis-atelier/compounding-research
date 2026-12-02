@@ -85,15 +85,19 @@ def valid_holdout_expectancy(holdout: tm.ScoreVerdict, net: tm.ScoreVerdict) -> 
 def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
     ec, thr = c.early_entry_control, cfg.early_entry_hac_t_min
     min_exp = max(0.0, cfg.min_mean_bps_2x)
+    em = {
+        "early_oos_mean_bps_2x": ec.early_oos_mean_bps_2x if ec is not None else None,
+        "control_mean_bps_2x": ec.control_mean_bps_2x if ec is not None else None,
+    }
     if not c.all_triggers_scored:
-        return tm.sc(FAIL, 0.0, 1.0, "consumer", "all_triggers_scored=False")
-    if ec is None:
-        return tm.sc(DISCARD, None, thr, "consumer", "Early-entry missing")
-    if (ec.delay_bars is not None and ec.delay_bars <= 0) or (
+        res = tm.sc(FAIL, 0.0, 1.0, "consumer", "all_triggers_scored=False")
+    elif ec is None:
+        res = tm.sc(DISCARD, None, thr, "consumer", "Early-entry missing")
+    elif (ec.delay_bars is not None and ec.delay_bars <= 0) or (
         ec.delay_seconds is not None and ec.delay_seconds <= 0
     ):
-        return tm.sc(FAIL, 0.0, 1.0, "consumer", "Non-positive control delay")
-    if (
+        res = tm.sc(FAIL, 0.0, 1.0, "consumer", "Non-positive control delay")
+    elif (
         cfg.control_entry_delay_bars is not None
         and ec.delay_bars is not None
         and ec.delay_bars != cfg.control_entry_delay_bars
@@ -102,45 +106,41 @@ def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, A
         and ec.delay_seconds is not None
         and ec.delay_seconds != cfg.control_entry_delay_seconds
     ):
-        return tm.sc(FAIL, 0.0, 1.0, "consumer", "Supplied control delay disagrees with config")
-    if ec.trigger_precision is not None and not (0.0 <= ec.trigger_precision <= 1.0):
-        return tm.sc(FAIL, ec.trigger_precision, 1.0, "consumer", "trigger_precision out of [0,1]")
-    if ec.early_oos_mean_bps_2x is not None and ec.early_oos_mean_bps_2x <= min_exp:
-        return tm.sc(
+        res = tm.sc(FAIL, 0.0, 1.0, "consumer", "Supplied control delay disagrees with config")
+    elif ec.trigger_precision is not None and not (0.0 <= ec.trigger_precision <= 1.0):
+        res = tm.sc(FAIL, ec.trigger_precision, 1.0, "consumer", "trigger_precision out of [0,1]")
+    elif ec.early_oos_mean_bps_2x is not None and ec.early_oos_mean_bps_2x <= min_exp:
+        res = tm.sc(
             FAIL, ec.early_oos_mean_bps_2x, min_exp, "consumer", "Non-positive matched OOS mean"
         )
-    if (
+    elif (
         ec.early_oos_mean_bps_2x is not None
         and ec.control_mean_bps_2x is not None
         and ec.early_oos_mean_bps_2x <= ec.control_mean_bps_2x
     ):
-        return tm.sc(
+        res = tm.sc(
             FAIL, ec.early_oos_mean_bps_2x, ec.control_mean_bps_2x, "consumer", "Early <= control"
         )
-    if ec.edge_vs_control_hac_t is not None and ec.edge_vs_control_hac_t < thr:
-        return tm.sc(FAIL, ec.edge_vs_control_hac_t, thr, "consumer", "Edge HAC t below hurdle")
-    if ec.status == "NOT_COMPUTED":
-        return tm.sc(DISCARD, None, thr, "consumer", "Early-entry NOT_COMPUTED")
-    if (ec.delay_bars is None and ec.delay_seconds is None) or None in (
+    elif ec.edge_vs_control_hac_t is not None and ec.edge_vs_control_hac_t < thr:
+        res = tm.sc(FAIL, ec.edge_vs_control_hac_t, thr, "consumer", "Edge HAC t below hurdle")
+    elif ec.status == "NOT_COMPUTED":
+        res = tm.sc(DISCARD, None, thr, "consumer", "Early-entry NOT_COMPUTED")
+    elif (ec.delay_bars is None and ec.delay_seconds is None) or None in (
         ec.early_oos_mean_bps_2x,
         ec.control_mean_bps_2x,
         ec.edge_vs_control_hac_t,
     ):
-        return tm.sc(DISCARD, None, thr, "consumer", "Missing matched OOS early-entry comparator")
-    d_ok = (
-        cfg.control_entry_delay_bars is None or ec.delay_bars == cfg.control_entry_delay_bars
-    ) and (
-        cfg.control_entry_delay_seconds is None
-        or ec.delay_seconds == cfg.control_entry_delay_seconds
-    )
-    tv = float(ec.edge_vs_control_hac_t or 0.0)
-    return tm.chk(
-        d_ok,
-        tv,
-        thr,
-        "consumer",
-        "Matched OOS early-entry vs delayed comparator",
-    )
+        res = tm.sc(DISCARD, None, thr, "consumer", "Missing matched OOS early-entry comparator")
+    else:
+        d_ok = (
+            cfg.control_entry_delay_bars is None or ec.delay_bars == cfg.control_entry_delay_bars
+        ) and (
+            cfg.control_entry_delay_seconds is None
+            or ec.delay_seconds == cfg.control_entry_delay_seconds
+        )
+        tv = float(ec.edge_vs_control_hac_t or 0.0)
+        res = tm.chk(d_ok, tv, thr, "consumer", "Matched OOS early-entry vs delayed comparator")
+    return {**res, **em}
 
 
 def _eval_vol_gating(c: sm.CellEvidence) -> dict[str, Any]:

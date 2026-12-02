@@ -37,7 +37,8 @@ _CHECKS = {
 _BLOCK = "fit_keep_not_verified_in_s3_advisory_mode"
 _LIMIT, _MAX_FILES = 5 * 1024**2, 256
 _DEFAULT = Path(__file__).resolve().parents[1] / "artifacts/backtest_receipts"
-_Row = tuple[dict[str, Any], tuple[float, float] | None]
+_Meta = tuple[bool, str, tuple[float, float] | None]
+_Row = tuple[dict[str, Any], _Meta]
 
 
 class _Refusal(ValueError):
@@ -142,8 +143,19 @@ def _summarize(payload: dict[str, Any], name: str) -> _Row:
             raise _Refusal("invalid_fit_admission")
         if st.status != "FAIL" and st.judged != (st.status == "PASS"):
             raise _Refusal("invalid_stress")
-        ok_f, sc = c.cell_admitted and c.early_entry.status == "PASS", c.ratchet_scores
-        if (sc is not None) != ok_f or (sc and sc.candidate_score <= max(0, sc.baseline_score)):
+        ee, sc = c.early_entry, c.ratchet_scores
+        nf_c = c.gates[cost_g].subchecks["net_expectancy_2x"].effective_threshold
+        min_e = max(0.0, float(nf_c)) if nf_c is not None else 0.0
+        ee_m, ee_b = ee.early_oos_mean_bps_2x, ee.control_mean_bps_2x
+        if ee.status == "PASS" and (ee_m is None or ee_b is None or ee_m <= max(min_e, ee_b)):
+            raise _Refusal("invalid_ratchet_scores")
+        ok_f = c.cell_admitted and ee.status == "PASS"
+        bad_sc = sc is not None and (
+            sc.candidate_score != ee_m
+            or sc.baseline_score != ee_b
+            or sc.candidate_score <= max(min_e, sc.baseline_score)
+        )
+        if (sc is not None) != ok_f or bad_sc:
             raise _Refusal("invalid_ratchet_scores")
         if (
             c.paired_admission_passed != (ok_f and h.paired_verified)
@@ -200,7 +212,7 @@ def _summarize(payload: dict[str, Any], name: str) -> _Row:
         "total_cells": len(v.cells),
         "overall_status": "ADMITTED" if passed else "REJECTED",
         "ratchet_decision": "NOT_EVALUATED",
-    }, sp
+    }, (v.prereg_enforced, v.study_id, sp)
 
 
 def _label(name: str) -> str:
@@ -245,18 +257,15 @@ def _directory(path: Path) -> Generator[int]:
 
 def _scan_receipts(
     receipts_dir: Path | None = None,
-) -> tuple[str, list[dict[str, Any]], dict[str, tuple[float, float]], list[dict[str, str]]]:
+) -> tuple[str, list[dict[str, Any]], dict[str, _Meta], list[dict[str, str]]]:
     root = receipts_dir or Path(os.getenv("COMPOUNDING_RECEIPTS_DIR") or _DEFAULT)
-    rows, scores, rejected, label = [], {}, [], _label(root.name)
+    rows, meta, rejected, label = [], {}, [], _label(root.name)
     try:
         if os.getenv("MAC_BROKER_PORTS") != "0":
             raise _Refusal("mac_broker_ports_guard_failed")
         path = root.absolute()
-        if (
-            not root.name
-            or "\x00" in str(path)
-            or any(p.casefold().startswith(".env") for p in path.parts)
-        ):
+        bad_env = any(p.casefold().startswith(".env") for p in path.parts)
+        if not root.name or "\x00" in str(path) or bad_env:
             label = "[redacted]"
             raise _Refusal("unsafe_directory")
         if ".." in path.parts:
@@ -268,10 +277,9 @@ def _scan_receipts(
                 raise _Refusal("too_many_files")
             for entry in sorted(batch, key=lambda e: e.name):
                 try:
-                    row, pair = _read(fd, entry)
+                    row, info = _read(fd, entry)
                     rows.append(row)
-                    if pair is not None:
-                        scores[row["receipt_file"]] = pair
+                    meta[row["receipt_file"]] = info
                 except (_Refusal, OSError, ValidationError, tm.ManifestRejectionError) as exc:
                     reason = str(exc) if isinstance(exc, _Refusal) else "invalid_receipt"
                     rejected.append({"receipt_file": _label(entry.name), "reason": reason})
@@ -281,7 +289,7 @@ def _scan_receipts(
         reason = str(exc) if isinstance(exc, _Refusal) else "unsafe_directory"
         rejected.append({"receipt_file": label, "reason": reason})
     status = ("OK" if rows else "EMPTY") if not rejected else ("PARTIAL" if rows else "REJECTED")
-    return status, rows, scores, rejected
+    return status, rows, meta, rejected
 
 
 def load_verified_receipts(receipts_dir: Path | None = None) -> dict[str, Any]:

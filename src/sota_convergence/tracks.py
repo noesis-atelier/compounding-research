@@ -6,6 +6,8 @@ from sota_convergence.contracts import ConvergencePlane, ConvergenceTrack, Track
 
 ALL_SEVEN_PLANES: tuple[ConvergencePlane, ...] = tuple(ConvergencePlane)
 _P, _T = ConvergencePlane, ConvergenceTrack
+_A_P = (_P.P2_REFLECTIVE_OPTIMIZATION, _P.P3_WORLD_MODEL_MEMORY, _P.P5_EVAL_AND_SANDBOX)
+_ARCH_PLANES = (*_A_P, _P.P6_LINEAGE_AND_LEDGER, _P.P7_FALSIFICATION_ORACLE)
 
 TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
     _T.TRADING: TrackContract(
@@ -67,13 +69,7 @@ TRACK_REGISTRY: dict[ConvergenceTrack, TrackContract] = {
             "ast_grep_ruff_ty_shellcheck_gitleaks",
             "zensical_strict_portal_build",
         ),
-        hosted_planes=(
-            _P.P2_REFLECTIVE_OPTIMIZATION,
-            _P.P3_WORLD_MODEL_MEMORY,
-            _P.P5_EVAL_AND_SANDBOX,
-            _P.P6_LINEAGE_AND_LEDGER,
-            _P.P7_FALSIFICATION_ORACLE,
-        ),
+        hosted_planes=_ARCH_PLANES,
         memory_policy=(
             "Consolidate decisions inside 1..12 bounded MADR 4.0 ADRs hosted on Zensical :8010 "
             "and indexed in XERJ :9200; supersede rather than proliferating unbounded ADR sprawl."

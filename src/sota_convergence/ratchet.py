@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hmac
 import json
 import math
@@ -25,21 +26,35 @@ DEFAULT_MONTY_LIMITS: pydantic_monty.ResourceLimits = {
     "max_recursion_depth": 128,
 }
 _BROKER_PORTS = (4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8)
+_IPV6_UNAVAIL = frozenset((errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL))
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _TRADING = sc.ConvergenceTrack.TRADING
 _TRADING_VERIFIER_MSG = "TRADING promotion requires ADR-0011 manifest verifier."
 
 
+def _is_finite_real(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _probe_closed(family: socket.AddressFamily, addr: tuple[Any, ...]) -> bool:
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.1)
+            rc = sock.connect_ex(addr)
+    except OSError as exc:
+        return family == socket.AF_INET6 and exc.errno in _IPV6_UNAVAIL
+    return rc == errno.ECONNREFUSED or (family == socket.AF_INET6 and rc in _IPV6_UNAVAIL)
+
+
 def broker_ports_clear() -> bool:
-    """Fail-closed check: MAC_BROKER_PORTS==0 and zero TCP listeners on broker ports."""
+    """Fail-closed check: MAC_BROKER_PORTS==0 and zero IPv4/IPv6 broker listeners."""
     if os.environ.get("MAC_BROKER_PORTS", "0").strip() != "0":
         return False
-    for port in _BROKER_PORTS:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.1)
-            if sock.connect_ex(("127.0.0.1", port)) == 0:
-                return False
-    return True
+    return all(
+        _probe_closed(socket.AF_INET, ("127.0.0.1", port))
+        and _probe_closed(socket.AF_INET6, ("::1", port, 0, 0))
+        for port in _BROKER_PORTS
+    )
 
 
 def _validate_trading_receipt(
@@ -47,23 +62,27 @@ def _validate_trading_receipt(
 ) -> tuple[str, str] | None:
     if r is None:
         return ("adr0011_manifest_verifier_required", _TRADING_VERIFIER_MSG)
-    if not isinstance(r, sc.VerifiedPairedReceipt):
-        return ("unverified_paired_receipt", "TRADING requires VerifiedPairedReceipt.")
+    if not isinstance(r, sc.VerifiedPairedReceipt) or r._token is not sc._RECEIPT_TOKEN:
+        return ("unverified_paired_receipt", "TRADING requires S4-minted VerifiedPairedReceipt.")
     if os.environ.get("MAC_BROKER_PORTS") != "0" or not broker_ports_clear():
         return ("mac_broker_ports_zero:FAIL", "MAC_BROKER_PORTS=0 and clear broker ports required.")
-    ok_a = r.paired_verified and r.paired_holdout_verified and r.paired_admission_passed
+    ok_a = r.prereg_enforced and r.paired_verified and r.paired_holdout_verified
     ok_b = (
-        0 < r.admitted_cells <= r.total_cells and r.fit_manifest_sha256 != r.holdout_manifest_sha256
+        r.paired_admission_passed
+        and 0 < r.admitted_cells <= r.total_cells
+        and r.fit_manifest_sha256 != r.holdout_manifest_sha256
     )
     if not (ok_a and ok_b and not r.export_eligible):
         return ("paired_receipt_not_admitted", "Paired receipt did not pass S4 admission.")
-    p = pin if pin is not None else load_sealed_prereg_sha256()
-    if not isinstance(p, str) or not _HEX64_RE.fullmatch(p):
-        return ("invalid_prereg_sha256_pin", "Missing or invalid expected prereg_sha256 pin.")
-    if not hmac.compare_digest(r.prereg_sha256, p):
-        return ("prereg_sha256_mismatch", "Receipt prereg_sha256 mismatches pinned prereg.")
+    sealed = load_sealed_prereg_sha256()
+    if not isinstance(sealed, str) or not _HEX64_RE.fullmatch(sealed):
+        return ("invalid_prereg_sha256_pin", "Missing or invalid sealed prereg_sha256.")
+    if pin is not None and (not isinstance(pin, str) or not hmac.compare_digest(pin, sealed)):
+        return ("prereg_sha256_mismatch", "Caller prereg_sha256 mismatches sealed manifest.")
+    if not hmac.compare_digest(r.prereg_sha256, sealed):
+        return ("prereg_sha256_mismatch", "Receipt prereg_sha256 mismatches sealed prereg.")
     rb, rc = r.baseline_score, r.candidate_score
-    if not (math.isfinite(rb) and math.isfinite(rc)) or rc <= max(0.0, rb) or rc <= rb + mi:
+    if not (_is_finite_real(rb) and _is_finite_real(rc)) or rc <= max(0.0, rb) or rc <= rb + mi:
         return ("invalid_paired_ratchet_scores", "Paired receipt scores failed improvement.")
     if (b is not None and rb != b) or (c is not None and rc != c):
         return ("ratchet_score_mismatch", "Caller scores disagree with verified receipt.")
@@ -92,9 +111,9 @@ def evaluate_ratchet(
         return sc.RatchetOutcome(**base, action=act, failed_gates=gates, reason=reason)
 
     vals = (baseline_score, candidate_score, min_improvement, escalate_hitl_above)
-    if trial_number < 1:
+    if isinstance(trial_number, bool) or trial_number < 1:
         return _out(rev, ("invalid_trial_number",), "trial_number must be >= 1.")
-    if not all(math.isfinite(v) for v in vals if v is not None):
+    if not all(_is_finite_real(v) for v in vals if v is not None):
         return _out(rev, ("non_finite_score",), "Scores must be finite reals.")
     if min_improvement < 0:
         return _out(rev, ("invalid_min_improvement",), "min_improvement >= 0.")
@@ -136,9 +155,12 @@ class DualMemoryLedger:
         paired_receipt: sc.VerifiedPairedReceipt | None = None,
         expected_prereg_sha256: str | None = None,
     ) -> Path:
-        chk = record.track == _TRADING and record.outcome != sc.RatchetAction.REVERT
-        if chk and (err := _validate_trading_receipt(paired_receipt, expected_prereg_sha256)):
-            raise ValueError(f"{_TRADING_VERIFIER_MSG} ({err[0]})")
+        if record.track == _TRADING and record.outcome != sc.RatchetAction.REVERT:
+            if err := _validate_trading_receipt(paired_receipt, expected_prereg_sha256):
+                raise ValueError(f"{_TRADING_VERIFIER_MSG} ({err[0]})")
+            assert paired_receipt is not None  # noqa: S101
+            if record.provenance != paired_receipt.provenance_dict():
+                raise ValueError(f"{_TRADING_VERIFIER_MSG} (provenance_mismatch)")
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         target = self.path_for(record.kind)
         with target.open("a", encoding="utf-8") as handle:

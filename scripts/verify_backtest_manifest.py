@@ -95,18 +95,34 @@ def _evaluate_manifest_payload(
             manifest.registered_cell_ids is not None and set(manifest.registered_cell_ids) != exp_c
         ):
             raise tm.ManifestRejectionError("Manifest cell_ids do not match pre-registered cells.")
-    if cfg.expected_strategies:
+    if cfg.expected_cell_bindings:
         for cell in manifest.cells:
-            pin = cfg.expected_strategies.get(cell.definition_id)
             obs = (
+                cell.definition_id,
                 cell.definition_source_sha256,
                 cell.definition_params_sha256,
                 cell.trigger_timeframe,
+                cell.kind,
+                cell.direction,
             )
-            if pin != obs:
+            if cfg.expected_cell_bindings.get(cell.cell_id) != obs:
                 raise tm.ManifestRejectionError(
-                    f"Manifest strategy pin mismatch for {cell.cell_id}."
+                    f"Manifest cell binding mismatch for {cell.cell_id}."
                 )
+    prereg_enforced = bool(
+        cfg._prereg_enforced
+        and cfg.expected_prereg_sha256
+        and cfg.expected_cell_ids
+        and cfg.expected_cell_bindings
+        and cfg.expected_fit_start_ns is not None
+        and cfg.expected_fit_end_ns is not None
+        and cfg.expected_holdout_start_ns is not None
+        and cfg.expected_holdout_end_ns is not None
+        and cfg.expected_wall_ns is not None
+        and (
+            cfg.control_entry_delay_bars is not None or cfg.control_entry_delay_seconds is not None
+        )
+    )
     ineligible = [
         tag
         for cond, tag in (
@@ -134,6 +150,7 @@ def _evaluate_manifest_payload(
         "paired_admission_passed": False,
         "fit_keep_verified": False,
         "prereg_sha256": manifest.prereg_sha256,
+        "prereg_enforced": prereg_enforced,
         "compounding_run_id": manifest.compounding_run_id,
         "study_id": manifest.study_id,
         "git_commit": manifest.git_commit,

@@ -132,14 +132,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     p.add_argument("--baseline", type=float, required=True)
     p.add_argument("--trials", type=int, default=3)
-    for f in (
-        "--tags",
-        "--mlflow-uri",
-        "--optuna-db",
-        "--memory-dir",
-        "--gate-receipt",
-        "--receipts-dir",
-    ):
+    for f in ("--tags", "--mlflow-uri", "--optuna-db", "--memory-dir"):
+        p.add_argument(f, default="")
+    for f in ("--gate-receipt", "--receipts-dir", "--expected-study-id"):
         p.add_argument(f, default="")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--no-ideation-record", action="store_true")
@@ -216,7 +211,10 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
                 sys.path.insert(0, str(root))
             from scripts.backtest_manifest_prereg import select_verified_trading_receipt
 
-            prec, msg = select_verified_trading_receipt(r_path, expected_prereg_sha256=pin)
+            sid = args.expected_study_id.strip() or None
+            prec, msg = select_verified_trading_receipt(
+                r_path, expected_prereg_sha256=pin, expected_study_id=sid
+            )
             tnote = msg if prec is not None else f"{_TRADING_REFUSAL} ({msg})"
     v_kw: dict[str, Any] = {
         "repo_root": root,
@@ -275,7 +273,7 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
         "candidate_score": out_r.candidate_score,
         "action": out_r.action.value,
         "failed_gates": list(out_r.failed_gates),
-        "reason": tnote if (is_tr and not keep) else out_r.reason,
+        "reason": tnote if (is_tr and prec is None) else out_r.reason,
         "crowded": crowded,
         "sandbox_errors": sb_errs,
         "mlflow_experiment": sname,

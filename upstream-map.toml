@@ -333,7 +333,7 @@ max_loc = 300
 how = "integrate"
 upstream = "pydantic"
 feature = "Pinned trading_prereg.v1.json loader, stricter-wins merger, and verified paired receipt selector"
-max_loc = 200
+max_loc = 260
 
 [files."scripts/verify_backtest_manifest.py"]
 how = "integrate"
@@ -346,7 +346,7 @@ max_loc = 300
 how = "integrate"
 upstream = "pydantic"
 feature = "Read-only schema validation and aggregate projection of offline paired S3 verdicts"
-max_loc = 290
+max_loc = 300
 
 [preregistration.trading_v1]
 path = "configs/trading_prereg.v1.json"

@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from sota_convergence.contracts import VerifiedPairedReceipt
+from sota_convergence.contracts import VerifiedPairedReceipt, _mint_verified_receipt
 from sota_convergence.manifest import load_sealed_prereg_sha256
 
 try:
@@ -23,8 +23,15 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
 __all__ = ["load_prereg_config", "select_verified_trading_receipt"]
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_CELL_RE = re.compile(r"^legs\.(ignition|reversal)\.(long|short|combined)$")
+_KIND_STRAT = {
+    "ignition": "noesis.playback.mtf_ignition.v1",
+    "reversal": "noesis.playback.mtf_reversal.v1",
+}
 _VPR_KEYS = tuple(
-    k for k in VerifiedPairedReceipt.model_fields if k not in ("baseline_score", "candidate_score")
+    k
+    for k in VerifiedPairedReceipt.model_fields
+    if k not in ("baseline_score", "candidate_score", "prereg_enforced")
 )
 _MIN_F = frozenset(
     (
@@ -59,6 +66,31 @@ _MAX_F = frozenset(
 _BOOL_OR_F = frozenset(("require_early_entry", "require_vol_gating_ablation"))
 
 
+def _build_cell_bindings(
+    cells: list[Any], strats: dict[str, Any]
+) -> dict[str, tuple[str, str, str, str, str, str]]:
+    exp_strats: dict[str, tuple[str, str, str]] = {}
+    for sid, spec in strats.items():
+        if not isinstance(spec, dict):
+            raise tm.ManifestRejectionError(f"Malformed strategy pin: {sid}")
+        exp_strats[str(sid)] = (
+            str(spec.get("definition_source_sha256", "")),
+            str(spec.get("definition_params_sha256", "")),
+            str(spec.get("trigger_timeframe", "")),
+        )
+    bindings: dict[str, tuple[str, str, str, str, str, str]] = {}
+    for raw_cid in cells:
+        if not isinstance(raw_cid, str) or not (m := _CELL_RE.fullmatch(raw_cid)):
+            raise tm.ManifestRejectionError(f"Unsupported registered cell_id: {raw_cid!r}")
+        kind_l, dir_l = m.group(1), m.group(2)
+        sid = _KIND_STRAT[kind_l]
+        if sid not in exp_strats:
+            raise tm.ManifestRejectionError(f"Missing strategy pin {sid} for cell {raw_cid}.")
+        src_sha, params_sha, tf = exp_strats[sid]
+        bindings[raw_cid] = (sid, src_sha, params_sha, tf, kind_l.upper(), dir_l.upper())
+    return bindings
+
+
 def load_prereg_config(
     prereg_path: Path, *, override_config: tm.ConsumerConfig | None = None
 ) -> tuple[tm.ConsumerConfig, str]:
@@ -82,15 +114,7 @@ def load_prereg_config(
         or not cells
     ):
         raise tm.ManifestRejectionError("Malformed preregistration contract structure.")
-    exp_strats: dict[str, tuple[str, str, str]] = {}
-    for sid, spec in strats.items():
-        if not isinstance(spec, dict):
-            raise tm.ManifestRejectionError(f"Malformed strategy pin: {sid}")
-        exp_strats[str(sid)] = (
-            str(spec.get("definition_source_sha256", "")),
-            str(spec.get("definition_params_sha256", "")),
-            str(spec.get("trigger_timeframe", "")),
-        )
+    bindings = _build_cell_bindings(cells, strats)
     pins: dict[str, Any] = {
         "expected_prereg_sha256": prereg_sha,
         "expected_wall_ns": data.get("cutoff_end_ns"),
@@ -104,16 +128,22 @@ def load_prereg_config(
     cfg_d: dict[str, Any] = dict(cc)
     if isinstance(cfg_d.get("expected_cell_ids"), list):
         cfg_d["expected_cell_ids"] = tuple(cfg_d["expected_cell_ids"])
+    if isinstance(cfg_d.get("prereg_unused_inputs"), dict):
+        cfg_d["prereg_unused_inputs"] = {
+            k: tuple(v) if isinstance(v, list) else v
+            for k, v in cfg_d["prereg_unused_inputs"].items()
+        }
     for k, val in pins.items():
         if k in cfg_d and cfg_d[k] != val:
             raise tm.ManifestRejectionError(f"Prereg consumer_config contradicts pinned {k}.")
         cfg_d[k] = val
-    cfg_d["expected_strategies"] = exp_strats
+    cfg_d["expected_cell_bindings"] = bindings
     try:
         base = tm.ConsumerConfig.model_validate(cfg_d)
     except ValidationError as exc:
         raise tm.ManifestRejectionError(f"Preregistration validation failed: {exc}") from exc
     if override_config is None:
+        base._prereg_enforced = True
         return base, prereg_sha
     merged = base.model_dump()
     for f in override_config.model_fields_set:
@@ -125,55 +155,66 @@ def load_prereg_config(
         elif f in _BOOL_OR_F:
             merged[f] = bool(bv or ov)
         elif f == "prereg_unused_inputs":
-            merged[f] = {
-                k: tuple(sorted(set(bv.get(k, ())) | set(ov.get(k, ())))) for k in set(bv) | set(ov)
-            }
+            for ck, vals in ov.items():
+                allowed = set(bv.get("*", ())) | (set() if ck == "*" else set(bv.get(ck, ())))
+                if (ck not in bv and "*" not in bv) or not set(vals) <= allowed:
+                    raise tm.ManifestRejectionError(
+                        f"Config adds prereg_unused_inputs exemption not in prereg: {ck}"
+                    )
+            merged[f] = {k: tuple(sorted(set(v))) for k, v in ov.items() if v} if ov else bv
         else:
             if bv not in (None, (), {}) and ov != bv:
                 raise tm.ManifestRejectionError(f"Config overrides pinned prereg field: {f}")
             if ov not in (None, (), {}):
                 merged[f] = ov
     try:
-        return tm.ConsumerConfig.model_validate(merged), prereg_sha
+        out = tm.ConsumerConfig.model_validate(merged)
     except ValidationError as exc:
         raise tm.ManifestRejectionError(f"Merged prereg config validation failed: {exc}") from exc
+    out._prereg_enforced = True
+    return out, prereg_sha
 
 
 def select_verified_trading_receipt(
-    receipts_dir: Path | None = None, *, expected_prereg_sha256: str | None = None
+    receipts_dir: Path | None = None,
+    *,
+    expected_prereg_sha256: str | None = None,
+    expected_study_id: str | None = None,
 ) -> tuple[VerifiedPairedReceipt | None, str]:
-    """Fail-closed selector returning one S4-verified admitted paired receipt or None."""
+    """Fail-closed selector requiring 0 rejected files and exactly 1 admitted prereg receipt."""
     from scripts.backtest_receipt_store import _scan_receipts
 
-    _, rows, scores, rejected = _scan_receipts(receipts_dir)
+    _, rows, meta, rejected = _scan_receipts(receipts_dir)
     if rejected:
         return None, f"Rejected receipt(s) in store: {rejected[0]['reason']}"
     if not rows:
         return None, "No verified paired receipts present."
-    pin = (
-        expected_prereg_sha256
-        if expected_prereg_sha256 is not None
-        else load_sealed_prereg_sha256()
-    )
-    if not isinstance(pin, str) or not _HEX64_RE.fullmatch(pin):
-        return None, "Missing or invalid expected prereg_sha256 pin."
-    if any(not hmac.compare_digest(str(r["prereg_sha256"]), pin) for r in rows):
+    if len(rows) != 1:
+        return None, f"Expected exactly 1 verified paired receipt, found {len(rows)}."
+    sealed = load_sealed_prereg_sha256()
+    if not isinstance(sealed, str) or not _HEX64_RE.fullmatch(sealed):
+        return None, "Missing or invalid sealed prereg_sha256."
+    if expected_prereg_sha256 is not None and (
+        not isinstance(expected_prereg_sha256, str)
+        or not hmac.compare_digest(expected_prereg_sha256, sealed)
+    ):
+        return None, "Expected prereg_sha256 mismatches sealed manifest."
+    row = rows[0]
+    if not hmac.compare_digest(str(row["prereg_sha256"]), sealed):
         return None, "Receipt prereg_sha256 mismatch."
-    admitted = [
-        VerifiedPairedReceipt.model_validate(
-            {
-                **{k: r[k] for k in _VPR_KEYS},
-                "baseline_score": scores[r["receipt_file"]][0],
-                "candidate_score": scores[r["receipt_file"]][1],
-            }
-        )
-        for r in rows
-        if r["receipt_file"] in scores
-    ]
-    if not admitted:
-        return None, "No admitted paired receipts found."
-    best = max(
-        admitted,
-        key=lambda r: (r.candidate_score - r.baseline_score, r.candidate_score, r.receipt_file),
+    prereg_enforced, study_id, scores = meta[row["receipt_file"]]
+    if not prereg_enforced:
+        return None, "Receipt missing prereg_enforced=True."
+    if expected_study_id is not None and study_id != expected_study_id:
+        return None, "Receipt study_id mismatch."
+    if not row["paired_admission_passed"] or scores is None:
+        return None, "Paired receipt did not pass S4 admission."
+    rec = _mint_verified_receipt(
+        {
+            **{k: row[k] for k in _VPR_KEYS},
+            "prereg_enforced": True,
+            "baseline_score": scores[0],
+            "candidate_score": scores[1],
+        }
     )
-    return best, f"Verified S3+S4 paired receipt {best.receipt_file}"
+    return rec, f"Verified S3+S4 paired receipt {rec.receipt_file}"

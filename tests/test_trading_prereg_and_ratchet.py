@@ -3,23 +3,31 @@
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import scripts.backtest_manifest_prereg as prereg_mod
 from dagster import MaterializeResult, MetadataValue
-from scripts.backtest_manifest_types import PREWALL_WALL_NS, ConsumerConfig
-from scripts.backtest_receipt_store import select_verified_trading_receipt
+from scripts.backtest_manifest_types import (
+    PREWALL_WALL_NS,
+    ConsumerConfig,
+    ManifestRejectionError,
+)
+from scripts.backtest_receipt_store import load_verified_receipts, select_verified_trading_receipt
 from scripts.verify_backtest_manifest import load_prereg_config
 from scripts.verify_backtest_manifest import main as verify_main
 from tests.test_manifest_verifier import _make_cell, _valid_holdout_manifest, _valid_long_manifest
 
 import sota_convergence.definitions as definitions_mod
+import sota_convergence.manifest as manifest_mod
 import sota_convergence.ratchet as ratchet_mod
 from sota_convergence.contracts import (
     ConvergenceTrack,
@@ -29,9 +37,10 @@ from sota_convergence.contracts import (
     MemoryRecord,
     RatchetAction,
     VerifiedPairedReceipt,
+    _mint_verified_receipt,
 )
 from sota_convergence.manifest import load_sealed_prereg_sha256
-from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet
+from sota_convergence.ratchet import DualMemoryLedger, broker_ports_clear, evaluate_ratchet
 from sota_convergence.tracks import TRACK_REGISTRY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -484,8 +493,8 @@ def test_s5_e2e_paired_verdict_to_ratchet_keep_and_revert_guards(
     )
     assert raw_dict.action == RatchetAction.REVERT
 
-    # 4. Wrong prereg_sha256 -> REVERT
-    wrong_prereg = rec.model_copy(update={"prereg_sha256": "0" * 64})
+    # 4. Wrong prereg_sha256 (even on a minted receipt) -> REVERT
+    wrong_prereg = _mint_verified_receipt({**rec.model_dump(), "prereg_sha256": "0" * 64})
     bad_prereg = evaluate_ratchet(
         candidate_id="s5-wrong-prereg",
         track_name=ConvergenceTrack.TRADING.value,
@@ -499,7 +508,7 @@ def test_s5_e2e_paired_verdict_to_ratchet_keep_and_revert_guards(
     assert "prereg_sha256_mismatch" in bad_prereg.failed_gates
 
     # 5. paired_admission_passed=False -> REVERT
-    unadmitted = rec.model_copy(update={"paired_admission_passed": False})
+    unadmitted = _mint_verified_receipt({**rec.model_dump(), "paired_admission_passed": False})
     bad_admit = evaluate_ratchet(
         candidate_id="s5-unadmitted",
         track_name=ConvergenceTrack.TRADING.value,
@@ -512,7 +521,7 @@ def test_s5_e2e_paired_verdict_to_ratchet_keep_and_revert_guards(
     assert bad_admit.action == RatchetAction.REVERT
 
     # 6. Non-improving score -> REVERT
-    non_imp = rec.model_copy(update={"candidate_score": rec.baseline_score})
+    non_imp = _mint_verified_receipt({**rec.model_dump(), "candidate_score": rec.baseline_score})
     bad_score = evaluate_ratchet(
         candidate_id="s5-non-improving",
         track_name=ConvergenceTrack.TRADING.value,
@@ -582,7 +591,7 @@ def test_s5_e2e_paired_verdict_to_ratchet_keep_and_revert_guards(
     (mixed_dir / "wrong_prereg.json").write_text(json.dumps(wrong_data), encoding="utf-8")
     sel_mix, mix_msg = select_verified_trading_receipt(mixed_dir, expected_prereg_sha256=prereg_sha)
     assert sel_mix is None
-    assert "mismatch" in mix_msg.lower()
+    assert "exactly 1" in mix_msg.lower() or "mismatch" in mix_msg.lower()
 
     # 9. Tampered verdict file in receipts_dir -> selector refuses (None)
     tampered = json.loads(verdict_path.read_text("utf-8"))
@@ -824,3 +833,478 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
                 outcome=RatchetAction.KEEP,
             )
         )
+
+
+def test_r1_unforgeable_token_and_immutable_sealed_prereg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    receipts = tmp_path / "receipts"
+    receipts.mkdir()
+    rc, _, _, _ = _emit_prereg_verdict(tmp_path / "w", receipts)
+    assert rc == 0
+    rec, note = select_verified_trading_receipt(receipts)
+    assert rec is not None, note
+
+    # Item 1: Directly constructed VerifiedPairedReceipt is rejected (no S4 token).
+    forged = VerifiedPairedReceipt(**rec.model_dump())
+    out_forged = evaluate_ratchet(
+        candidate_id="r1-forged",
+        track_name=ConvergenceTrack.TRADING.value,
+        trial_number=176,
+        baseline_score=rec.baseline_score,
+        candidate_score=rec.candidate_score,
+        verdicts=_passing_trading_verdicts(),
+        paired_receipt=forged,
+    )
+    assert out_forged.action == RatchetAction.REVERT
+    assert "unverified_paired_receipt" in out_forged.failed_gates
+
+    # Item 1: model_copy on a minted receipt strips the S4 token.
+    cloned = rec.model_copy(update={"candidate_score": rec.candidate_score})
+    out_cloned = evaluate_ratchet(
+        candidate_id="r1-cloned",
+        track_name=ConvergenceTrack.TRADING.value,
+        trial_number=176,
+        baseline_score=rec.baseline_score,
+        candidate_score=rec.candidate_score,
+        verdicts=_passing_trading_verdicts(),
+        paired_receipt=cloned,
+    )
+    assert out_cloned.action == RatchetAction.REVERT
+    assert "unverified_paired_receipt" in out_cloned.failed_gates
+
+    # Item 2: Non-dict manifest / null inputs_sha256 never raises AttributeError.
+    for raw_manifest in ("[]", '{"inputs_sha256": null}', '{"inputs_sha256": []}'):
+        d = tmp_path / f"bad_manifest_{abs(hash(raw_manifest))}"
+        (d / "configs").mkdir(parents=True)
+        (d / "configs" / "trading_prereg.v1.json").write_bytes(PREREG_PATH.read_bytes())
+        (d / "SOTA_CONVERGENCE_MANIFEST.json").write_text(raw_manifest, encoding="utf-8")
+        assert load_sealed_prereg_sha256(d) is None
+
+    # Item 2: Caller expected_prereg_sha256 cannot bypass missing/broken seal.
+    monkeypatch.setattr(ratchet_mod, "load_sealed_prereg_sha256", lambda: None)
+    monkeypatch.setattr(prereg_mod, "load_sealed_prereg_sha256", lambda: None)
+    no_seal = evaluate_ratchet(
+        candidate_id="r1-no-seal",
+        track_name=ConvergenceTrack.TRADING.value,
+        trial_number=176,
+        baseline_score=rec.baseline_score,
+        candidate_score=rec.candidate_score,
+        verdicts=_passing_trading_verdicts(),
+        paired_receipt=rec,
+        expected_prereg_sha256=rec.prereg_sha256,
+    )
+    assert no_seal.action == RatchetAction.REVERT
+    assert "invalid_prereg_sha256_pin" in no_seal.failed_gates
+    sel_none, _ = select_verified_trading_receipt(
+        receipts, expected_prereg_sha256=rec.prereg_sha256
+    )
+    assert sel_none is None
+
+    # Item 2: Caller expected_prereg_sha256 disagreeing with sealed manifest fails closed.
+    sealed = load_sealed_prereg_sha256(REPO_ROOT)
+    assert sealed is not None
+    monkeypatch.setattr(ratchet_mod, "load_sealed_prereg_sha256", lambda: sealed)
+    monkeypatch.setattr(prereg_mod, "load_sealed_prereg_sha256", lambda: sealed)
+    bad_caller = evaluate_ratchet(
+        candidate_id="r1-bad-caller-pin",
+        track_name=ConvergenceTrack.TRADING.value,
+        trial_number=176,
+        baseline_score=rec.baseline_score,
+        candidate_score=rec.candidate_score,
+        verdicts=_passing_trading_verdicts(),
+        paired_receipt=rec,
+        expected_prereg_sha256="f" * 64,
+    )
+    assert bad_caller.action == RatchetAction.REVERT
+    assert "prereg_sha256_mismatch" in bad_caller.failed_gates
+
+
+def test_r1_prereg_enforced_ratchet_scores_bindings_and_unused_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    prereg_sha = hashlib.sha256(PREREG_PATH.read_bytes()).hexdigest()
+
+    # Item 3: Verdict generated WITHOUT --prereg-file emits prereg_enforced=False and cannot KEEP.
+    w_no_pr = tmp_path / "no_prereg"
+    r_no_pr = tmp_path / "r_no_prereg"
+    r_no_pr.mkdir()
+    fit_p, fit_sha, hold_p, hold_sha = _build_prereg_pair(w_no_pr, prereg_sha=prereg_sha)
+    cfg_p = w_no_pr / "cfg.json"
+    cfg_p.write_text(json.dumps({"expected_reconciled_trials": 176}), encoding="utf-8")
+    out_no_pr = r_no_pr / "unpinned.json"
+    rc = verify_main(
+        [
+            "--manifest",
+            str(fit_p),
+            "--expected-sha256",
+            fit_sha,
+            "--holdout-manifest",
+            str(hold_p),
+            "--holdout-sha256",
+            hold_sha,
+            "--config",
+            str(cfg_p),
+            "--output",
+            str(out_no_pr),
+        ]
+    )
+    assert rc == 0
+    assert json.loads(out_no_pr.read_text("utf-8"))["prereg_enforced"] is False
+    sel_unp, msg_unp = select_verified_trading_receipt(r_no_pr)
+    assert sel_unp is None
+    assert "prereg_enforced" in msg_unp
+
+    # Item 3: --config cannot forge prereg_enforced=True (rejected by extra="forbid").
+    bad_flag_cfg = w_no_pr / "forge_flag.json"
+    bad_flag_cfg.write_text(
+        json.dumps({"expected_reconciled_trials": 176, "prereg_enforced": True}), encoding="utf-8"
+    )
+    rc_forge = verify_main(
+        [
+            "--manifest",
+            str(fit_p),
+            "--expected-sha256",
+            fit_sha,
+            "--config",
+            str(bad_flag_cfg),
+            "--output",
+            str(w_no_pr / "out_forge.json"),
+        ]
+    )
+    assert rc_forge == 2
+
+    # Item 4: Inflating ratchet_scores vs audited early_entry comparator metrics is refused.
+    r_ok = tmp_path / "r_ok"
+    r_ok.mkdir()
+    rc_ok, v_path, _, _ = _emit_prereg_verdict(tmp_path / "w_ok", r_ok)
+    assert rc_ok == 0
+    orig = json.loads(v_path.read_text("utf-8"))
+    assert orig["prereg_enforced"] is True
+    assert (
+        orig["cells"][0]["ratchet_scores"]["candidate_score"]
+        == orig["cells"][0]["early_entry"]["early_oos_mean_bps_2x"]
+    )
+    assert (
+        orig["cells"][0]["ratchet_scores"]["baseline_score"]
+        == orig["cells"][0]["early_entry"]["control_mean_bps_2x"]
+    )
+    for mut_name, mut_fn in (
+        (
+            "inflated_cand",
+            lambda d: d["cells"][0]["ratchet_scores"].__setitem__("candidate_score", 999.0),
+        ),
+        (
+            "lowered_base",
+            lambda d: d["cells"][0]["ratchet_scores"].__setitem__("baseline_score", 0.5),
+        ),
+        (
+            "missing_ee_metric",
+            lambda d: d["cells"][0]["early_entry"].__setitem__("early_oos_mean_bps_2x", None),
+        ),
+    ):
+        md = tmp_path / mut_name
+        md.mkdir()
+        copy_d = copy.deepcopy(orig)
+        mut_fn(copy_d)
+        (md / "tampered.json").write_text(json.dumps(copy_d), encoding="utf-8")
+        res = load_verified_receipts(md)
+        assert res["status"] == "REJECTED"
+        assert res["rejected"][0]["reason"] == "invalid_ratchet_scores"
+        sel_m, _ = select_verified_trading_receipt(md)
+        assert sel_m is None
+
+    # Item 5: Cell-ID binding forbids SHORT/COMBINED spoofing direction="LONG" or wrong strategy.
+    for label, cell_idx, field, bad_val in (
+        ("short_as_long", 1, "direction", "LONG"),
+        ("combined_as_long", 2, "direction", "LONG"),
+        ("wrong_strategy", 0, "definition_id", "noesis.playback.mtf_reversal.v1"),
+        ("wrong_kind", 0, "kind", "REVERSAL"),
+    ):
+        bd = tmp_path / f"bind_{label}"
+        fp, _, hp, _ = _build_prereg_pair(bd, prereg_sha=prereg_sha)
+        fd = json.loads(fp.read_text("utf-8"))
+        fd["cells"][cell_idx][field] = bad_val
+        fp.write_text(json.dumps(fd), encoding="utf-8")
+        fsha = hashlib.sha256(fp.read_bytes()).hexdigest()
+        hd = json.loads(hp.read_text("utf-8"))
+        hd["fit_manifest_sha256"] = fsha
+        hd["cells"][cell_idx][field] = bad_val
+        hp.write_text(json.dumps(hd), encoding="utf-8")
+        hsha = hashlib.sha256(hp.read_bytes()).hexdigest()
+        cp = bd / "cfg.json"
+        cp.write_text(json.dumps({"expected_reconciled_trials": 176}), encoding="utf-8")
+        assert (
+            verify_main(
+                [
+                    "--manifest",
+                    str(fp),
+                    "--expected-sha256",
+                    fsha,
+                    "--holdout-manifest",
+                    str(hp),
+                    "--holdout-sha256",
+                    hsha,
+                    "--prereg-file",
+                    str(PREREG_PATH),
+                    "--config",
+                    str(cp),
+                    "--output",
+                    str(bd / "out.json"),
+                ]
+            )
+            == 2
+        )
+
+    # Item 6: --config cannot add prereg_unused_inputs exemptions under --prereg-file.
+    for ex_name, unused in (
+        ("wildcard", {"*": ["sec_acceptance"]}),
+        ("cell_scoped", {"legs.ignition.long": ["finra_t1_lag"]}),
+        ("empty_key", {"*": []}),
+    ):
+        ud = tmp_path / f"unused_{ex_name}"
+        uo = tmp_path / f"unused_out_{ex_name}"
+        uo.mkdir()
+        rc_u, _, _, _ = _emit_prereg_verdict(
+            ud, uo, config_overrides={"prereg_unused_inputs": unused}
+        )
+        assert rc_u == 2
+
+    # Item 6b: List-encoded consumer_config.prereg_unused_inputs in prereg JSON converts cleanly.
+    custom_prereg = json.loads(PREREG_PATH.read_text("utf-8"))
+    custom_prereg["consumer_config"]["prereg_unused_inputs"] = {
+        "legs.ignition.long": ["finra_t1_lag", "sec_acceptance"]
+    }
+    cp_file = tmp_path / "custom_prereg.json"
+    cp_file.write_text(json.dumps(custom_prereg), encoding="utf-8")
+    narrow_cfg = ConsumerConfig(prereg_unused_inputs={"legs.ignition.long": ("sec_acceptance",)})
+    merged_cfg, _ = load_prereg_config(cp_file, override_config=narrow_cfg)
+    assert merged_cfg.prereg_unused_inputs == {"legs.ignition.long": ("sec_acceptance",)}
+    widen_cfg = ConsumerConfig(prereg_unused_inputs={"*": ("sec_acceptance",)})
+    with pytest.raises(ManifestRejectionError, match="prereg_unused_inputs"):
+        load_prereg_config(cp_file, override_config=widen_cfg)
+
+
+def test_r1_bool_single_receipt_unmasked_reason_ipv6_ledger_and_io(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    receipts = tmp_path / "receipts"
+    receipts.mkdir()
+    rc, v_path, _, _ = _emit_prereg_verdict(tmp_path / "w", receipts)
+    assert rc == 0
+    rec, note = select_verified_trading_receipt(receipts)
+    assert rec is not None, note
+
+    # Item 7: bool is rejected in trial_number and numeric score checks.
+    for bad_kw in (
+        {"candidate_score": True},
+        {"baseline_score": False},
+        {"min_improvement": False},
+        {"escalate_hitl_above": True},
+        {"trial_number": True},
+    ):
+        kw: dict[str, Any] = {
+            "candidate_id": "r1-bool",
+            "track_name": ConvergenceTrack.GENERAL_RESEARCH.value,
+            "trial_number": 1,
+            "baseline_score": 0.5,
+            "candidate_score": 1.0,
+            "verdicts": tuple(
+                GateVerdict(gate_id=g, status=GateStatus.PASS, metric_name=g)
+                for g in TRACK_REGISTRY[ConvergenceTrack.GENERAL_RESEARCH].mandatory_gates
+            ),
+        }
+        kw.update(bad_kw)
+        out_b = evaluate_ratchet(**kw)
+        assert out_b.action == RatchetAction.REVERT
+        assert set(out_b.failed_gates) & {"non_finite_score", "invalid_trial_number"}
+
+    # Item 8: Single-receipt enforcement refuses (a) admitted + declined and (b) 2 admitted files.
+    mix_neg = tmp_path / "mix_neg"
+    mix_neg.mkdir()
+    (mix_neg / "a_pass.json").write_bytes(v_path.read_bytes())
+    rc_fail, _, _, _ = _emit_prereg_verdict(
+        tmp_path / "w_neg", mix_neg, model_short_borrow=False, output_name="b_fail.json"
+    )
+    assert rc_fail == 1
+    sel_neg, msg_neg = select_verified_trading_receipt(mix_neg)
+    assert sel_neg is None
+    assert "exactly 1" in msg_neg.lower()
+
+    dup_ok = tmp_path / "dup_ok"
+    dup_ok.mkdir()
+    (dup_ok / "a.json").write_bytes(v_path.read_bytes())
+    (dup_ok / "b.json").write_bytes(v_path.read_bytes())
+    sel_dup, msg_dup = select_verified_trading_receipt(dup_ok)
+    assert sel_dup is None
+    assert "exactly 1" in msg_dup.lower()
+
+    # Item 8: expected_study_id mismatch fails closed.
+    sel_sid, msg_sid = select_verified_trading_receipt(receipts, expected_study_id="wrong-study")
+    assert sel_sid is None
+    assert "study_id" in msg_sid
+
+    # Item 8: Campaign runner and Dagster never mask REVERT reason with positive receipt note.
+    mlflow_db = tmp_path / "mlflow.db"
+    optuna_db = tmp_path / "optuna.db"
+    proc_bad = subprocess.run(
+        [
+            sys.executable,
+            str(CAMPAIGN_SCRIPT),
+            "--topic",
+            "r1-unmasked",
+            "--cluster",
+            "trading-early-entry",
+            "--track",
+            "TRADING",
+            "--hypothesis",
+            "Verify revert reason is unmasked.",
+            "--code",
+            "alpha + 1.0",
+            "--baseline",
+            "1.0",
+            "--trials",
+            "1",
+            "--receipts-dir",
+            str(receipts),
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            str(optuna_db),
+            "--memory-dir",
+            str(tmp_path / "unmasked_mem"),
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "MAC_BROKER_PORTS": "1"},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    res_bad = json.loads(proc_bad.stdout)
+    assert res_bad["action"] == RatchetAction.REVERT.value
+    assert not res_bad["reason"].startswith("Verified S3+S4")
+
+    # Item 9: Fail-closed IPv4 + IPv6 loopback probe & error handling.
+    class _FakeSock:
+        def __init__(self, family: int, _kind: int) -> None:
+            self.family = family
+
+        def __enter__(self) -> _FakeSock:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            return None
+
+        def settimeout(self, _t: float) -> None:
+            return None
+
+        def connect_ex(self, _addr: Any) -> int:
+            return results[self.family]
+
+    results: dict[int, int] = {socket.AF_INET: errno.ECONNREFUSED, socket.AF_INET6: 0}
+    monkeypatch.setattr(ratchet_mod.socket, "socket", _FakeSock)
+    assert broker_ports_clear() is False  # IPv6 listener open -> unsafe
+
+    results = {socket.AF_INET: errno.ECONNREFUSED, socket.AF_INET6: errno.ETIMEDOUT}
+    assert broker_ports_clear() is False  # Timeout -> unsafe
+
+    results = {socket.AF_INET: errno.EACCES, socket.AF_INET6: errno.ECONNREFUSED}
+    assert broker_ports_clear() is False  # Permission/EACCES -> unsafe
+
+    results = {socket.AF_INET: errno.EAFNOSUPPORT, socket.AF_INET6: errno.ECONNREFUSED}
+    assert broker_ports_clear() is False  # IPv6-unavail exemption does NOT apply to IPv4
+
+    results = {socket.AF_INET: errno.ECONNREFUSED, socket.AF_INET6: errno.EAFNOSUPPORT}
+    assert broker_ports_clear() is True  # IPv6 unavailable while IPv4 refused -> clear
+
+    def _raise_perm(*_a: Any, **_kw: Any) -> Any:
+        raise PermissionError(errno.EPERM, "blocked")
+
+    monkeypatch.setattr(ratchet_mod.socket, "socket", _raise_perm)
+    assert broker_ports_clear() is False
+    monkeypatch.undo()
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # Item 10: DualMemoryLedger rejects TRADING KEEP when record.provenance mismatches receipt.
+    lg = DualMemoryLedger(tmp_path / "prov_ledger")
+    bad_prov = MemoryRecord(
+        record_id="bad-prov",
+        kind=MemoryKind.EXPERIMENTATION,
+        track=ConvergenceTrack.TRADING,
+        hypothesis_summary="Forged provenance",
+        outcome=RatchetAction.KEEP,
+        provenance={**rec.provenance_dict(), "fit_manifest_sha256": "0" * 64},
+    )
+    with pytest.raises(ValueError, match="provenance_mismatch"):
+        lg.append(bad_prov, paired_receipt=rec)
+    empty_prov = bad_prov.model_copy(update={"provenance": {}})
+    with pytest.raises(ValueError, match="provenance_mismatch"):
+        lg.append(empty_prov, paired_receipt=rec)
+    good_prov = bad_prov.model_copy(update={"provenance": rec.provenance_dict()})
+    lg.append(good_prov, paired_receipt=rec)
+    assert len(lg.load(MemoryKind.EXPERIMENTATION)) == 1
+
+    # Item 11a: --prereg-file I/O refuses symlink, symlink dir, .., .env*, and NUL byte.
+    sym_file = tmp_path / "prereg_link.json"
+    sym_file.symlink_to(PREREG_PATH)
+    with pytest.raises(ManifestRejectionError, match="symlink"):
+        load_prereg_config(sym_file)
+    sym_dir = tmp_path / "dir_link"
+    sym_dir.symlink_to(PREREG_PATH.parent, target_is_directory=True)
+    with pytest.raises(ManifestRejectionError, match="symlink"):
+        load_prereg_config(sym_dir / PREREG_PATH.name)
+    with pytest.raises(ManifestRejectionError, match="traversal"):
+        load_prereg_config(PREREG_PATH.parent / ".." / "configs" / PREREG_PATH.name)
+    env_file = tmp_path / ".env.prereg.json"
+    env_file.write_bytes(PREREG_PATH.read_bytes())
+    with pytest.raises(ManifestRejectionError, match=r"\.env"):
+        load_prereg_config(env_file)
+    env_dir = tmp_path / ".env-dir"
+    env_dir.mkdir()
+    (env_dir / "prereg.json").write_bytes(PREREG_PATH.read_bytes())
+    with pytest.raises(ManifestRejectionError, match=r"\.env"):
+        load_prereg_config(env_dir / "prereg.json")
+    with pytest.raises(ManifestRejectionError, match="NUL"):
+        load_prereg_config(Path(f"{PREREG_PATH}\x00"))
+
+    # Item 11b: Path separators, '..', and NUL rejected in manifest study/run/cell IDs.
+    prereg_sha = hashlib.sha256(PREREG_PATH.read_bytes()).hexdigest()
+    for bad_field, bad_id in (
+        ("study_id", "/abs/path/study"),
+        ("compounding_run_id", r"run\escape"),
+        ("study_id", "study..escape"),
+        ("study_id", "study\x00nul"),
+    ):
+        id_dir = tmp_path / f"id_{abs(hash((bad_field, bad_id)))}"
+        fp, _, _, _ = _build_prereg_pair(id_dir, prereg_sha=prereg_sha)
+        fd = json.loads(fp.read_text("utf-8"))
+        fd[bad_field] = bad_id
+        fp.write_text(json.dumps(fd), encoding="utf-8")
+        fsha = hashlib.sha256(fp.read_bytes()).hexdigest()
+        assert (
+            verify_main(
+                [
+                    "--manifest",
+                    str(fp),
+                    "--expected-sha256",
+                    fsha,
+                    "--output",
+                    str(id_dir / "out.json"),
+                ]
+            )
+            == 2
+        )
+
+    # Item 11c: _check_pyproject_overlaps fails closed on malformed dependency types.
+    for bad_toml in (
+        "[project]\ndependencies = [123]\n",
+        "[project.optional-dependencies]\nextra = [456]\n",
+        "[dependency-groups]\ndev = [789]\n",
+    ):
+        pp = tmp_path / f"bad_pyproject_{abs(hash(bad_toml))}.toml"
+        pp.write_text(bad_toml, encoding="utf-8")
+        with pytest.raises(TypeError):
+            manifest_mod._check_pyproject_overlaps(pp, {"wandb"})

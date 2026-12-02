@@ -88,10 +88,8 @@ class _ConvergenceCollector(Collector):
 def main() -> None:
     """Serve convergence telemetry over Prometheus HTTP exporter."""
     root = Path(os.environ.get("CONVERGENCE_REPO_ROOT", Path(__file__).resolve().parents[2]))
-    host, port = (
-        os.environ.get("CONVERGENCE_METRICS_HOST", "127.0.0.1"),
-        int(os.environ.get("CONVERGENCE_METRICS_PORT", "9464")),
-    )
+    host = os.environ.get("CONVERGENCE_METRICS_HOST", "127.0.0.1")
+    port = int(os.environ.get("CONVERGENCE_METRICS_PORT", "9464"))
     reg = CollectorRegistry()
     reg.register(_ConvergenceCollector(root))
     start_http_server(port=port, addr=host, registry=reg)

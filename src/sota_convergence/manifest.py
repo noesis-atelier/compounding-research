@@ -61,9 +61,11 @@ def load_sealed_prereg_sha256(repo_root: Path | None = None) -> str | None:
         return None
     actual = _sha256_file(prereg)
     try:
-        s = json.loads(mp.read_text("utf-8")).get("inputs_sha256", {}).get("trading_prereg_v1")
+        doc = json.loads(mp.read_text("utf-8"))
     except (OSError, ValueError):
         return None
+    inp = doc.get("inputs_sha256") if isinstance(doc, dict) else None
+    s = inp.get("trading_prereg_v1") if isinstance(inp, dict) else None
     ok = isinstance(s, str) and bool(_HEX64_RE.fullmatch(s))
     return actual if ok and hmac.compare_digest(actual, s) else None
 
@@ -95,17 +97,25 @@ def _parse_compose_services(compose_path: Path) -> dict[str, Any]:
 
 def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[str]:
     cfg = tomllib.loads(pyproject_path.read_text("utf-8"))
-    p = cfg.get("project", {})
-    groups = [
-        p.get("dependencies", []),
-        *p.get("optional-dependencies", {}).values(),
-        *cfg.get("dependency-groups", {}).values(),
-    ]
+    p, dgs = cfg.get("project", {}), cfg.get("dependency-groups", {})
+    if not isinstance(p, dict) or not isinstance(dgs, dict):
+        raise TypeError("pyproject.toml [project]/[dependency-groups] must be tables")
+    deps, opt = p.get("dependencies", []), p.get("optional-dependencies", {})
+    if not isinstance(deps, list) or not isinstance(opt, dict):
+        raise TypeError("pyproject.toml dependencies/optional-dependencies malformed")
+    if any(not isinstance(g, list) for g in opt.values()):
+        raise TypeError("pyproject.toml optional-dependencies groups must be lists")
+    specs: list[Any] = [*deps, *(x for g in opt.values() for x in g)]
+    if any(not isinstance(s, str) for s in specs):
+        raise TypeError("pyproject.toml direct/optional dependencies must be strings")
+    for grp in dgs.values():
+        if not isinstance(grp, list) or any(not isinstance(x, str | dict) for x in grp):
+            raise TypeError("pyproject.toml dependency-groups entries must be str or dict")
+        specs.extend(x for x in grp if isinstance(x, str))
     direct = {
         re.split(r"[<>=!~;\[\s@]", s.strip(), maxsplit=1)[0].lower().replace("_", "-")
-        for g in groups
-        for s in g
-        if isinstance(s, str) and s.strip()
+        for s in specs
+        if s.strip()
     }
     bad = sorted(direct & {r.lower().replace("_", "-") for r in rejected})
     return [f"Direct pyproject.toml dependencies overlap rejected_overlaps: {bad}"] if bad else []
@@ -160,10 +170,8 @@ def verify_convergence_manifest(repo_root: Path) -> list[str]:
     if json.loads((repo_root / "SOTA_CONVERGENCE_MANIFEST.json").read_text("utf-8")) != exp:
         v.append("SOTA_CONVERGENCE_MANIFEST.json drifted from current repository state.")
     b = exp.get("budget", {})
-    mp, mm, ma = (
-        int(b.get(k, n))
-        for k, n in (("max_prod_loc", 1200), ("max_module_loc", 350), ("max_adrs", 12))
-    )
+    mp, mm = int(b.get("max_prod_loc", 1200)), int(b.get("max_module_loc", 350))
+    ma = int(b.get("max_adrs", 12))
     if exp["src_loc"]["total"] > mp:
         v.append(f"src/sota_convergence total LOC {exp['src_loc']['total']} > {mp}")
     v.extend(f"Module {m} LOC {n} > {mm}" for m, n in exp["src_loc"]["modules"].items() if n > mm)

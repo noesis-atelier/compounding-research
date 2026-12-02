@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -22,20 +23,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT_CF = tuple(p.casefold() for p in _REPO_ROOT.parts)
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _DARWIN_ROOT_NAMES = frozenset(("tmp", "var", "etc"))
-_PROTECTED_FILENAMES_CF = frozenset(
-    (
-        "sota_convergence_manifest.json",
-        "upstream_skills_lock.json",
-        "upstream-map.toml",
-        "upstream.md",
-        "pyproject.toml",
-        "uv.lock",
-        "agents.md",
-        "claude.md",
-        "gemini.md",
-        "trading_prereg.v1.json",
-    )
-)
+_PF1 = ("sota_convergence_manifest.json", "upstream_skills_lock.json", "upstream-map.toml")
+_PF2 = ("upstream.md", "pyproject.toml", "uv.lock", "agents.md", "claude.md", "gemini.md")
+_PROTECTED_FILENAMES_CF = frozenset((*_PF1, *_PF2, "trading_prereg.v1.json"))
 _PROTECTED_REPO_DIRS = frozenset(
     ("src", "scripts", "docs", "rules", "tests", "artifacts", "templates", "docker", ".git")
 ) | {"configs"}
@@ -72,26 +62,45 @@ def check_no_symlink_ancestors(path: Path) -> None:
             raise tm.ManifestRejectionError(f"Refusing symlink ancestor {ancestor} in path: {path}")
 
 
+def _raise_open_err(path: Path, exc: OSError) -> None:
+    msg = "Refusing symlink path" if exc.errno == errno.ELOOP else "Refused opening"
+    raise tm.ManifestRejectionError(f"{msg} {path}: {exc}") from exc
+
+
 def read_regular_file_bytes(path: Path, *, max_bytes: int = tm.MAX_MANIFEST_BYTES) -> bytes:
+    if "\x00" in str(path) or ".." in path.parts:
+        raise tm.ManifestRejectionError(f"Refusing unsafe path traversal or NUL byte: {path}")
+    abs_path = path.absolute()
+    parts = abs_path.parts
+    bad_p = len(parts) < 2 or not abs_path.name or "\x00" in str(abs_path) or ".." in parts
+    if bad_p or any(p.casefold().startswith(".env") for p in parts):
+        raise tm.ManifestRejectionError(f"Refusing unsafe or .env* path: {path}")
     check_no_symlink_ancestors(path)
+    fflags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    cur_fd = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY)
     try:
-        lst = os.lstat(path)
-    except OSError as exc:
-        raise tm.ManifestRejectionError(f"Cannot access file {path}: {exc}") from exc
-    if stat.S_ISLNK(lst.st_mode):
-        raise tm.ManifestRejectionError(f"Refusing symlink path: {path}")
-    if not stat.S_ISREG(lst.st_mode):
-        raise tm.ManifestRejectionError(f"Path must be a regular file: {path}")
-    if lst.st_size > max_bytes:
-        raise tm.ManifestRejectionError(f"File size {lst.st_size} exceeds max size {max_bytes}.")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as exc:
-        raise tm.ManifestRejectionError(f"Refused opening {path}: {exc}") from exc
+        for idx, part in enumerate(parts[1:-1]):
+            try:
+                if idx == 0 and is_darwin_root_private_link(Path(parts[0]) / part):
+                    pfd = _open_dir_component(cur_fd, "private", create=False)
+                    os.close(cur_fd)
+                    cur_fd = pfd
+                nxt = _open_dir_component(cur_fd, part, create=False)
+            except OSError as exc:
+                _raise_open_err(path, exc)
+            os.close(cur_fd)
+            cur_fd = nxt
+        try:
+            fd = os.open(parts[-1], fflags, dir_fd=cur_fd)
+        except OSError as exc:
+            _raise_open_err(path, exc)
+    finally:
+        os.close(cur_fd)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+        os.close(fd)
+        raise tm.ManifestRejectionError(f"Path must be regular file of size <= {max_bytes}: {path}")
     with os.fdopen(fd, "rb") as fh:
-        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-            raise tm.ManifestRejectionError(f"Opened descriptor is not a regular file: {path}")
         raw = fh.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise tm.ManifestRejectionError(f"File exceeded max size {max_bytes} bytes during read.")
@@ -189,8 +198,7 @@ def _check_not_input_path(
     res_cf = tuple(p.casefold() for p in (target_path.parent.resolve() / target_path.name).parts)
     par_st = os.fstat(parent_fd) if parent_fd is not None else None
     for inp in forbidden_inputs:
-        inp_cf = tuple(p.casefold() for p in inp.resolve().parts)
-        if res_cf == inp_cf:
+        if res_cf == tuple(p.casefold() for p in inp.resolve().parts):
             raise tm.ManifestRejectionError(f"Refusing to overwrite input path: {target_path}")
         if par_st is not None and inp.name.casefold() == target_path.name.casefold():
             try:
@@ -198,9 +206,7 @@ def _check_not_input_path(
             except FileNotFoundError:
                 continue
             except OSError as exc:
-                raise tm.ManifestRejectionError(
-                    f"Cannot stat input parent {inp.parent}: {exc}"
-                ) from exc
+                raise tm.ManifestRejectionError(f"Cannot stat {inp.parent}: {exc}") from exc
             if (ist.st_dev, ist.st_ino) == (par_st.st_dev, par_st.st_ino):
                 raise tm.ManifestRejectionError(f"Refusing input directory target: {target_path}")
 
