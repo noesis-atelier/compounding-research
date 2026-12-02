@@ -94,8 +94,9 @@ VerdictStatus = Literal["PASS", "FAIL", "DISCARD_INSUFFICIENT_EVIDENCE"]
 
 class ScoreVerdict(StrictModel):
     status: VerdictStatus
-    observed: float | None
-    effective_threshold: float | None
+    # Preserve exact integer nanoseconds when a receipt encodes them as JSON integers.
+    observed: float | int | None
+    effective_threshold: float | int | None
     threshold_source: str
     notes: str
 

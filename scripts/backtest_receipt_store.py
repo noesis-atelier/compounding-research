@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import ValidationError
 from scripts import backtest_manifest_io as io
 from scripts import backtest_manifest_types as tm
-from scripts.backtest_manifest_eval import valid_pass_measurement
+from scripts.backtest_manifest_eval import valid_holdout_expectancy, valid_pass_measurement
 from scripts.backtest_manifest_schema import PairedVerdict
 
 from sota_convergence.contracts import ConvergenceTrack
@@ -80,6 +80,7 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
     ids = {c.cell_id for c in v.cells}
     if v.manifest_sha256 == v.holdout_manifest_sha256 or len(ids) != len(v.cells):
         raise _Refusal("invalid_pair")
+    latest_fit, earliest_holdout_max = 0, float("inf")
     for c in v.cells:
         h = c.holdout
         fit_pass = _gates_pass(c.gates, c.direction)
@@ -95,6 +96,9 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         has_hold = h.holdout_gates is not None
         hold_pass = h.holdout_gates is not None and _gates_pass(h.holdout_gates, direction)
         pit = "pit_causal_wall_2026_10_15"
+        fit_bound = c.gates[pit].subchecks["prewall_bounds"]
+        if fit_bound.status == "PASS" and fit_bound.observed is not None:
+            latest_fit = max(latest_fit, fit_bound.observed)
         pit_ok = (
             c.gates[pit].status == "PASS"
             and h.holdout_gates is not None
@@ -110,6 +114,24 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
             or (has_hold and not hold_pass and v.holdout_overall_admitted)
         ):
             raise _Refusal("invalid_holdout")
+        if h.holdout_gates is not None:
+            hold_trials = h.holdout_gates["dsr_pbo_mintrl_true_trial_n"].subchecks[
+                "n_trials_cumulative"
+            ]
+            if (
+                trials.status == hold_trials.status == "PASS"
+                and trials.observed != hold_trials.observed
+            ):
+                raise _Refusal("inconsistent_trial_counts")
+            if h.disjoint_prewall:
+                # S3 supplies maxima for both windows. It checks minima in the source manifests.
+                hold_max = h.holdout_gates[pit].subchecks["prewall_bounds"].observed
+                if hold_max is None:
+                    raise _Refusal("invalid_holdout")
+                earliest_holdout_max = min(earliest_holdout_max, hold_max)
+            net = h.holdout_gates["hftbacktest_1x_2x_cost_parity"].subchecks["net_expectancy_2x"]
+            if h.status == "PASS" and not valid_holdout_expectancy(h, net):
+                raise _Refusal("inconsistent_holdout_expectancy")
         stress = c.stress_regimes
         if c.cell_admitted and (
             not fit_pass
@@ -130,6 +152,8 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         cell_pass = passed and h.paired_verified
         if c.paired_admission_passed != cell_pass or c.export_eligible or c.fit_keep_verified:
             raise _Refusal("invalid_cell_admission")
+    if earliest_holdout_max <= latest_fit:
+        raise _Refusal("overlapping_windows")
     admitted = sum(c.paired_admission_passed for c in v.cells)
     fit_admitted = all(c.cell_admitted for c in v.cells)
     pair_ok = all(c.holdout.paired_verified for c in v.cells)

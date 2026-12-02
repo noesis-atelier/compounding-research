@@ -48,7 +48,12 @@ def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
     if check == "drawdown_fuse":
         return 0 <= x <= limit <= tm.IMMUTABLE_MAX_DRAWDOWN_ABS_PCT and limit > 0
     if check == "prewall_bounds":
-        return x.is_integer() and limit.is_integer() and 0 < x <= limit <= float(tm.PREWALL_WALL_NS)
+        wall = tm.PREWALL_WALL_NS
+        # S3 emits floats, which round the inclusive wall to the next nanosecond.
+        return 0 < x <= limit and all(
+            t.is_integer() and t <= (wall if isinstance(t, int) else float(wall))
+            for t in (x, limit)
+        )
     if check in ("cpcv_structure", "n_trials_cumulative"):
         return x.is_integer() and x == limit and x > 0
     if check in ("oos_paths", "samples"):
@@ -57,15 +62,25 @@ def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
     if check in ("min_trl", "embargo"):
         # S3 compares each tier separately, then reports min(observed) and max(required).
         return x.is_integer() and x > 0 and limit > 0 and (check == "min_trl" or limit.is_integer())
-    if check in (
-        "cost_tier_parity",
-        "short_borrow",
-        "sr_trials_std",
-        "newey_west_hac",
-        "early_entry",
-    ):
+    if check == "newey_west_hac":
+        return 0 < limit <= x
+    if check in ("cost_tier_parity", "short_borrow", "sr_trials_std", "early_entry"):
         return 0 <= limit <= x
     return False
+
+
+def valid_holdout_expectancy(holdout: tm.ScoreVerdict, net: tm.ScoreVerdict) -> bool:
+    """The 2x mean must cover S3's reported min(mean, CPCV mean) and both admission floors."""
+    mean, floor = holdout.observed, holdout.effective_threshold
+    minimum, net_floor = net.observed, net.effective_threshold
+    return (
+        mean is not None
+        and minimum is not None
+        and mean >= minimum
+        and floor is not None
+        and net_floor is not None
+        and mean > floor >= net_floor
+    )
 
 
 def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:

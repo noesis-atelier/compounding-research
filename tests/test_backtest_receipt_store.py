@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+import math
 import os
 import socket
 from pathlib import Path
 
 import pytest
 from notebooks.convergence_workbench import app
+from scripts.backtest_manifest_types import PREWALL_WALL_NS
 from scripts.verify_backtest_manifest import main as verify
 from tests.test_manifest_verifier import _valid_holdout_manifest, _valid_long_manifest
 
@@ -21,7 +23,15 @@ def receipts(tmp_path, monkeypatch):
     return directory
 
 
-def emit_pair(directory, *, fail_fit=False, holdout_fault=None, asymmetric=False):
+def emit_pair(
+    directory,
+    *,
+    fail_fit=False,
+    holdout_fault=None,
+    asymmetric=False,
+    config=None,
+    holdout_means=None,
+):
     fit = _valid_long_manifest(include_holdout=False)
     if asymmetric:
         for tier, n in (("1x", 10), ("2x", 30)):
@@ -35,6 +45,9 @@ def emit_pair(directory, *, fail_fit=False, holdout_fault=None, asymmetric=False
     fit_sha = hashlib.sha256(fit_path.read_bytes()).hexdigest()
     hold_path = directory.parent / "holdout.json"
     hold = _valid_holdout_manifest(fit_sha)
+    if holdout_means is not None:
+        tier = hold["cells"][0]["2x"]
+        tier["mean_bps"], tier["cpcv_oos_mean_bps"] = holdout_means
     if holdout_fault == "pbo":
         hold["cells"][0]["2x"]["pbo"] = 0.99
     elif holdout_fault == "insufficient":
@@ -48,7 +61,7 @@ def emit_pair(directory, *, fail_fit=False, holdout_fault=None, asymmetric=False
     hold_path.write_text(json.dumps(hold))
     hold_sha = hashlib.sha256(hold_path.read_bytes()).hexdigest()
     cfg = directory.parent / "config.json"
-    cfg.write_text(json.dumps({"expected_reconciled_trials": 176}))
+    cfg.write_text(json.dumps({"expected_reconciled_trials": 176, **(config or {})}))
     receipt = directory / "pair.json"
     assert verify(
         [
@@ -175,6 +188,112 @@ def test_pass_gate_matches_governing_measurement(receipts):
 
 
 @pytest.mark.parametrize(
+    "ordering", ["equal", "earlier", "cross_cell", "after_wall", "one_ns_after_wall"]
+)
+def test_disjoint_holdout_requires_later_prewall_maximum(receipts, ordering):
+    emit_pair(receipts)
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    cell = verdict["cells"][0]
+    pit = "pit_causal_wall_2026_10_15"
+    fit_max = cell["gates"][pit]["subchecks"]["prewall_bounds"]["observed"]
+    hold_gate = cell["holdout"]["holdout_gates"][pit]
+    maximum = {
+        "equal": fit_max,
+        "earlier": math.nextafter(fit_max, -math.inf),
+        "cross_cell": math.nextafter(fit_max, math.inf),
+        "after_wall": math.nextafter(hold_gate["effective_threshold"], math.inf),
+        "one_ns_after_wall": PREWALL_WALL_NS + 1,
+    }[ordering]
+    hold_gate["subchecks"]["prewall_bounds"]["observed"] = hold_gate["observed"] = maximum
+    if ordering == "cross_cell":
+        other_fit = verdict["cells"][1]["gates"][pit]
+        other_fit["subchecks"]["prewall_bounds"]["observed"] = other_fit["observed"] = maximum
+    file.write_text(json.dumps(verdict))
+    reason = (
+        "invalid_pass_measurement" if ordering.endswith("after_wall") else "overlapping_windows"
+    )
+    assert load(receipts) == refused("pair.json", reason)
+
+
+def test_paired_reconciled_trial_counts_agree(receipts):
+    emit_pair(receipts)
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    for cell in verdict["cells"]:
+        dsr = cell["holdout"]["holdout_gates"]["dsr_pbo_mintrl_true_trial_n"]
+        dsr["subchecks"]["n_trials_cumulative"].update(observed=177, effective_threshold=177)
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "inconsistent_trial_counts")
+
+
+def test_disjoint_claim_covers_registered_fit_cell_missing_from_holdout(receipts):
+    emit_pair(receipts, holdout_fault="missing")
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    matched, fit_only = verdict["cells"]
+    pit = "pit_causal_wall_2026_10_15"
+    hold = matched["holdout"]
+    assert hold["disjoint_prewall"] and fit_only["holdout"]["holdout_gates"] is None
+    fit_gate = fit_only["gates"][pit]
+    fit_gate["observed"] = fit_gate["subchecks"]["prewall_bounds"]["observed"] = hold[
+        "holdout_gates"
+    ][pit]["observed"]
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "overlapping_windows")
+
+
+@pytest.mark.parametrize(
+    ("mean", "net_threshold", "hold_threshold", "accept"),
+    [
+        (1.0, 0.0, 0.0, False),
+        (16.76, 0.0, 0.0, True),
+        (18.26, 3.0, 2.0, False),
+        (18.26, 2.0, 3.0, True),
+    ],
+)
+def test_holdout_mean_reconciles_with_net_expectancy(
+    receipts, mean, net_threshold, hold_threshold, accept
+):
+    expected = emit_pair(
+        receipts,
+        config={
+            "min_mean_bps_2x": net_threshold,
+            "holdout_min_mean_bps_2x": hold_threshold,
+        },
+    )
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    hold = verdict["cells"][0]["holdout"]
+    hold["observed"] = mean
+    net = hold["holdout_gates"]["hftbacktest_1x_2x_cost_parity"]["subchecks"]["net_expectancy_2x"]
+    assert net["observed"] == 16.76
+    file.write_text(json.dumps(verdict))
+    if accept:
+        assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+    else:
+        assert load(receipts) == refused("pair.json", "inconsistent_holdout_expectancy")
+
+
+def test_holdout_uses_this_studys_measured_minimum(receipts):
+    expected = emit_pair(receipts, holdout_means=(1.0, 0.75))
+    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+
+
+@pytest.mark.parametrize("leg", ["fit", "holdout"])
+def test_passing_hac_requires_positive_hurdle(receipts, leg):
+    emit_pair(receipts)
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    cell = verdict["cells"][0]
+    gates = cell["gates"] if leg == "fit" else cell["holdout"]["holdout_gates"]
+    hac = gates["hansen_spa_and_newey_west_hac"]["subchecks"]["newey_west_hac"]
+    hac.update(observed=0, effective_threshold=0)
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "invalid_pass_measurement")
+
+
+@pytest.mark.parametrize(
     ("claim", "reason"),
     [
         ("paired_admission_passed", "invalid_pair_admission"),
@@ -197,10 +316,15 @@ def test_port_guard_precedes_directory_access(receipts, monkeypatch):
         assert load(root) == refused(root.name or "[redacted]", "mac_broker_ports_guard_failed")
 
 
-def test_invalid_roots_are_redacted(receipts, monkeypatch):
-    monkeypatch.setattr(os, "getcwd", lambda: str(receipts / ".env-private"))
-    for path in (Path("relative"), Path("."), receipts / "embedded\x00nul" / "leaf"):
+def test_current_directory_and_nul_are_redacted(receipts, monkeypatch):
+    monkeypatch.chdir(receipts)
+    for path in (Path("."), receipts / "embedded\x00nul" / "leaf"):
         assert load(path) == refused("[redacted]", "unsafe_directory")
+
+
+def test_environment_ancestor_is_redacted(receipts, monkeypatch):
+    monkeypatch.setattr(os, "getcwd", lambda: str(receipts / ".env-private"))
+    assert load(Path("relative")) == refused("[redacted]", "unsafe_directory")
 
 
 def test_empty(receipts):

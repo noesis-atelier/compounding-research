@@ -340,4 +340,4 @@ max_loc = 300
 how = "integrate"
 upstream = "pydantic"
 feature = "Read-only schema validation and aggregate projection of offline paired S3 verdicts"
-max_loc = 250
+max_loc = 280
