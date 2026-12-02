@@ -84,6 +84,7 @@ def _cell_pair_errors(
     hv: dict[str, Any] | None,
     hs: int | None,
     he: int | None,
+    latest_fit_ns: int,
     base_errs: list[str],
 ) -> list[str]:
     errs = list(base_errs)
@@ -120,7 +121,6 @@ def _cell_pair_errors(
     if hc.min_input_ts_ns is None or hc.min_label_start_ns is None:
         errs.append("holdout_cell_missing_start_timestamps")
     else:
-        fit_max_ns = max(fc.max_input_ts_ns, fc.max_label_end_ns)
         order_ok = (
             hs is not None
             and he is not None
@@ -130,7 +130,7 @@ def _cell_pair_errors(
             and (fc.min_label_start_ns is None or fc.min_label_start_ns <= fc.max_label_end_ns)
         )
         hold_min_ns = min(hc.min_input_ts_ns, hc.min_label_start_ns)
-        if not order_ok or hold_min_ns <= fit_max_ns:
+        if not order_ok or hold_min_ns <= latest_fit_ns:
             errs.append("holdout_cell_timestamps_not_disjoint")
     if None in (
         fc.source_end_date,
@@ -163,6 +163,7 @@ def _evaluate_paired_verdict(
         )
     m_errs = _manifest_pair_errors(fm, fit_sha, hm, hold_v, cfg)
     f_cells = {c.cell_id: c for c in fm.cells}
+    latest_fit_ns = max(max(c.max_input_ts_ns, c.max_label_end_ns) for c in fm.cells)
     h_cells = {c.cell_id: c for c in hm.cells}
     hv_cells = {c["cell_id"]: c for c in hold_v["cells"]}
     hs, he = hm.split_config.holdout_start_ns, hm.split_config.holdout_end_ns
@@ -171,7 +172,8 @@ def _evaluate_paired_verdict(
     for fv in fit_v["cells"]:
         cid = fv["cell_id"]
         hv = hv_cells.get(cid)
-        c_errs = _cell_pair_errors(f_cells[cid], h_cells.get(cid), hv, hs, he, m_errs)
+        hc = h_cells.get(cid)
+        c_errs = _cell_pair_errors(f_cells[cid], hc, hv, hs, he, latest_fit_ns, m_errs)
         fit_pit_ok = fv["gates"]["pit_causal_wall_2026_10_15"]["status"] == tm.PASS.value
         hold_pit_ok = (
             hv is not None and hv["gates"]["pit_causal_wall_2026_10_15"]["status"] == tm.PASS.value
@@ -198,6 +200,11 @@ def _evaluate_paired_verdict(
             "disjoint_prewall": dp_ok,
             "paired_verified": cell_pair_ok,
             "holdout_manifest_sha256": hold_sha,
+            "observed_min_ts_ns": (
+                min(hc.min_input_ts_ns, hc.min_label_start_ns)
+                if hc and hc.min_input_ts_ns is not None and hc.min_label_start_ns is not None
+                else None
+            ),
             "pair_errors": c_errs,
             "holdout_gates": hv["gates"] if hv is not None else None,
         }

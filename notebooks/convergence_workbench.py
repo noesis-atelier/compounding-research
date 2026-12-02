@@ -124,16 +124,43 @@ def _(load_and_validate_orca, mo, pl, re, repo_root, yaml):
 
 
 @app.cell
-def _(mo):
-    mo.vstack(
-        [
-            mo.md("## Backtest Receipts"),
-            mo.md(
+def _(Path, mo, repo_root):
+    import os
+    import sys
+
+    # Direct notebook scripts and the Marimo host both use this checkout's verifier.
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from scripts.backtest_receipt_store import load_verified_receipts
+
+    _dir = Path(os.getenv("COMPOUNDING_RECEIPTS_DIR") or repo_root / "artifacts/backtest_receipts")
+    _store = load_verified_receipts(_dir)
+    _view = [
+        mo.md("## Verified Backtest Receipts (ADR-0011)"),
+        mo.callout(
+            "This view checks the schema and internal consistency of paired S3 verdicts from a "
+            "trusted local writer. S3 records the source digests. This view does not re-hash the "
+            "manifests or independently confirm the cell roster. ADR-0011 defers signatures."
+        ),
+    ]
+    if _store["rows"]:
+        _view.append(mo.ui.table(_store["rows"]))
+    elif not _store["rejected"]:
+        _view.append(
+            mo.callout(
                 "This workbench has verified no trading backtest result. "
-                "A verified receipts view will be added once the manifest verifier lands."
-            ),
-        ]
-    )
+                "No paired ADR-0011 receipts from the manifest verifier are present."
+            )
+        )
+    if _store["rejected"]:
+        _warnings = [f"{r['receipt_file']} — {r['reason']}" for r in _store["rejected"]]
+        _view.append(
+            mo.callout(
+                mo.vstack([mo.md("**Rejected receipts**"), mo.plain_text("\n".join(_warnings))]),
+                kind="warn",
+            )
+        )
+    mo.vstack(_view)
     return
 
 

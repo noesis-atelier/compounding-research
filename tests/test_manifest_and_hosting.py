@@ -1215,7 +1215,9 @@ def _run_isolated_workbench(wb_repo: Path, name: str) -> tuple[list[str], dict[s
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    outputs, defs_ns = mod.app.run()
+    with pytest.MonkeyPatch.context() as portal_env:
+        portal_env.setenv("MAC_BROKER_PORTS", "0")
+        outputs, defs_ns = mod.app.run()
     return [getattr(out, "text", str(out)) for out in outputs if out is not None], dict(defs_ns)
 
 
@@ -2204,6 +2206,8 @@ def _setup_mock_host_repo(
         "for var in MLFLOW_DISABLE_TELEMETRY DAGSTER_DISABLE_TELEMETRY; do\n"
         '  printf \'%s=%s\\n\' "$var" "${!var-<unset>}"\n'
         'done >"$rec.env"\n'
+        'if [ "$(basename "$0")" = marimo ]; then printf "%s" "${MAC_BROKER_PORTS-unset}" '
+        '>"$rec.broker-ports"; fi\n'
         'if [ -f "${DAGSTER_HOME:-}/dagster.yaml" ]; then\n'
         '  cp "$DAGSTER_HOME/dagster.yaml" "$rec.dagster.yaml"\n'
         "fi\n"
@@ -2308,6 +2312,7 @@ def test_mac_host_script_stages_zensical_portal_and_guards_oscillation(tmp_path:
     host_repo, state_dir, pid_log, count_file, env = _setup_mock_host_repo(
         tmp_path, ["200", "404", "200", "200", "200", "200"]
     )
+    env.pop("MAC_BROKER_PORTS")
     host_script = str(host_repo / "scripts" / "convergence_host.sh")
     try:
         start_proc = subprocess.run(
@@ -2323,6 +2328,7 @@ def test_mac_host_script_stages_zensical_portal_and_guards_oscillation(tmp_path:
         assert int(count_file.read_text(encoding="utf-8").strip()) == 6
         assert (state_dir / "zensical-portal" / "zensical.toml").is_file()
         assert (state_dir / "zensical-portal" / "docs" / "index.md").is_file()
+        assert (tmp_path / "portal_env" / "marimo.broker-ports").read_text() == "0"
     finally:
         stop_proc = subprocess.run(
             [bash_bin, host_script, "--state-dir", str(state_dir), "stop"],

@@ -277,3 +277,23 @@ class BacktestManifest(StrictModel):
         if self.window == "HOLDOUT" and self.parent_manifest_sha256 is None:
             raise ValueError("HOLDOUT manifest requires parent_manifest_sha256")
         return self
+
+
+class PairedVerdict(tm.AdvisoryFlags):
+    schema_version: Literal["compounding.backtest-verdict.v1"]
+    manifest_sha256: tm.Hex64
+    holdout_manifest_sha256: tm.Hex64
+    prereg_sha256: tm.Hex64
+    compounding_run_id: tm.NonEmpty
+    study_id: tm.NonEmpty
+    git_commit: tm.Hex40
+    n_trials_cumulative: tm.PosInt
+    window: Literal["FIT+HOLDOUT"]
+    advisory_only: bool
+    paired_holdout_verified: bool
+    fit_overall_admitted: bool
+    holdout_overall_admitted: bool
+    overall_admitted: bool
+    ineligibility_reasons: list[str]
+    export_block_reasons: list[str]
+    cells: list[tm.PairedCell] = Field(min_length=1, max_length=tm.MAX_CELLS)

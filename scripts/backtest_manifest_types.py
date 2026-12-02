@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field
 
@@ -13,6 +13,7 @@ from sota_convergence.contracts import GateStatus
 
 PREWALL_CUTOFF_DATE = "2026-10-15"
 PREWALL_WALL_NS = 1_792_108_799_999_999_999
+HOLDOUT_MIN_MEAN_BPS_2X = 0.0
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 VERDICT_SCHEMA_VERSION = "compounding.backtest-verdict.v1"
 IMMUTABLE_MAX_STOP_FRAC = 0.02
@@ -88,6 +89,70 @@ class StrictModel(BaseModel):
     )
 
 
+# Paired verdict wire types for the aggregate blocks emitted by sc() and agg().
+VerdictStatus = Literal["PASS", "FAIL", "DISCARD_INSUFFICIENT_EVIDENCE"]
+
+
+class ScoreVerdict(StrictModel):
+    status: VerdictStatus
+    # Preserve exact integer nanoseconds when a receipt encodes them as JSON integers.
+    observed: float | int | None
+    effective_threshold: float | int | None
+    threshold_source: str
+    notes: str
+
+
+class GateResult(ScoreVerdict):
+    gate_id: str
+    subchecks: dict[str, ScoreVerdict] = Field(min_length=1)
+
+
+class PairedHoldout(ScoreVerdict):
+    observed_min_ts_ns: TimestampNs | None
+    disjoint_prewall: bool
+    paired_verified: bool
+    holdout_manifest_sha256: Hex64
+    pair_errors: list[str]
+    holdout_gates: dict[str, GateResult] | None
+
+
+class StressVerdict(StrictModel):
+    status: VerdictStatus | Literal["UNAVAILABLE_NO_FIT_VINTAGE"]
+    judged: bool
+    notes: str
+
+
+class RatchetScores(StrictModel):
+    baseline_score: float
+    candidate_score: float
+    metric: Literal["early_entry_control.early_oos_mean_bps_2x_vs_control_mean_bps_2x"]
+    comparator: Literal[">"]
+
+
+class AdvisoryFlags(StrictModel):
+    fit_keep_verified: bool
+    export_eligible: bool
+    paired_admission_passed: bool
+
+
+class PairedCell(AdvisoryFlags):
+    cell_id: NonEmpty
+    definition_id: NonEmpty
+    definition_source_sha256: Hex64
+    definition_params_sha256: Hex64
+    kind: Literal["IGNITION", "REVERSAL"]
+    direction: Literal["LONG", "SHORT", "COMBINED"]
+    trigger_timeframe: NonEmpty
+    gates: dict[str, GateResult]
+    unknown_producer_gates: dict[str, bool]
+    early_entry: ScoreVerdict
+    vol_gating_ablation: ScoreVerdict
+    stress_regimes: StressVerdict
+    holdout: PairedHoldout
+    ratchet_scores: RatchetScores | None
+    cell_admitted: bool
+
+
 class ConsumerConfig(StrictModel):
     expected_prereg_sha256: Hex64 | None = None
     expected_study_id: NonEmpty | None = None
@@ -134,7 +199,7 @@ class ConsumerConfig(StrictModel):
     require_vol_gating_ablation: bool = True
     stress_min_mean_bps_2x: BoundedFloat = 0.0
     holdout_min_trades: PosInt = 16
-    holdout_min_mean_bps_2x: BoundedFloat = 0.0
+    holdout_min_mean_bps_2x: BoundedFloat = HOLDOUT_MIN_MEAN_BPS_2X
 
 
 def rmin(consumer: float, producer: float | None) -> tuple[float, str, bool]:

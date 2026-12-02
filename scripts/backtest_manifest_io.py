@@ -51,7 +51,7 @@ def validate_hex64(value: str, label: str = "SHA-256 digest") -> str:
     return value
 
 
-def _is_darwin_root_private_link(ancestor: Path) -> bool:
+def is_darwin_root_private_link(ancestor: Path) -> bool:
     if sys.platform != "darwin" or ancestor.parent != Path("/"):
         return False
     if ancestor.name not in _DARWIN_ROOT_NAMES:
@@ -67,7 +67,7 @@ def check_no_symlink_ancestors(path: Path) -> None:
     if abs_path.is_symlink():
         raise tm.ManifestRejectionError(f"Refusing symlink path: {path}")
     for ancestor in abs_path.parents:
-        if ancestor.is_symlink() and not _is_darwin_root_private_link(ancestor):
+        if ancestor.is_symlink() and not is_darwin_root_private_link(ancestor):
             raise tm.ManifestRejectionError(f"Refusing symlink ancestor {ancestor} in path: {path}")
 
 
@@ -237,7 +237,7 @@ def write_output_atomic(
             next_path = cur_path / part
             _check_path_parts_safe(next_path, out_path, check_leaf_name=False)
             try:
-                if idx == 0 and _is_darwin_root_private_link(next_path):
+                if idx == 0 and is_darwin_root_private_link(next_path):
                     priv_fd = _open_dir_component(cur_fd, "private", create=False)
                     os.close(cur_fd)
                     cur_fd = priv_fd
