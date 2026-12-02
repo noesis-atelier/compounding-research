@@ -25,12 +25,8 @@ _S4 = "trading_prereg_v1:configs/trading_prereg.v1.json atlas_md:docs/STARRED_AN
 _S5 = "orca_yaml:orca.yaml convergence_lanes_yaml:convergence-lanes.yaml uv_lock:uv.lock "
 _S6 = "upstream_skills_lock_json:UPSTREAM_SKILLS_LOCK.json pyproject_toml:pyproject.toml"
 _SEALED_INPUTS = tuple(tuple(x.split(":", 1)) for x in (_S1 + _S2 + _S3 + _S4 + _S5 + _S6).split())
-_GOV_EXTRA = (
-    "SOTA_CONVERGENCE_MANIFEST.json",
-    "docker/compose.convergence.yml",
-    "scripts/convergence_host.sh",
-)
-_REQ_GOV = (*_GOV_EXTRA, *(rel for _, rel in _SEALED_INPUTS))
+_GOV = ("SOTA_CONVERGENCE_MANIFEST.json", "docker/compose.convergence.yml")
+_REQ_GOV = (*_GOV, "scripts/convergence_host.sh", *(rel for _, rel in _SEALED_INPUTS))
 
 
 def count_src_lines(src_dir: Path) -> dict[str, int]:
@@ -81,18 +77,16 @@ def _sha256_tree(repo_root: Path, paths: list[Path]) -> str:
 def _parse_compose_services(compose_path: Path) -> dict[str, Any]:
     raw = yaml.safe_load(compose_path.read_text("utf-8"))
     svcs = raw.get("services", {}) if isinstance(raw, dict) else {}
-    return {
-        n: {
-            "ports": p if isinstance(p := c.get("ports"), list) else [],
-            "profiles": pr if isinstance(pr := c.get("profiles"), list) else [],
-            "network_mode": c.get("network_mode"),
-            "read_only": bool(c.get("read_only", False)),
-            "cap_drop": cd if isinstance(cd := c.get("cap_drop"), list) else [],
-            "user": c.get("user"),
-        }
-        for n, c in (sorted(svcs.items()) if isinstance(svcs, dict) else ())
-        if isinstance(c, dict)
-    }
+    out: dict[str, Any] = {}
+    for n, c in sorted(svcs.items()) if isinstance(svcs, dict) else ():
+        if isinstance(c, dict):
+            pts = p if isinstance(p := c.get("ports"), list) else []
+            prs = pr if isinstance(pr := c.get("profiles"), list) else []
+            cds = cd if isinstance(cd := c.get("cap_drop"), list) else []
+            d = {"ports": pts, "profiles": prs, "network_mode": c.get("network_mode")}
+            ro, usr = bool(c.get("read_only", False)), c.get("user")
+            out[n] = d | {"read_only": ro, "cap_drop": cds, "user": usr}
+    return out
 
 
 def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[str]:
@@ -101,10 +95,12 @@ def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[
     if not isinstance(p, dict) or not isinstance(dgs, dict):
         raise TypeError("pyproject.toml [project]/[dependency-groups] must be tables")
     deps, opt = p.get("dependencies", []), p.get("optional-dependencies", {})
-    if not isinstance(deps, list) or not isinstance(opt, dict):
+    if (
+        not isinstance(deps, list)
+        or not isinstance(opt, dict)
+        or any(not isinstance(g, list) for g in opt.values())
+    ):
         raise TypeError("pyproject.toml dependencies/optional-dependencies malformed")
-    if any(not isinstance(g, list) for g in opt.values()):
-        raise TypeError("pyproject.toml optional-dependencies groups must be lists")
     specs: list[Any] = [*deps, *(x for g in opt.values() for x in g)]
     if any(not isinstance(s, str) for s in specs):
         raise TypeError("pyproject.toml direct/optional dependencies must be strings")
@@ -152,17 +148,12 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
     adr_sha = {p.name: _sha256_file(p) for p in adrs}
     host = {"docker_compose_sha256": _sha256_file(cp), "mac_host_script_sha256": _sha256_file(hp)}
     host["docker_services"] = _parse_compose_services(cp)
-    payload: dict[str, Any] = {
-        "schema_version": "2.0.0",
-        "repo_name": "compounding-research",
-        "budget": up.get("budget", {}),
-        "src_loc": {"total": sum(sc_map.values()), "modules": sc_map},
-        "adrs": {"count": len(adrs), "files": [p.name for p in adrs], "sha256": adr_sha},
-        "planes": planes,
-        "orca_lanes": [ln["id"] for ln in lanes if isinstance(ln, dict) and "id" in ln],
-        "hosting": host,
-        "inputs_sha256": inputs,
-    }
+    sloc = {"total": sum(sc_map.values()), "modules": sc_map}
+    payload: dict[str, Any] = {"schema_version": "2.0.0", "repo_name": "compounding-research"}
+    payload |= {"budget": up.get("budget", {}), "src_loc": sloc, "planes": planes}
+    payload |= {"adrs": {"count": len(adrs), "files": [p.name for p in adrs], "sha256": adr_sha}}
+    payload |= {"hosting": host, "inputs_sha256": inputs}
+    payload["orca_lanes"] = [ln["id"] for ln in lanes if isinstance(ln, dict) and "id" in ln]
     canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload["manifest_sha256"] = hashlib.sha256(canon).hexdigest()
     return payload
@@ -214,14 +205,14 @@ def verify_convergence_manifest(repo_root: Path) -> list[str]:
         v.append("Missing evolution-sandbox service in docker/compose.convergence.yml")
     else:
         checks = (
-            (sb.get("profiles") == ["sandbox"], "evolution-sandbox requires profiles: [sandbox]"),
-            (sb.get("network_mode") == "none", "evolution-sandbox must enforce network_mode: none"),
-            (bool(sb.get("read_only")), "evolution-sandbox must enforce read_only: true"),
-            ("ALL" in sb.get("cap_drop", []), "evolution-sandbox must drop ALL Linux capabilities"),
-            (sb.get("user") == "1000:1000", "evolution-sandbox requires non-root user 1000:1000"),
-            (not sb.get("ports"), "evolution-sandbox must not publish host ports"),
+            (sb.get("profiles") == ["sandbox"], "require profiles: [sandbox]"),
+            (sb.get("network_mode") == "none", "enforce network_mode: none"),
+            (bool(sb.get("read_only")), "enforce read_only: true"),
+            ("ALL" in sb.get("cap_drop", []), "drop ALL Linux capabilities"),
+            (sb.get("user") == "1000:1000", "require non-root user 1000:1000"),
+            (not sb.get("ports"), "not publish host ports"),
         )
-        v.extend(msg for ok, msg in checks if not ok)
+        v.extend(f"evolution-sandbox must {msg}" for ok, msg in checks if not ok)
     if "MAC_BROKER_PORTS=0" not in (repo_root / "scripts/convergence_host.sh").read_text("utf-8"):
         v.append("scripts/convergence_host.sh missing MAC_BROKER_PORTS=0 guard")
     return v

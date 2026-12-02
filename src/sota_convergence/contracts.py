@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import secrets
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Any
@@ -12,7 +16,7 @@ _Str = Annotated[str, Field(min_length=1)]
 _Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Tup = Annotated[tuple[str, ...], Field(min_length=1)]
 _PROV_KEYS = ("fit_manifest_sha256", "holdout_manifest_sha256", "prereg_sha256", "admitted_cells")
-_RECEIPT_TOKEN = object()
+_RECEIPT_KEY = secrets.token_bytes(32)
 
 
 class _Frozen(BaseModel):
@@ -64,7 +68,7 @@ class GateVerdict(_Frozen):
 
 class VerifiedPairedReceipt(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_nan=False)
-    _token: object | None = PrivateAttr(default=None)
+    _sig: bytes = PrivateAttr(default=b"")
     receipt_file: _Str
     fit_manifest_sha256: _Hex64
     holdout_manifest_sha256: _Hex64
@@ -82,10 +86,36 @@ class VerifiedPairedReceipt(BaseModel):
     def provenance_dict(self) -> dict[str, str | int]:
         return {k: getattr(self, k) for k in _PROV_KEYS}
 
-    def model_copy(self, **kw: Any) -> VerifiedPairedReceipt:
-        cp = super().model_copy(**kw)
-        cp._token = None
+    def _strip(self, cp: VerifiedPairedReceipt) -> VerifiedPairedReceipt:
+        cp._sig = b""
         return cp
+
+    def model_copy(self, **kw: Any) -> VerifiedPairedReceipt:
+        return self._strip(super().model_copy(**kw))
+
+    def copy(self, **kw: Any) -> VerifiedPairedReceipt:
+        return self._strip(super().copy(**kw))  # ty: ignore[deprecated]
+
+    def __copy__(self) -> VerifiedPairedReceipt:
+        return self._strip(super().__copy__())
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> VerifiedPairedReceipt:
+        return self._strip(super().__deepcopy__(memo))
+
+
+def _sign_receipt(r: VerifiedPairedReceipt) -> bytes:
+    body = {k: [type(v := getattr(r, k)).__name__, v] for k in VerifiedPairedReceipt.model_fields}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hmac.new(_RECEIPT_KEY, raw, hashlib.sha256).digest()
+
+
+def is_verified_receipt(r: Any) -> bool:
+    if type(r) is not VerifiedPairedReceipt or not isinstance(sig := r._sig, bytes):
+        return False
+    try:
+        return len(sig) == 32 and hmac.compare_digest(sig, _sign_receipt(r))
+    except (TypeError, ValueError):
+        return False
 
 
 class RatchetOutcome(_Frozen):

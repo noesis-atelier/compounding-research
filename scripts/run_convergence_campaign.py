@@ -132,9 +132,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     p.add_argument("--baseline", type=float, required=True)
     p.add_argument("--trials", type=int, default=3)
-    for f in ("--tags", "--mlflow-uri", "--optuna-db", "--memory-dir"):
+    for f in ("--tags", "--mlflow-uri", "--optuna-db", "--memory-dir", "--gate-receipt"):
         p.add_argument(f, default="")
-    for f in ("--gate-receipt", "--receipts-dir", "--expected-study-id"):
+    for f in (
+        "--receipts-dir",
+        "--expected-study-id",
+        "--expected-fit-sha256",
+        "--expected-holdout-sha256",
+    ):
         p.add_argument(f, default="")
     p.add_argument("--expected-reconciled-trials", type=int, default=None)
     p.add_argument("--smoke", action="store_true")
@@ -212,28 +217,26 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
                 sys.path.insert(0, str(root))
             from scripts.backtest_manifest_prereg import select_verified_trading_receipt
 
+            fit_pin = (
+                args.expected_fit_sha256.strip()
+                or os.environ.get("COMPOUNDING_EXPECTED_FIT_SHA256", "").strip()
+            )
+            hold_pin = (
+                args.expected_holdout_sha256.strip()
+                or os.environ.get("COMPOUNDING_EXPECTED_HOLDOUT_SHA256", "").strip()
+            )
             kw: dict[str, Any] = {
+                "expected_fit_sha256": fit_pin or None,
                 "expected_prereg_sha256": pin,
-                "expected_study_id": args.expected_study_id.strip() or None,
-                "expected_reconciled_trials": args.expected_reconciled_trials,
-                "repo_root": root,
             }
-            prec, msg = select_verified_trading_receipt(r_path, **kw)
+            kw |= {"expected_holdout_sha256": hold_pin or None}
+            kw |= {"expected_study_id": args.expected_study_id.strip() or None}
+            kw |= {"expected_reconciled_trials": args.expected_reconciled_trials}
+            prec, msg = select_verified_trading_receipt(r_path, root, **kw)
             tnote = msg if prec is not None else f"{_TRADING_REFUSAL} ({msg})"
-    v_kw: dict[str, Any] = {
-        "repo_root": root,
-        "track": track,
-        "crowded": crowded,
-        "sandbox_failed": sb_fail,
-    }
-    verdicts = _build_verdicts(
-        **v_kw,
-        trial_n=trial_n,
-        best_score=best,
-        receipt=receipt,
-        paired_receipt=prec,
-        trading_note=tnote,
-    )
+    v_kw: dict[str, Any] = {"repo_root": root, "track": track, "crowded": crowded}
+    v_kw |= {"sandbox_failed": sb_fail, "trial_n": trial_n, "best_score": best, "receipt": receipt}
+    verdicts = _build_verdicts(**v_kw, paired_receipt=prec, trading_note=tnote)
     cid = f"{args.topic}-{run_id[:12]}"
     b_sc, c_sc = (
         (prec.baseline_score, prec.candidate_score)
@@ -241,48 +244,37 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
         else ((0.0, 0.0) if is_tr else (args.baseline, best if best is not None else args.baseline))
     )
     r_kw: dict[str, Any] = {"candidate_id": cid, "track_name": track.value, "trial_number": trial_n}
+    r_kw |= {"baseline_score": b_sc, "candidate_score": c_sc, "verdicts": verdicts}
     out_r = evaluate_ratchet(
-        **r_kw,
-        baseline_score=b_sc,
-        candidate_score=c_sc,
-        verdicts=verdicts,
-        paired_receipt=prec if is_tr else None,
-        expected_prereg_sha256=pin,
+        **r_kw, paired_receipt=prec if is_tr else None, expected_prereg_sha256=pin
     )
     keep = out_r.action == sc.RatchetAction.KEEP
     prov = prec.provenance_dict() if is_tr and prec and keep else {}
     kinds = (sc.MemoryKind.EXPERIMENTATION,) if args.no_ideation_record else tuple(sc.MemoryKind)
     for k in kinds:
-        rec = sc.MemoryRecord(
-            record_id=f"{'idea' if k == sc.MemoryKind.IDEATION else 'exp'}-{cid}",
-            kind=k,
-            track=track,
-            hypothesis_summary=args.hypothesis,
-            outcome=out_r.action,
-            fingerprint_tags=tags,
-            failed_gates=out_r.failed_gates,
-            correlation_cluster=args.cluster,
-            evidence_uri=f"mlflow://{sname}/{run_id}",
-            provenance=prov,
-        )
+        mk: dict[str, Any] = {
+            "record_id": f"{'idea' if k == sc.MemoryKind.IDEATION else 'exp'}-{cid}"
+        }
+        mk |= {
+            "kind": k,
+            "track": track,
+            "hypothesis_summary": args.hypothesis,
+            "outcome": out_r.action,
+        }
+        mk |= {
+            "fingerprint_tags": tags,
+            "failed_gates": out_r.failed_gates,
+            "correlation_cluster": args.cluster,
+        }
+        rec = sc.MemoryRecord(**mk, evidence_uri=f"mlflow://{sname}/{run_id}", provenance=prov)
         ledger.append(rec, paired_receipt=prec if is_tr else None, expected_prereg_sha256=pin)
-    res: dict[str, Any] = {
-        "topic": args.topic,
-        "track": track.value,
-        "cluster": args.cluster,
-        "mode": "smoke_probe" if args.smoke else "verified_campaign",
-        "promotion_eligible": (not args.smoke) and keep,
-        "trial_number": out_r.trial_number,
-        "baseline_score": out_r.baseline_score,
-        "candidate_score": out_r.candidate_score,
-        "action": out_r.action.value,
-        "failed_gates": list(out_r.failed_gates),
-        "reason": tnote if (is_tr and prec is None) else out_r.reason,
-        "crowded": crowded,
-        "sandbox_errors": sb_errs,
-        "mlflow_experiment": sname,
-        "optuna_study": sname,
-    }
+    res: dict[str, Any] = {"topic": args.topic, "track": track.value, "cluster": args.cluster}
+    res |= {"mode": "smoke_probe" if args.smoke else "verified_campaign"}
+    res |= {"promotion_eligible": (not args.smoke) and keep, "trial_number": out_r.trial_number}
+    res |= {"baseline_score": out_r.baseline_score, "candidate_score": out_r.candidate_score}
+    res |= {"action": out_r.action.value, "failed_gates": list(out_r.failed_gates)}
+    res |= {"reason": tnote if (is_tr and prec is None) else out_r.reason, "crowded": crowded}
+    res |= {"sandbox_errors": sb_errs, "mlflow_experiment": sname, "optuna_study": sname}
     return {**res, "provenance": prov} if prov else res
 
 

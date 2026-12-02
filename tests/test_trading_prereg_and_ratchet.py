@@ -10,6 +10,7 @@ import os
 import socket
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,6 +18,7 @@ import pytest
 import scripts.backtest_manifest_prereg as prereg_mod
 import scripts.run_convergence_campaign as campaign_mod
 from dagster import MaterializeResult, MetadataValue
+from pydantic import BaseModel
 from scripts.backtest_manifest_prereg import (
     select_promotion_receipt,
     select_verified_trading_receipt,
@@ -25,9 +27,10 @@ from scripts.backtest_manifest_types import (
     PREWALL_WALL_NS,
     ConsumerConfig,
     ManifestRejectionError,
+    is_prereg_enforced,
 )
 from scripts.backtest_receipt_store import load_verified_receipts
-from scripts.verify_backtest_manifest import load_prereg_config
+from scripts.verify_backtest_manifest import load_prereg_config, verify_paired_manifest_bytes
 from scripts.verify_backtest_manifest import main as verify_main
 from tests.test_manifest_verifier import _make_cell, _valid_holdout_manifest, _valid_long_manifest
 
@@ -43,6 +46,7 @@ from sota_convergence.contracts import (
     MemoryRecord,
     RatchetAction,
     VerifiedPairedReceipt,
+    is_verified_receipt,
 )
 from sota_convergence.manifest import load_sealed_prereg_sha256
 from sota_convergence.ratchet import DualMemoryLedger, broker_ports_clear, evaluate_ratchet
@@ -465,16 +469,41 @@ def test_s5_e2e_paired_manifest_bundle_to_ratchet_keep_and_revert_guards(
     prereg_sha = hashlib.sha256(PREREG_PATH.read_bytes()).hexdigest()
 
     rec, note = select_promotion_receipt(
-        bundle, expected_prereg_sha256=prereg_sha, expected_reconciled_trials=176
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_prereg_sha256=prereg_sha,
+        expected_reconciled_trials=176,
     )
     assert rec is not None, note
     assert isinstance(rec, VerifiedPairedReceipt)
+    assert is_verified_receipt(rec) is True
     assert rec.fit_manifest_sha256 == fit_sha
     assert rec.holdout_manifest_sha256 == hold_sha
     assert rec.prereg_sha256 == prereg_sha
     assert rec.prereg_enforced is True
     assert rec.admitted_cells == 6
     assert rec.candidate_score > rec.baseline_score
+
+    # External FIT and HOLDOUT SHA-256 pins are mandatory and must match exact bytes on disk.
+    for bad_fit, bad_hold in (
+        (None, hold_sha),
+        (fit_sha, None),
+        (None, None),
+        ("not-a-sha", hold_sha),
+        (fit_sha, "A" * 64),
+        (fit_sha, fit_sha),
+        ("0" * 64, hold_sha),
+        (fit_sha, "f" * 64),
+    ):
+        sel_pin_bad, _ = select_promotion_receipt(
+            bundle,
+            expected_fit_sha256=bad_fit,
+            expected_holdout_sha256=bad_hold,
+            expected_prereg_sha256=prereg_sha,
+            expected_reconciled_trials=176,
+        )
+        assert sel_pin_bad is None
 
     # 1. Valid live-verified paired manifest bundle + pinned prereg + ports clear -> KEEP
     kept = evaluate_ratchet(
@@ -569,21 +598,43 @@ def test_s5_e2e_paired_manifest_bundle_to_ratchet_keep_and_revert_guards(
     rc_adv, _, _, _ = _emit_prereg_verdict(tmp_path / "adv_work", advisory_dir)
     assert rc_adv == 0
     sel_adv, adv_msg = select_verified_trading_receipt(
-        advisory_dir, expected_prereg_sha256=prereg_sha, expected_reconciled_trials=176
+        advisory_dir,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_prereg_sha256=prereg_sha,
+        expected_reconciled_trials=176,
     )
     assert sel_adv is None
     assert "advisory-only" in adv_msg.lower()
 
     # 7. Missing expected_reconciled_trials fails closed (Gate 4 requires 3-way reconciliation).
-    sel_no_t, _ = select_verified_trading_receipt(bundle, expected_prereg_sha256=prereg_sha)
+    sel_no_t, _ = select_verified_trading_receipt(
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_prereg_sha256=prereg_sha,
+    )
     assert sel_no_t is None
 
-    # 8. Tampering FIT manifest inside bundle fails live S3+S4 verification -> None.
+    # 8. Tampering FIT manifest inside bundle fails both SHA pin check and live S3+S4 -> None.
     fit_d = json.loads(fit_p.read_text("utf-8"))
     fit_d["cells"][0]["2x"]["pbo"] = 0.99
     fit_p.write_text(json.dumps(fit_d), encoding="utf-8")
+    tampered_fit_sha = hashlib.sha256(fit_p.read_bytes()).hexdigest()
+    sel_bad_pin, _ = select_verified_trading_receipt(
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_prereg_sha256=prereg_sha,
+        expected_reconciled_trials=176,
+    )
+    assert sel_bad_pin is None
     sel_bad, _ = select_verified_trading_receipt(
-        bundle, expected_prereg_sha256=prereg_sha, expected_reconciled_trials=176
+        bundle,
+        expected_fit_sha256=tampered_fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_prereg_sha256=prereg_sha,
+        expected_reconciled_trials=176,
     )
     assert sel_bad is None
 
@@ -622,6 +673,10 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
             "trading,s5,prereg",
             "--receipts-dir",
             str(bundle),
+            "--expected-fit-sha256",
+            fit_sha,
+            "--expected-holdout-sha256",
+            hold_sha,
             "--expected-reconciled-trials",
             "176",
             "--mlflow-uri",
@@ -655,6 +710,87 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
     assert records[0].provenance["holdout_manifest_sha256"] == hold_sha
     assert records[0].provenance["admitted_cells"] == 6
 
+    # Campaign CLI omitting external FIT/HOLDOUT SHA-256 pins fails closed to REVERT.
+    nopin_proc = subprocess.run(
+        [
+            sys.executable,
+            str(CAMPAIGN_SCRIPT),
+            "--topic",
+            "pytest-s5-nopin",
+            "--cluster",
+            "trading-early-entry",
+            "--track",
+            "TRADING",
+            "--hypothesis",
+            "Omitting external FIT/HOLDOUT SHA-256 pins must REVERT.",
+            "--code",
+            "alpha + 1.0",
+            "--baseline",
+            "1.0",
+            "--trials",
+            "1",
+            "--receipts-dir",
+            str(bundle),
+            "--expected-reconciled-trials",
+            "176",
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            str(optuna_db),
+            "--memory-dir",
+            str(tmp_path / "nopin_mem"),
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(nopin_proc.stdout)["action"] == RatchetAction.REVERT.value
+
+    # Campaign CLI accepts external FIT/HOLDOUT SHA-256 pins via env fallback too.
+    env_pins = {
+        **env,
+        "COMPOUNDING_EXPECTED_FIT_SHA256": fit_sha,
+        "COMPOUNDING_EXPECTED_HOLDOUT_SHA256": hold_sha,
+    }
+    env_proc = subprocess.run(
+        [
+            sys.executable,
+            str(CAMPAIGN_SCRIPT),
+            "--topic",
+            "pytest-s5-envpin",
+            "--cluster",
+            "trading-early-entry",
+            "--track",
+            "TRADING",
+            "--hypothesis",
+            "Env-supplied external FIT/HOLDOUT pins admit TRADING KEEP.",
+            "--code",
+            "alpha + 1.0",
+            "--baseline",
+            "1.0",
+            "--trials",
+            "1",
+            "--receipts-dir",
+            str(bundle),
+            "--expected-reconciled-trials",
+            "176",
+            "--mlflow-uri",
+            f"sqlite:///{mlflow_db.as_posix()}",
+            "--optuna-db",
+            str(optuna_db),
+            "--memory-dir",
+            str(tmp_path / "envpin_mem"),
+        ],
+        cwd=REPO_ROOT,
+        env=env_pins,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(env_proc.stdout)["action"] == RatchetAction.KEEP.value
+
     # --smoke keeps promotion_eligible=False even with live-verified paired source bundle.
     smoke_proc = subprocess.run(
         [
@@ -679,6 +815,10 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
             "--smoke",
             "--receipts-dir",
             str(bundle),
+            "--expected-fit-sha256",
+            fit_sha,
+            "--expected-holdout-sha256",
+            hold_sha,
             "--expected-reconciled-trials",
             "176",
             "--mlflow-uri",
@@ -723,6 +863,10 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
             str(bare_p),
             "--receipts-dir",
             str(bundle),
+            "--expected-fit-sha256",
+            fit_sha,
+            "--expected-holdout-sha256",
+            hold_sha,
             "--expected-reconciled-trials",
             "176",
             "--mlflow-uri",
@@ -741,11 +885,23 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
     assert refuse_proc.returncode == 2
     assert "[REFUSED]" in refuse_proc.stderr
 
-    # Dagster trading_track_gate_asset promotes to KEEP only with live-verified source bundle.
+    # Dagster trading_track_gate_asset fails closed without external FIT/HOLDOUT SHA-256 pins.
     dag_mem = tmp_path / "dag_mem"
     monkeypatch.setenv("COMPOUNDING_RECEIPTS_DIR", str(bundle))
     monkeypatch.setenv("COMPOUNDING_RECONCILED_TRIALS", "176")
     monkeypatch.setenv("CONVERGENCE_MEMORY_DIR", str(dag_mem))
+    monkeypatch.delenv("COMPOUNDING_EXPECTED_FIT_SHA256", raising=False)
+    monkeypatch.delenv("COMPOUNDING_EXPECTED_HOLDOUT_SHA256", raising=False)
+    mat_nopin = definitions_mod.trading_track_gate_asset()
+    assert isinstance(mat_nopin, MaterializeResult) and mat_nopin.metadata is not None
+    meta_nopin = {
+        k: v.value if isinstance(v, MetadataValue) else v for k, v in mat_nopin.metadata.items()
+    }
+    assert meta_nopin["ratchet_action"] == RatchetAction.REVERT.value
+
+    # Dagster promotes to KEEP only with external FIT/HOLDOUT pins matching live bundle bytes.
+    monkeypatch.setenv("COMPOUNDING_EXPECTED_FIT_SHA256", fit_sha)
+    monkeypatch.setenv("COMPOUNDING_EXPECTED_HOLDOUT_SHA256", hold_sha)
     mat = definitions_mod.trading_track_gate_asset()
     assert isinstance(mat, MaterializeResult)
     assert mat.metadata is not None
@@ -756,6 +912,28 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
     assert meta["holdout_manifest_sha256"] == hold_sha
     assert meta["admitted_cells"] == 6
     assert len(DualMemoryLedger(dag_mem).load(MemoryKind.EXPERIMENTATION)) == 1
+
+    # Mismatched external FIT pin in Dagster forces REVERT.
+    monkeypatch.setenv("COMPOUNDING_EXPECTED_FIT_SHA256", "0" * 64)
+    mat_mismatch = definitions_mod.trading_track_gate_asset()
+    assert isinstance(mat_mismatch, MaterializeResult) and mat_mismatch.metadata is not None
+    meta_mm = {
+        k: v.value if isinstance(v, MetadataValue) else v for k, v in mat_mismatch.metadata.items()
+    }
+    assert meta_mm["ratchet_action"] == RatchetAction.REVERT.value
+    monkeypatch.setenv("COMPOUNDING_EXPECTED_FIT_SHA256", fit_sha)
+
+    # Unicode digits (e.g. "²", "٢") and overlong ints in COMPOUNDING_RECONCILED_TRIALS -> REVERT.
+    for bad_trials in ("²", "٢", "9" * 5000, "0", "-5"):
+        monkeypatch.setenv("COMPOUNDING_RECONCILED_TRIALS", bad_trials)
+        mat_t = definitions_mod.trading_track_gate_asset()
+        assert isinstance(mat_t, MaterializeResult) and mat_t.metadata is not None
+        meta_t = {
+            k: v.value if isinstance(v, MetadataValue) else v for k, v in mat_t.metadata.items()
+        }
+        assert meta_t["ratchet_action"] == RatchetAction.REVERT.value
+        assert "Invalid COMPOUNDING_RECONCILED_TRIALS" in str(meta_t["reason"])
+    monkeypatch.setenv("COMPOUNDING_RECONCILED_TRIALS", "176")
 
     # Unsetting MAC_BROKER_PORTS forces Dagster trading_track_gate_asset back to REVERT.
     monkeypatch.delenv("MAC_BROKER_PORTS", raising=False)
@@ -812,6 +990,10 @@ def test_s5_campaign_and_dagster_trading_keep_and_revert(
             "1",
             "--receipts-dir",
             str(bundle),
+            "--expected-fit-sha256",
+            fit_sha,
+            "--expected-holdout-sha256",
+            hold_sha,
             "--expected-reconciled-trials",
             "176",
             "--mlflow-uri",
@@ -848,12 +1030,19 @@ def test_r2_unforgeable_token_no_stamper_and_immutable_sealed_prereg(
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     assert not hasattr(contracts_mod, "_mint_verified_receipt")
     bundle = tmp_path / "bundle"
-    _write_source_bundle(bundle)
-    rec, note = select_verified_trading_receipt(bundle, expected_reconciled_trials=176)
+    _, fit_sha, _, hold_sha = _write_source_bundle(bundle)
+    rec, note = select_verified_trading_receipt(
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_reconciled_trials=176,
+    )
     assert rec is not None, note
+    assert is_verified_receipt(rec) is True
 
-    # Caller-constructed VerifiedPairedReceipt has no S4 token -> REVERT.
+    # Caller-constructed VerifiedPairedReceipt has no HMAC signature -> REVERT.
     forged = VerifiedPairedReceipt(**rec.model_dump())
+    assert is_verified_receipt(forged) is False
     out_forged = evaluate_ratchet(
         candidate_id="r2-forged",
         track_name=ConvergenceTrack.TRADING.value,
@@ -866,19 +1055,45 @@ def test_r2_unforgeable_token_no_stamper_and_immutable_sealed_prereg(
     assert out_forged.action == RatchetAction.REVERT
     assert "unverified_paired_receipt" in out_forged.failed_gates
 
-    # model_copy strips _RECEIPT_TOKEN -> REVERT.
-    cloned = rec.model_copy(update={"candidate_score": rec.candidate_score})
-    out_cloned = evaluate_ratchet(
-        candidate_id="r2-cloned",
-        track_name=ConvergenceTrack.TRADING.value,
-        trial_number=176,
-        baseline_score=rec.baseline_score,
-        candidate_score=rec.candidate_score,
-        verdicts=_passing_trading_verdicts(),
-        paired_receipt=cloned,
-    )
-    assert out_cloned.action == RatchetAction.REVERT
-    assert "unverified_paired_receipt" in out_cloned.failed_gates
+    # model_copy, deprecated .copy(update=...), BaseModel.copy bypass, copy/deepcopy & __setattr__
+    # MUST all fail HMAC verification -> REVERT.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        copy_score = rec.copy(update={"candidate_score": rec.candidate_score + 10.0})
+        copy_prov = rec.copy(update={"fit_manifest_sha256": "0" * 64})
+        copy_noop = rec.copy()
+        bypass_copy = BaseModel.copy(  # ty: ignore[deprecated]
+            rec, update={"candidate_score": rec.candidate_score + 10.0}
+        )
+    mut_attr = VerifiedPairedReceipt.model_validate(rec.model_dump())
+    mut_attr._sig = rec._sig  # Even with copied _sig, content-bound HMAC rejects mutated fields.
+    object.__setattr__(mut_attr, "candidate_score", rec.candidate_score + 10.0)
+    mut_prov = VerifiedPairedReceipt.model_validate(rec.model_dump())
+    mut_prov._sig = rec._sig
+    object.__setattr__(mut_prov, "fit_manifest_sha256", "0" * 64)
+    for label, cand_rec in (
+        ("model_copy", rec.model_copy(update={"candidate_score": rec.candidate_score})),
+        ("copy_score", copy_score),
+        ("copy_prov", copy_prov),
+        ("copy_noop", copy_noop),
+        ("bypass_copy", bypass_copy),
+        ("shallow_copy", copy.copy(rec)),
+        ("deep_copy", copy.deepcopy(rec)),
+        ("setattr_score", mut_attr),
+        ("setattr_prov", mut_prov),
+    ):
+        assert is_verified_receipt(cand_rec) is False, label
+        out_c = evaluate_ratchet(
+            candidate_id=f"r3-{label}",
+            track_name=ConvergenceTrack.TRADING.value,
+            trial_number=176,
+            baseline_score=cand_rec.baseline_score,
+            candidate_score=cand_rec.candidate_score,
+            verdicts=_passing_trading_verdicts(),
+            paired_receipt=cand_rec,
+        )
+        assert out_c.action == RatchetAction.REVERT, label
+        assert "unverified_paired_receipt" in out_c.failed_gates, label
 
     # Non-dict manifest / null inputs_sha256 never raises AttributeError.
     for raw_manifest in ("[]", '{"inputs_sha256": null}', '{"inputs_sha256": []}'):
@@ -904,7 +1119,11 @@ def test_r2_unforgeable_token_no_stamper_and_immutable_sealed_prereg(
     assert no_seal.action == RatchetAction.REVERT
     assert "invalid_prereg_sha256_pin" in no_seal.failed_gates
     sel_none, _ = select_verified_trading_receipt(
-        bundle, expected_prereg_sha256=rec.prereg_sha256, expected_reconciled_trials=176
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_prereg_sha256=rec.prereg_sha256,
+        expected_reconciled_trials=176,
     )
     assert sel_none is None
 
@@ -933,23 +1152,66 @@ def test_r2_immutable_config_v1_compat_bindings_ratchet_scores_and_unused_inputs
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     prereg_sha = hashlib.sha256(PREREG_PATH.read_bytes()).hexdigest()
 
-    # ConsumerConfig deeply immutable bindings/exemptions & model_copy strips _prereg_enforced.
+    # ConsumerConfig deeply immutable bindings/exemptions & content-bound HMAC on copy/model_copy.
     src_unused = {"legs.ignition.long": ("sec_acceptance",)}
     raw_cfg = ConsumerConfig(prereg_unused_inputs=src_unused)
     src_unused["*"] = ("bar_close",)
     assert raw_cfg.prereg_unused_inputs == {"legs.ignition.long": ("sec_acceptance",)}
+    assert raw_cfg.prereg_enforced is False
     loaded_cfg, _ = load_prereg_config(PREREG_PATH)
-    assert loaded_cfg._prereg_enforced is True
+    assert loaded_cfg.prereg_enforced is True
+    assert is_prereg_enforced(loaded_cfg) is True
     with pytest.raises(TypeError):
         cast(Any, loaded_cfg.expected_cell_bindings)["legs.ignition.short"] = None
     with pytest.raises(TypeError):
         cast(Any, loaded_cfg.prereg_unused_inputs)["*"] = ("bar_close",)
-    copied_cfg = loaded_cfg.model_copy(update={"pbo_max": 0.25})
-    assert copied_cfg._prereg_enforced is False
-    assert loaded_cfg._prereg_enforced is True
+    copied_cfg = loaded_cfg.model_copy(
+        update={
+            "pbo_max": 0.50,
+            "expected_cell_bindings": {},
+            "prereg_unused_inputs": {"*": ["bar_close"]},
+        }
+    )
+    assert copied_cfg.prereg_enforced is False
+    assert is_prereg_enforced(copied_cfg) is False
+    assert copied_cfg.prereg_unused_inputs == {"*": ("bar_close",)}
+    with pytest.raises(TypeError):
+        cast(Any, copied_cfg.expected_cell_bindings)["x"] = None
+    with pytest.raises(TypeError):
+        cast(Any, copied_cfg.prereg_unused_inputs)["y"] = ("z",)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        legacy_copy = loaded_cfg.copy(
+            update={
+                "pbo_max": 0.50,
+                "expected_cell_bindings": {},
+                "prereg_unused_inputs": {"*": ["bar_close"]},
+            }
+        )
+        bypass_cfg = BaseModel.copy(loaded_cfg, update={"pbo_max": 0.50})  # ty: ignore[deprecated]
+    assert legacy_copy.prereg_enforced is False
+    assert is_prereg_enforced(legacy_copy) is False
+    with pytest.raises(TypeError):
+        cast(Any, legacy_copy.expected_cell_bindings)["x"] = None
+    with pytest.raises(TypeError):
+        cast(Any, legacy_copy.prereg_unused_inputs)["y"] = ("z",)
+    assert bypass_cfg.prereg_enforced is False
+    assert is_prereg_enforced(bypass_cfg) is False
+    # Direct object.__setattr__ mutation on a copy with stolen _prereg_sig fails HMAC check.
+    mut_cfg = ConsumerConfig.model_validate(loaded_cfg.model_dump())
+    mut_cfg._prereg_sig = loaded_cfg._prereg_sig
+    assert is_prereg_enforced(mut_cfg) is True
+    object.__setattr__(mut_cfg, "pbo_max", 0.50)
+    assert is_prereg_enforced(mut_cfg) is False
+    mut_map = ConsumerConfig.model_validate(loaded_cfg.model_dump())
+    mut_map._prereg_sig = loaded_cfg._prereg_sig
+    object.__setattr__(mut_map, "expected_cell_bindings", dict(loaded_cfg.expected_cell_bindings))
+    assert is_prereg_enforced(mut_map) is False
+    assert loaded_cfg.prereg_enforced is True
 
-    # Verdict generated WITHOUT --prereg-file emits prereg_enforced=False; earlier v1 advisory
-    # receipts omitting prereg_enforced remain loadable in S4 advisory store (never promote in S5).
+    # Verdict generated WITHOUT --prereg-file emits prereg_enforced=False; genuine pre-PR v1
+    # advisory receipts omitting BOTH prereg_enforced and nested early-entry means stay loadable
+    # in S4 advisory store (never promote in S5), while mutated copy emits prereg_enforced=False.
     w_no_pr = tmp_path / "no_prereg"
     r_no_pr = tmp_path / "r_no_prereg"
     r_no_pr.mkdir()
@@ -974,17 +1236,56 @@ def test_r2_immutable_config_v1_compat_bindings_ratchet_scores_and_unused_inputs
         ]
     )
     assert rc == 0
+    # Mutated .copy(update=...) config emits prereg_enforced=False in live verifier.
+    mut_v = verify_paired_manifest_bytes(
+        fit_p.read_bytes(),
+        fit_sha256=fit_sha,
+        holdout_bytes=hold_p.read_bytes(),
+        holdout_sha256=hold_sha,
+        config=legacy_copy.model_copy(update={"expected_reconciled_trials": 176}),
+    )
+    assert mut_v["prereg_enforced"] is False
     unpinned_doc = json.loads(out_no_pr.read_text("utf-8"))
     assert unpinned_doc["prereg_enforced"] is False
     del unpinned_doc["prereg_enforced"]
+    for cell in unpinned_doc["cells"]:
+        cell["early_entry"].pop("early_oos_mean_bps_2x", None)
+        cell["early_entry"].pop("control_mean_bps_2x", None)
     legacy_dir = tmp_path / "legacy_v1"
     legacy_dir.mkdir()
     (legacy_dir / "legacy_verdict.json").write_text(json.dumps(unpinned_doc), encoding="utf-8")
     adv_res = load_verified_receipts(legacy_dir)
     assert adv_res["status"] == "OK"
     assert len(adv_res["rows"]) == 1
-    sel_legacy, _ = select_verified_trading_receipt(legacy_dir, expected_reconciled_trials=176)
+    sel_legacy, _ = select_verified_trading_receipt(
+        legacy_dir,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_reconciled_trials=176,
+    )
     assert sel_legacy is None
+
+    # Whenever prereg_enforced=True OR either nested early-entry mean field is present, S4
+    # strictly enforces exact binding (never accepts omitted/partial/null means).
+    for case_name, mut_legacy in (
+        ("enforced_missing_means", lambda d: d.__setitem__("prereg_enforced", True)),
+        (
+            "partial_mean_only",
+            lambda d: d["cells"][0]["early_entry"].__setitem__("control_mean_bps_2x", 1.0),
+        ),
+        (
+            "explicit_null_mean",
+            lambda d: d["cells"][0]["early_entry"].__setitem__("early_oos_mean_bps_2x", None),
+        ),
+    ):
+        cd = tmp_path / f"strict_{case_name}"
+        cd.mkdir()
+        dc = copy.deepcopy(unpinned_doc)
+        mut_legacy(dc)
+        (cd / "v.json").write_text(json.dumps(dc), encoding="utf-8")
+        strict_res = load_verified_receipts(cd)
+        assert strict_res["status"] == "REJECTED", case_name
+        assert strict_res["rejected"][0]["reason"] == "invalid_ratchet_scores", case_name
 
     # --config cannot forge prereg_enforced=True (rejected by extra="forbid").
     bad_flag_cfg = w_no_pr / "forge_flag.json"
@@ -1127,9 +1428,87 @@ def test_r2_bool_unmasked_reason_ipv6_eaddrnotavail_ledger_io_and_include_group(
 ) -> None:
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
     bundle = tmp_path / "bundle"
-    _write_source_bundle(bundle)
-    rec, note = select_verified_trading_receipt(bundle, expected_reconciled_trials=176)
+    _, fit_sha, _, hold_sha = _write_source_bundle(bundle)
+    rec, note = select_verified_trading_receipt(
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_reconciled_trials=176,
+    )
     assert rec is not None, note
+
+    # Deeply nested malicious JSON triggers RecursionError -> cleanly returns None (REVERT).
+    deep_dir = tmp_path / "deep_json"
+    deep_dir.mkdir()
+    deep_raw = (b"[" * 5000) + (b"]" * 5000)
+    (deep_dir / "fit_manifest.json").write_bytes(deep_raw)
+    (deep_dir / "holdout_manifest.json").write_bytes(b"{}")
+    deep_fit_sha = hashlib.sha256(deep_raw).hexdigest()
+    deep_hold_sha = hashlib.sha256(b"{}").hexdigest()
+    sel_deep, deep_msg = select_promotion_receipt(
+        deep_dir,
+        expected_fit_sha256=deep_fit_sha,
+        expected_holdout_sha256=deep_hold_sha,
+        expected_reconciled_trials=176,
+    )
+    assert sel_deep is None
+    assert "failed" in deep_msg.lower()
+    deep_camp = campaign_mod.run_campaign(
+        [
+            "--topic",
+            "r3-deep-json",
+            "--cluster",
+            "trading-early-entry",
+            "--track",
+            "TRADING",
+            "--hypothesis",
+            "Deeply nested malicious JSON cleanly returns REVERT in campaign runner.",
+            "--code",
+            "alpha + 1.0",
+            "--baseline",
+            "1.0",
+            "--trials",
+            "1",
+            "--receipts-dir",
+            str(deep_dir),
+            "--expected-fit-sha256",
+            deep_fit_sha,
+            "--expected-holdout-sha256",
+            deep_hold_sha,
+            "--expected-reconciled-trials",
+            "176",
+            "--mlflow-uri",
+            f"sqlite:///{(tmp_path / 'deep_mlflow.db').as_posix()}",
+            "--optuna-db",
+            str(tmp_path / "deep_optuna.db"),
+            "--memory-dir",
+            str(tmp_path / "deep_mem"),
+        ]
+    )
+    assert deep_camp["action"] == RatchetAction.REVERT.value
+
+    # _read_dir_file closes ffd if os.fstat raises OSError (no fd leak).
+    closed_fds: list[int] = []
+    real_close = os.close
+
+    def _spy_close(fd: int) -> None:
+        closed_fds.append(fd)
+        real_close(fd)
+
+    def _boom_fstat(_fd: int) -> Any:
+        raise OSError(errno.EIO, "fstat failed")
+
+    dir_fd = os.open(str(bundle), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        monkeypatch.setattr(prereg_mod.os, "fstat", _boom_fstat)
+        monkeypatch.setattr(prereg_mod.os, "close", _spy_close)
+        with pytest.raises(OSError, match="fstat failed"):
+            prereg_mod._read_dir_file(dir_fd, "fit_manifest.json")
+        assert len(closed_fds) == 1
+    finally:
+        monkeypatch.undo()
+        monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+        real_close(dir_fd)
 
     # bool is rejected in trial_number and numeric score checks.
     for bad_kw in (
@@ -1157,7 +1536,11 @@ def test_r2_bool_unmasked_reason_ipv6_eaddrnotavail_ledger_io_and_include_group(
 
     # expected_study_id mismatch fails closed in live S3+S4 bundle verification.
     sel_sid, _ = select_verified_trading_receipt(
-        bundle, expected_study_id="wrong-study", expected_reconciled_trials=176
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_study_id="wrong-study",
+        expected_reconciled_trials=176,
     )
     assert sel_sid is None
 
@@ -1184,6 +1567,10 @@ def test_r2_bool_unmasked_reason_ipv6_eaddrnotavail_ledger_io_and_include_group(
             "1",
             "--receipts-dir",
             str(bundle),
+            "--expected-fit-sha256",
+            fit_sha,
+            "--expected-holdout-sha256",
+            hold_sha,
             "--expected-reconciled-trials",
             "176",
             "--mlflow-uri",

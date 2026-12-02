@@ -110,7 +110,7 @@ def _evaluate_manifest_payload(
                     f"Manifest cell binding mismatch for {cell.cell_id}."
                 )
     prereg_enforced = bool(
-        cfg._prereg_enforced
+        tm.is_prereg_enforced(cfg)
         and cfg.expected_prereg_sha256
         and cfg.expected_cell_ids
         and cfg.expected_cell_bindings

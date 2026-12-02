@@ -21,14 +21,12 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT_CF = tuple(p.casefold() for p in _REPO_ROOT.parts)
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_DARWIN_ROOT_NAMES = frozenset(("tmp", "var", "etc"))
+_HEX64_RE, _DARWIN_ROOT_NAMES = re.compile(r"^[0-9a-f]{64}$"), frozenset(("tmp", "var", "etc"))
 _PF1 = ("sota_convergence_manifest.json", "upstream_skills_lock.json", "upstream-map.toml")
 _PF2 = ("upstream.md", "pyproject.toml", "uv.lock", "agents.md", "claude.md", "gemini.md")
 _PROTECTED_FILENAMES_CF = frozenset((*_PF1, *_PF2, "trading_prereg.v1.json"))
-_PROTECTED_REPO_DIRS = frozenset(
-    ("src", "scripts", "docs", "rules", "tests", "artifacts", "templates", "docker", ".git")
-) | {"configs"}
+_PDIRS = ("src", "scripts", "docs", "rules", "tests", "artifacts", "templates", "docker", ".git")
+_PROTECTED_REPO_DIRS = frozenset((*_PDIRS, "configs"))
 
 
 def require_mac_broker_ports_zero() -> None:
@@ -43,9 +41,11 @@ def validate_hex64(value: str, label: str = "SHA-256 digest") -> str:
 
 
 def is_darwin_root_private_link(ancestor: Path) -> bool:
-    if sys.platform != "darwin" or ancestor.parent != Path("/"):
-        return False
-    if ancestor.name not in _DARWIN_ROOT_NAMES:
+    if (
+        sys.platform != "darwin"
+        or ancestor.parent != Path("/")
+        or ancestor.name not in _DARWIN_ROOT_NAMES
+    ):
         return False
     try:
         return os.readlink(ancestor) == f"private/{ancestor.name}"
@@ -96,10 +96,13 @@ def read_regular_file_bytes(path: Path, *, max_bytes: int = tm.MAX_MANIFEST_BYTE
             _raise_open_err(path, exc)
     finally:
         os.close(cur_fd)
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            raise tm.ManifestRejectionError(f"Must be regular file (size <= {max_bytes}): {path}")
+    except BaseException:
         os.close(fd)
-        raise tm.ManifestRejectionError(f"Path must be regular file of size <= {max_bytes}: {path}")
+        raise
     with os.fdopen(fd, "rb") as fh:
         raw = fh.read(max_bytes + 1)
     if len(raw) > max_bytes:
@@ -135,12 +138,20 @@ def parse_strict_json_object(raw: bytes) -> dict[str, Any]:
     return parsed
 
 
+_FRK_1 = ("bars", "rows", "ohlcv", "ticks", "trades", "candles", "quotes", "filings")
+_FRK_2 = ("market_rows", "trade_rows", "bar_rows", "order_book", "l1_quotes", "l2_book")
+FORBIDDEN_ROW_KEYS = frozenset((*_FRK_1, *_FRK_2, "sec_filings", "return_series", "returns"))
+_R1 = (("o", "h", "l", "c"), ("open", "high", "low", "close"), ("symbol", "t_ns"))
+_R2 = (("symbol", "price", "size"), ("symbol", "sec_accepted_ns"), ("symbol", "bar_date"))
+RAW_ROW_SIGNATURES = tuple(frozenset(s) for s in (*_R1, *_R2))
+
+
 def reject_raw_market_rows(obj: Any, depth: int = 0) -> None:
     if depth > 32:
         raise tm.ManifestRejectionError("JSON nesting depth exceeds limit (32).")
     if isinstance(obj, dict):
         for k, v in obj.items():
-            if isinstance(k, str) and k.lower() in tm.FORBIDDEN_ROW_KEYS:
+            if isinstance(k, str) and k.lower() in FORBIDDEN_ROW_KEYS:
                 raise tm.ManifestRejectionError(
                     f"Embedded raw market/filing row key refused: {k!r}"
                 )
@@ -149,16 +160,15 @@ def reject_raw_market_rows(obj: Any, depth: int = 0) -> None:
         for item in obj:
             if isinstance(item, dict):
                 lkeys = {str(k).lower() for k in item}
-                if any(sig <= lkeys for sig in tm.RAW_ROW_SIGNATURES):
+                if any(sig <= lkeys for sig in RAW_ROW_SIGNATURES):
                     raise tm.ManifestRejectionError("Embedded raw market/filing row array refused.")
             reject_raw_market_rows(item, depth + 1)
 
 
 def _protected_dir_inodes() -> set[tuple[int, int]]:
     inodes: set[tuple[int, int]] = set()
-    targets = [_REPO_ROOT / d for d in _PROTECTED_REPO_DIRS]
-    targets.extend((_REPO_ROOT / "artifacts" / "memory", _REPO_ROOT / "artifacts" / "receipts"))
-    for p in targets:
+    extras = (_REPO_ROOT / "artifacts/memory", _REPO_ROOT / "artifacts/receipts")
+    for p in [*(_REPO_ROOT / d for d in _PROTECTED_REPO_DIRS), *extras]:
         try:
             st = os.stat(p)
         except FileNotFoundError:
@@ -183,24 +193,20 @@ def _check_path_parts_safe(path: Path, out_path: Path, *, check_leaf_name: bool)
         raise tm.ManifestRejectionError(f"Refusing protected repository path: {out_path}")
 
 
-def _check_fd_safe(
-    dir_fd: int, cur_path: Path, prot_inodes: set[tuple[int, int]], out_path: Path
-) -> None:
+def _check_fd_safe(dir_fd: int, cur: Path, prot: set[tuple[int, int]], out: Path) -> None:
     st = os.fstat(dir_fd)
-    if (st.st_dev, st.st_ino) in prot_inodes:
-        raise tm.ManifestRejectionError(f"Refusing protected directory inode: {out_path}")
-    _check_path_parts_safe(cur_path, out_path, check_leaf_name=False)
+    if (st.st_dev, st.st_ino) in prot:
+        raise tm.ManifestRejectionError(f"Refusing protected directory inode: {out}")
+    _check_path_parts_safe(cur, out, check_leaf_name=False)
 
 
-def _check_not_input_path(
-    target_path: Path, forbidden_inputs: tuple[Path, ...], parent_fd: int | None
-) -> None:
-    res_cf = tuple(p.casefold() for p in (target_path.parent.resolve() / target_path.name).parts)
-    par_st = os.fstat(parent_fd) if parent_fd is not None else None
-    for inp in forbidden_inputs:
+def _check_not_input_path(target: Path, forbidden: tuple[Path, ...], pfd: int | None) -> None:
+    res_cf = tuple(p.casefold() for p in (target.parent.resolve() / target.name).parts)
+    par_st = os.fstat(pfd) if pfd is not None else None
+    for inp in forbidden:
         if res_cf == tuple(p.casefold() for p in inp.resolve().parts):
-            raise tm.ManifestRejectionError(f"Refusing to overwrite input path: {target_path}")
-        if par_st is not None and inp.name.casefold() == target_path.name.casefold():
+            raise tm.ManifestRejectionError(f"Refusing to overwrite input path: {target}")
+        if par_st is not None and inp.name.casefold() == target.name.casefold():
             try:
                 ist = os.stat(inp.parent)
             except FileNotFoundError:
@@ -208,7 +214,7 @@ def _check_not_input_path(
             except OSError as exc:
                 raise tm.ManifestRejectionError(f"Cannot stat {inp.parent}: {exc}") from exc
             if (ist.st_dev, ist.st_ino) == (par_st.st_dev, par_st.st_ino):
-                raise tm.ManifestRejectionError(f"Refusing input directory target: {target_path}")
+                raise tm.ManifestRejectionError(f"Refusing input directory target: {target}")
 
 
 def _open_dir_component(cur_fd: int, part: str, *, create: bool) -> int:
@@ -231,13 +237,11 @@ def write_output_atomic(
     parts = abs_path.parts
     if len(parts) < 2 or parts[-1] in ("", ".", ".."):
         raise tm.ManifestRejectionError(f"Invalid output path: {out_path}")
-    _check_path_parts_safe(
-        abs_path.parent.resolve() / abs_path.name, out_path, check_leaf_name=True
-    )
-    _check_not_input_path(abs_path, forbidden_inputs, parent_fd=None)
+    resolved = abs_path.parent.resolve() / abs_path.name
+    _check_path_parts_safe(resolved, out_path, check_leaf_name=True)
+    _check_not_input_path(abs_path, forbidden_inputs, None)
     prot_inodes, leaf = _protected_dir_inodes(), parts[-1]
-    cur_fd = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY)
-    cur_path = Path(parts[0])
+    cur_fd, cur_path = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY), Path(parts[0])
     try:
         for idx, part in enumerate(parts[1:-1]):
             _check_fd_safe(cur_fd, cur_path, prot_inodes, out_path)
@@ -245,14 +249,12 @@ def write_output_atomic(
             _check_path_parts_safe(next_path, out_path, check_leaf_name=False)
             try:
                 if idx == 0 and is_darwin_root_private_link(next_path):
-                    priv_fd = _open_dir_component(cur_fd, "private", create=False)
+                    pfd = _open_dir_component(cur_fd, "private", create=False)
                     os.close(cur_fd)
-                    cur_fd = priv_fd
+                    cur_fd, cur_path = pfd, Path("/private") / part
                     nxt_fd = _open_dir_component(cur_fd, part, create=False)
-                    cur_path = Path("/private") / part
                 else:
-                    nxt_fd = _open_dir_component(cur_fd, part, create=True)
-                    cur_path = next_path
+                    nxt_fd, cur_path = _open_dir_component(cur_fd, part, create=True), next_path
             except OSError as exc:
                 raise tm.ManifestRejectionError(
                     f"Refused output ancestor {next_path}: {exc}"
@@ -261,7 +263,7 @@ def write_output_atomic(
             cur_fd = nxt_fd
             _check_fd_safe(cur_fd, cur_path, prot_inodes, out_path)
         _check_path_parts_safe(cur_path / leaf, out_path, check_leaf_name=True)
-        _check_not_input_path(cur_path / leaf, forbidden_inputs, parent_fd=cur_fd)
+        _check_not_input_path(cur_path / leaf, forbidden_inputs, cur_fd)
         fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         try:
             leaf_fd = os.open(leaf, fflags, 0o600, dir_fd=cur_fd)
@@ -284,10 +286,9 @@ def load_consumer_config(path: Path) -> tm.ConsumerConfig:
     data = parse_strict_json_object(read_regular_file_bytes(path))
     if isinstance(data.get("expected_cell_ids"), list):
         data["expected_cell_ids"] = tuple(data["expected_cell_ids"])
-    if isinstance(data.get("prereg_unused_inputs"), dict):
+    if isinstance(raw_u := data.get("prereg_unused_inputs"), dict):
         data["prereg_unused_inputs"] = {
-            k: tuple(v) if isinstance(v, list) else v
-            for k, v in data["prereg_unused_inputs"].items()
+            k: tuple(v) if isinstance(v, list) else v for k, v in raw_u.items()
         }
     try:
         return tm.ConsumerConfig.model_validate(data)

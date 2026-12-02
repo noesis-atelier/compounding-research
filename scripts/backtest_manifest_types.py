@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import re
+import secrets
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
@@ -13,20 +17,12 @@ import pydantic as pd
 
 from sota_convergence.contracts import GateStatus
 
-PREWALL_CUTOFF_DATE = "2026-10-15"
-PREWALL_WALL_NS = 1_792_108_799_999_999_999
-HOLDOUT_MIN_MEAN_BPS_2X = 0.0
-MAX_MANIFEST_BYTES = 16 * 1024 * 1024
-VERDICT_SCHEMA_VERSION = "compounding.backtest-verdict.v1"
-IMMUTABLE_MAX_STOP_FRAC = 0.02
-IMMUTABLE_MAX_DRAWDOWN_ABS_PCT = 1.50
-MAX_GROUPS = 64
-MAX_CELLS = 10_000
-MAX_TRIALS = 1_000_000_000
-MAX_NS = 9_999_999_999_999_999_999
-MAX_STAT_ABS = 1e12
-_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-
+PREWALL_CUTOFF_DATE, PREWALL_WALL_NS = "2026-10-15", 1_792_108_799_999_999_999
+HOLDOUT_MIN_MEAN_BPS_2X, MAX_MANIFEST_BYTES = 0.0, 16 * 1024 * 1024
+VERDICT_SCHEMA_VERSION, IMMUTABLE_MAX_STOP_FRAC = "compounding.backtest-verdict.v1", 0.02
+IMMUTABLE_MAX_DRAWDOWN_ABS_PCT, MAX_GROUPS, MAX_CELLS = 1.50, 64, 10_000
+MAX_TRIALS, MAX_NS, MAX_STAT_ABS = 1_000_000_000, 9_999_999_999_999_999_999, 1e12
+_DATE_RE, _PREREG_KEY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"), secrets.token_bytes(32)
 PASS, FAIL, DISCARD = GateStatus.PASS, GateStatus.FAIL, GateStatus.DISCARD_INSUFFICIENT_EVIDENCE
 
 
@@ -34,36 +30,29 @@ def ns_to_utc_date(ts_ns: int) -> date:
     return datetime.fromtimestamp(ts_ns // 1_000_000_000, tz=UTC).date()
 
 
-def _iso_date(value: str) -> str:
-    if not _DATE_RE.fullmatch(value):
+def _iso_date(v: str) -> str:
+    if not _DATE_RE.fullmatch(v):
         raise ValueError("Date must be canonical YYYY-MM-DD")
-    date.fromisoformat(value)
-    return value
+    return (date.fromisoformat(v), v)[1]
 
 
 def _non_empty(value: str) -> str:
-    if (
-        not value.strip()
-        or len(value) > 256
-        or any(bad in value for bad in ("/", "\\", "..", "\x00"))
-    ):
+    if not value.strip() or len(value) > 256 or any(b in value for b in ("/", "\\", "..", "\x00")):
         raise ValueError("Identifier must be non-empty, <= 256 chars, and free of path separators")
     return value
 
 
-def _stop_dist(value: str | float) -> str | float:
-    if isinstance(value, str):
-        if len(value) > 64:
-            raise ValueError("stop_distance string exceeds 64 chars")
+def _stop_dist(v: str | float) -> str | float:
+    if isinstance(v, str):
         try:
-            dec = Decimal(value)
-        except DecimalException as exc:
-            raise ValueError("stop_distance string must be a finite Decimal") from exc
-        if not dec.is_finite() or dec < 0 or dec > Decimal("1000000000"):
-            raise ValueError("stop_distance string must be finite and within [0, 1e9]")
-    elif value < 0 or value > 1e9:
+            d = Decimal(v) if len(v) <= 64 else None
+        except DecimalException:
+            d = None
+        if d is None or not d.is_finite() or not (0 <= d <= Decimal("1e9")):
+            raise ValueError("stop_distance string must be a finite Decimal within [0, 1e9]")
+    elif not (0 <= v <= 1e9):
         raise ValueError("stop_distance must be within [0, 1e9]")
-    return value
+    return v
 
 
 Hex64 = Annotated[str, pd.Field(pattern=r"^[0-9a-f]{64}$")]
@@ -97,13 +86,11 @@ class StrictModel(pd.BaseModel):
     )
 
 
-# Paired verdict wire types for the aggregate blocks emitted by sc() and agg().
 VerdictStatus = Literal["PASS", "FAIL", "DISCARD_INSUFFICIENT_EVIDENCE"]
 
 
 class ScoreVerdict(StrictModel):
     status: VerdictStatus
-    # Preserve exact integer nanoseconds when a receipt encodes them as JSON integers.
     observed: float | int | None
     effective_threshold: float | int | None
     threshold_source: str
@@ -167,11 +154,7 @@ class PairedCell(AdvisoryFlags):
 
 
 def _freeze_map(v: Mapping[str, Any]) -> Mapping[str, Any]:
-    return MappingProxyType(dict(v))
-
-
-def _empty_map() -> Mapping[str, Any]:
-    return MappingProxyType({})
+    return MappingProxyType({k: tuple(x) if isinstance(x, list) else x for k, x in v.items()})
 
 
 _Kind = Literal["IGNITION", "REVERSAL"]
@@ -180,27 +163,25 @@ CellBinding = tuple[NonEmpty, Hex64, Hex64, NonEmpty, _Kind, _Dir]
 _FM = (pd.AfterValidator(_freeze_map), pd.PlainSerializer(dict))
 _FrozenBindings = Annotated[Mapping[NonEmpty, CellBinding], *_FM]
 _FrozenUnused = Annotated[Mapping[str, tuple[str, ...]], *_FM]
+_TR_AL = pd.AliasChoices("expected_reconciled_trials", "expected_trials")
 
 
 class ConsumerConfig(StrictModel):
-    _prereg_enforced: bool = pd.PrivateAttr(default=False)
+    _prereg_sig: bytes = pd.PrivateAttr(default=b"")
     expected_prereg_sha256: Hex64 | None = None
     expected_study_id: NonEmpty | None = None
     expected_git_commit: Hex40 | None = None
     expected_catalog_snapshot_sha256: Hex64 | None = None
     expected_risk_kernel_sha256: Hex64 | None = None
     expected_cell_ids: tuple[NonEmpty, ...] = pd.Field(default=(), max_length=MAX_CELLS)
-    expected_cell_bindings: _FrozenBindings = pd.Field(default_factory=_empty_map)
+    expected_cell_bindings: _FrozenBindings = pd.Field(default_factory=lambda: MappingProxyType({}))
     expected_fit_start_ns: TimestampNs | None = None
     expected_fit_end_ns: TimestampNs | None = None
     expected_holdout_start_ns: TimestampNs | None = None
     expected_holdout_end_ns: TimestampNs | None = None
     expected_wall_ns: PrewallNs | None = None
-    expected_reconciled_trials: PosInt | None = pd.Field(
-        default=None,
-        validation_alias=pd.AliasChoices("expected_reconciled_trials", "expected_trials"),
-    )
-    prereg_unused_inputs: _FrozenUnused = pd.Field(default_factory=_empty_map)
+    expected_reconciled_trials: PosInt | None = pd.Field(default=None, validation_alias=_TR_AL)
+    prereg_unused_inputs: _FrozenUnused = pd.Field(default_factory=lambda: MappingProxyType({}))
     n_trials_floor: PosInt = 172
     cpcv_min_samples: Annotated[int, pd.Field(ge=16, le=MAX_TRIALS)] = 16
     cpcv_min_oos_paths: PosInt = 16
@@ -229,10 +210,48 @@ class ConsumerConfig(StrictModel):
     holdout_min_trades: PosInt = 16
     holdout_min_mean_bps_2x: BoundedFloat = HOLDOUT_MIN_MEAN_BPS_2X
 
-    def model_copy(self, **kw: Any) -> ConsumerConfig:
-        cp = super().model_copy(**kw)
-        cp._prereg_enforced = False
+    @property
+    def prereg_enforced(self) -> bool:
+        return is_prereg_enforced(self)
+
+    def _clean_copy(self, cp: ConsumerConfig) -> ConsumerConfig:
+        cp._prereg_sig = b""
+        for f in ("expected_cell_bindings", "prereg_unused_inputs"):
+            if isinstance(v := getattr(cp, f), Mapping):
+                object.__setattr__(cp, f, _freeze_map(v))
         return cp
+
+    def model_copy(self, **kw: Any) -> ConsumerConfig:
+        return self._clean_copy(super().model_copy(**kw))
+
+    def copy(self, **kw: Any) -> ConsumerConfig:
+        return self._clean_copy(super().copy(**kw))  # ty: ignore[deprecated]
+
+
+def _sign_prereg_config(cfg: ConsumerConfig) -> bytes:
+    def _c(v: Any) -> Any:
+        if isinstance(v, Mapping):
+            if any(type(k) is not str for k in v):
+                raise TypeError("Non-string mapping key")
+            return [type(v).__name__, [[k, _c(v[k])] for k in sorted(v)]]
+        if isinstance(v, tuple | list):
+            return [type(v).__name__, [_c(x) for x in v]]
+        if v is None or type(v) in (str, int, float, bool):
+            return [type(v).__name__, v]
+        raise TypeError(f"Unsupported type: {type(v)!r}")
+
+    body = {k: _c(getattr(cfg, k)) for k in ConsumerConfig.model_fields}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hmac.new(_PREREG_KEY, raw, hashlib.sha256).digest()
+
+
+def is_prereg_enforced(cfg: Any) -> bool:
+    if type(cfg) is not ConsumerConfig or type(s := cfg._prereg_sig) is not bytes:
+        return False
+    try:
+        return len(s) == 32 and hmac.compare_digest(s, _sign_prereg_config(cfg))
+    except (TypeError, ValueError):
+        return False
 
 
 def _rbound(c: float, p: float | None, gt: bool) -> tuple[float, str, bool]:
@@ -240,17 +259,15 @@ def _rbound(c: float, p: float | None, gt: bool) -> tuple[float, str, bool]:
         return float(c), "missing_producer_threshold", False
     if (c > p) if gt else (c < p):
         return float(c), "consumer", True
-    return (
-        (float(p), "producer", True) if ((p > c) if gt else (p < c)) else (float(c), "both", True)
-    )
+    return (float(p), "producer", True) if p != c else (float(c), "both", True)
 
 
-def rmin(consumer: float, producer: float | None) -> tuple[float, str, bool]:
-    return _rbound(consumer, producer, True)
+def rmin(c: float, p: float | None) -> tuple[float, str, bool]:
+    return _rbound(c, p, True)
 
 
-def rmax(consumer: float, producer: float | None) -> tuple[float, str, bool]:
-    return _rbound(consumer, producer, False)
+def rmax(c: float, p: float | None) -> tuple[float, str, bool]:
+    return _rbound(c, p, False)
 
 
 def sc(st: GateStatus, obs: float | None, thr: float | None, src: str, note: str) -> dict[str, Any]:
@@ -262,37 +279,21 @@ def chk(ok: bool, obs: float | None, thr: float | None, src: str, note: str) -> 
     return sc(PASS if ok else FAIL, obs, thr, src, note)
 
 
-def chk_req(
-    ok: bool, prod_ok: bool, obs: float | None, thr: float | None, src: str, note: str
-) -> dict[str, Any]:
-    if not ok:
-        return sc(FAIL, obs, thr, src, note)
-    nt = note if prod_ok else f"Missing producer threshold ({note})"
-    return sc(PASS if prod_ok else DISCARD, obs, thr, src, nt)
+def chk_req(ok: bool, pok: bool, obs: float | None, thr: float | None, src: str, nt: str):
+    st = FAIL if not ok else (PASS if pok else DISCARD)
+    return sc(st, obs, thr, src, nt if (not ok or pok) else f"Missing producer threshold ({nt})")
 
 
 def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str) -> dict[str, Any]:
     fails = [k for k, v in cks.items() if v["status"] == FAIL.value]
     discs = [k for k, v in cks.items() if v["status"] == DISCARD.value]
-    if fails:
-        gov, st, note = cks[fails[0]], FAIL, "; ".join(f"{k}: {cks[k]['notes']}" for k in fails)
-    elif discs:
-        gov, st, note = cks[discs[0]], DISCARD, "; ".join(f"{k}: {cks[k]['notes']}" for k in discs)
+    if fails or discs:
+        ks, st = (fails, FAIL) if fails else (discs, DISCARD)
+        gov, note = cks[ks[0]], "; ".join(f"{k}: {cks[k]['notes']}" for k in ks)
     elif pg.get(gid) is False:
         gov, st, note = cks[pri], DISCARD, f"Producer vetoed {gid}."
     else:
         gov, st, note = cks[pri], PASS, "All criteria satisfied."
     d = {"gate_id": gid, "status": st.value, "observed": gov["observed"], "notes": note}
-    e = {
-        "effective_threshold": gov["effective_threshold"],
-        "threshold_source": gov["threshold_source"],
-    }
-    return d | e | {"subchecks": cks}
-
-
-_FRK_1 = ("bars", "rows", "ohlcv", "ticks", "trades", "candles", "quotes", "filings")
-_FRK_2 = ("market_rows", "trade_rows", "bar_rows", "order_book", "l1_quotes", "l2_book")
-FORBIDDEN_ROW_KEYS = frozenset((*_FRK_1, *_FRK_2, "sec_filings", "return_series", "returns"))
-_R1 = (("o", "h", "l", "c"), ("open", "high", "low", "close"), ("symbol", "t_ns"))
-_R2 = (("symbol", "price", "size"), ("symbol", "sec_accepted_ns"), ("symbol", "bar_date"))
-RAW_ROW_SIGNATURES = tuple(frozenset(s) for s in (*_R1, *_R2))
+    e = {"effective_threshold": gov["effective_threshold"], "subchecks": cks}
+    return d | e | {"threshold_source": gov["threshold_source"]}

@@ -34,6 +34,7 @@ _CHECKS = {
     "mac_broker_ports_zero": "local_and_manifest_ports",
 }
 _BLOCK = "fit_keep_not_verified_in_s3_advisory_mode"
+_EE_KEYS = frozenset(("early_oos_mean_bps_2x", "control_mean_bps_2x"))
 _LIMIT, _MAX_FILES = 5 * 1024**2, 256
 _DEFAULT = Path(__file__).resolve().parents[1] / "artifacts/backtest_receipts"
 _Meta = tuple[bool, str, tuple[float, float] | None]
@@ -146,13 +147,14 @@ def _summarize(payload: dict[str, Any], name: str) -> _Row:
         nf_c = c.gates[cost_g].subchecks["net_expectancy_2x"].effective_threshold
         min_e = max(0.0, float(nf_c)) if nf_c is not None else 0.0
         ee_m, ee_b = ee.early_oos_mean_bps_2x, ee.control_mean_bps_2x
-        if ee.status == "PASS" and (ee_m is None or ee_b is None or ee_m <= max(min_e, ee_b)):
+        bind_ee = v.prereg_enforced or bool(_EE_KEYS & ee.model_fields_set)
+        bad_ee = bind_ee and (ee_m is None or ee_b is None or ee_m <= max(min_e, ee_b))
+        if ee.status == "PASS" and bad_ee:
             raise _Refusal("invalid_ratchet_scores")
         ok_f = c.cell_admitted and ee.status == "PASS"
         bad_sc = sc is not None and (
-            sc.candidate_score != ee_m
-            or sc.baseline_score != ee_b
-            or sc.candidate_score <= max(min_e, sc.baseline_score)
+            sc.candidate_score <= max(min_e, sc.baseline_score)
+            or (bind_ee and (sc.candidate_score != ee_m or sc.baseline_score != ee_b))
         )
         if (sc is not None) != ok_f or bad_sc:
             raise _Refusal("invalid_ratchet_scores")
@@ -198,20 +200,16 @@ def _summarize(payload: dict[str, Any], name: str) -> _Row:
         if n_ok
         else None
     )
-    return {
-        "receipt_file": name,
-        "fit_manifest_sha256": v.manifest_sha256,
-        "holdout_manifest_sha256": v.holdout_manifest_sha256,
-        "prereg_sha256": v.prereg_sha256,
-        "paired_verified": pair_ok,
-        "paired_holdout_verified": v.paired_holdout_verified,
-        "paired_admission_passed": passed,
-        "export_eligible": v.export_eligible,
-        "admitted_cells": admitted,
-        "total_cells": len(v.cells),
+    row: dict[str, Any] = {"receipt_file": name, "fit_manifest_sha256": v.manifest_sha256}
+    row |= {"holdout_manifest_sha256": v.holdout_manifest_sha256, "prereg_sha256": v.prereg_sha256}
+    row |= {"paired_verified": pair_ok, "paired_holdout_verified": v.paired_holdout_verified}
+    row |= {"paired_admission_passed": passed, "export_eligible": v.export_eligible}
+    row |= {"admitted_cells": admitted, "total_cells": len(v.cells)}
+    row |= {
         "overall_status": "ADMITTED" if passed else "REJECTED",
         "ratchet_decision": "NOT_EVALUATED",
-    }, (v.prereg_enforced, v.study_id, sp)
+    }
+    return row, (v.prereg_enforced, v.study_id, sp)
 
 
 def _label(name: str) -> str:

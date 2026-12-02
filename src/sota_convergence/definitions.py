@@ -77,16 +77,22 @@ def _load_trading_receipt(root: Path) -> tuple[sc.VerifiedPairedReceipt | None, 
         return None, _TRADING_NOTE, pin
     trials: int | None = None
     if raw_t := _env("COMPOUNDING_RECONCILED_TRIALS"):
-        if not raw_t.isdigit() or int(raw_t) < 1:
+        try:
+            trials = int(raw_t)
+        except (ValueError, OverflowError):
+            trials = 0
+        if not (raw_t.isascii() and raw_t.isdigit() and trials >= 1):
             return None, f"{_TRADING_NOTE} (Invalid COMPOUNDING_RECONCILED_TRIALS)", pin
-        trials = int(raw_t)
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
     from scripts.backtest_manifest_prereg import select_verified_trading_receipt
 
-    kw: dict[str, Any] = {"expected_prereg_sha256": pin, "expected_reconciled_trials": trials}
-    kw |= {"expected_study_id": _env("COMPOUNDING_STUDY_ID") or None, "repo_root": root}
-    rec, msg = select_verified_trading_receipt(rdir, **kw)
+    f_pin = _env("COMPOUNDING_EXPECTED_FIT_SHA256") or None
+    h_pin = _env("COMPOUNDING_EXPECTED_HOLDOUT_SHA256") or None
+    kw: dict[str, Any] = {"expected_fit_sha256": f_pin, "expected_holdout_sha256": h_pin}
+    kw |= {"expected_prereg_sha256": pin, "expected_reconciled_trials": trials}
+    sid = _env("COMPOUNDING_STUDY_ID") or None
+    rec, msg = select_verified_trading_receipt(rdir, root, **kw, expected_study_id=sid)
     return (rec, msg, pin) if rec is not None else (None, f"{_TRADING_NOTE} ({msg})", pin)
 
 
@@ -104,18 +110,14 @@ def _mat(meta: dict[str, Any]) -> MaterializeResult:
     return MaterializeResult(metadata={k: _w(v) for k, v in meta.items()})
 
 
-def _eval_track(
-    cid: str, tr: sc.ConvergenceTrack, n: int, b: float, c: float, smap: dict[str, sc.GateStatus]
-) -> sc.RatchetOutcome:
+def _eval_track(cid: str, tr: sc.ConvergenceTrack, n: int, b: float, c: float, smap: Any):
     gs = TRACK_REGISTRY[tr].mandatory_gates
     vs = tuple(_gv(g, smap.get(g, _MISS), float(smap.get(g) == _PASS), 1.0) for g in gs)
     kw: dict[str, Any] = {"candidate_id": cid, "track_name": tr.value, "trial_number": n}
     return evaluate_ratchet(**kw, baseline_score=b, candidate_score=c, verdicts=vs)
 
 
-def _exp_rec(
-    rid: str, tr: sc.ConvergenceTrack, hyp: str, out: sc.RatchetOutcome, tags: tuple[str, ...], **kw
-) -> sc.MemoryRecord:
+def _exp_rec(rid: str, tr: sc.ConvergenceTrack, hyp: str, out: Any, tags: tuple[str, ...], **kw):
     d: dict[str, Any] = {"record_id": rid, "kind": sc.MemoryKind.EXPERIMENTATION, "track": tr}
     d |= {"hypothesis_summary": hyp, "outcome": out.action, "fingerprint_tags": tags}
     return sc.MemoryRecord(**d, failed_gates=out.failed_gates, **kw)
@@ -145,27 +147,19 @@ def trading_track_gate_asset() -> MaterializeResult:
     mac_ok = broker_ports_clear() and not load_and_validate_orca(root)[1]
     rec, note, pin = _load_trading_receipt(root)
     ok_v = rec is not None and mac_ok and _env("MAC_BROKER_PORTS") == "0"
-    v_st, v_n, v_nt = (
-        (_PASS, 1.0, note) if ok_v else (_MISS, None, note if rec is None else _TRADING_NOTE)
-    )
-    vs = tuple(
-        _gv(g, _PASS if mac_ok else _FAIL, float(mac_ok), 1.0)
-        if g == _MAC_G
-        else _gv(g, v_st, v_n, v_n, v_nt)
-        for g in ct.mandatory_gates
-    )
+    v_nt = note if (ok_v or rec is None) else _TRADING_NOTE
+    v_st, v_n = (_PASS, 1.0) if ok_v else (_MISS, None)
+    m_v = _gv(_MAC_G, _PASS if mac_ok else _FAIL, float(mac_ok), 1.0)
+    vs = tuple(m_v if g == _MAC_G else _gv(g, v_st, v_n, v_n, v_nt) for g in ct.mandatory_gates)
     b_sc, c_sc = (rec.baseline_score, rec.candidate_score) if ok_v and rec else (0.0, 0.0)
     kw: dict[str, Any] = {"candidate_id": "dagster-trading-bridge", "track_name": ct.track.value}
     kw |= {"trial_number": 1, "baseline_score": b_sc, "candidate_score": c_sc, "verdicts": vs}
-    kw |= {"paired_receipt": rec if ok_v else None, "expected_prereg_sha256": pin}
-    out = evaluate_ratchet(**kw)
+    out = evaluate_ratchet(**kw, paired_receipt=rec if ok_v else None, expected_prereg_sha256=pin)
     prov = rec.provenance_dict() if out.action == sc.RatchetAction.KEEP and rec else {}
     if prov and rec and (mem := _env("CONVERGENCE_MEMORY_DIR")):
         rid, hyp = f"dagster-trading-{rec.fit_manifest_sha256[:12]}", f"Verified {rec.receipt_file}"
-        tgs = ("trading", "paired_verdict")
-        mrec = _exp_rec(
-            rid, ct.track, hyp, out, tgs, evidence_uri=rec.receipt_file, provenance=prov
-        )
+        tgs, uri = ("trading", "paired_verdict"), rec.receipt_file
+        mrec = _exp_rec(rid, ct.track, hyp, out, tgs, evidence_uri=uri, provenance=prov)
         DualMemoryLedger(Path(mem)).append(mrec, paired_receipt=rec, expected_prereg_sha256=pin)
     r: dict[str, Any] = {"reference_repo": ct.reference_repo, "pit_wall": "<= 2026-10-15"}
     r |= {"mandatory_gates": len(ct.mandatory_gates), "ratchet_action": out.action.value}
@@ -205,17 +199,16 @@ def general_research_ratchet_asset() -> MaterializeResult:
         n_trials=gepa.MaxMetricCallsStopper(2).max_metric_calls,
     )
     tr_e, en = sc.ConvergenceTrack.GENERAL_RESEARCH, "convergence_general_research"
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp, uri = Path(tmp_dir), _env("MLFLOW_TRACKING_URI") or _env("CONVERGENCE_MLFLOW_URI")
-        client = mlflow.MlflowClient(uri or f"sqlite:///{(tmp / 'mlflow.db').as_posix()}")
-        exp = client.get_experiment_by_name(en)
-        eid = exp.experiment_id if exp else client.create_experiment(en)
-        rid = "none"
+    with tempfile.TemporaryDirectory() as td:
+        tmp, uri = Path(td), _env("MLFLOW_TRACKING_URI") or _env("CONVERGENCE_MLFLOW_URI")
+        cl = mlflow.MlflowClient(uri or f"sqlite:///{(tmp / 'mlflow.db').as_posix()}")
+        exp = cl.get_experiment_by_name(en)
+        eid, rid = exp.experiment_id if exp else cl.create_experiment(en), "none"
         for tr in study.trials:
-            rid = client.create_run(eid).info.run_id
-            client.log_metric(rid, "sandbox_score", float(tr.value or 0.0))
-            client.set_terminated(rid)
-        tn = count_mlflow_runs(client, eid)
+            rid = cl.create_run(eid).info.run_id
+            cl.log_metric(rid, "sandbox_score", float(tr.value or 0.0))
+            cl.set_terminated(rid)
+        tn = count_mlflow_runs(cl, eid)
         lg = DualMemoryLedger(Path(m) if (m := _env("CONVERGENCE_MEMORY_DIR")) else tmp / "memory")
         cr = lg.has_prior_failure_fingerprint(("monty", "optuna"))
         smap = _load_receipt("CONVERGENCE_GATE_RECEIPT") | {

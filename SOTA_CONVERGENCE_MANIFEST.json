@@ -171,16 +171,16 @@
     "orca_yaml": "47f94ee554423be621ee520a2430b31b969c89b3a24bed2cc1816eddde11bfb7",
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
-    "src_sha256": "3c2c88ec78f6cb6c60e31040f9b58684e2b91002ff5c02f08546b7b4f60a6366",
+    "src_sha256": "e78d65b44c71b9021250b13dc0e82cb06727f45f62e33e563634d1c8f9350289",
     "templates_sha256": "7e187c8189d5fa5d9efe37c153a8e9cdaf40326a9a25399f4867c5bf54f95da5",
     "trading_prereg_v1": "731bf190a78786d06d449a86a27923ed2a23b3834ae7d1fb457ff8101dc78dbf",
     "upstream_map_toml": "25e70d0de81fb781cdf84670196b4b8c0d9dd77aea14c0855d5905c75c16cdbc",
-    "upstream_md": "66ad281e30fa428b1770467866c6e21144ddea75175ae6d01094ea45fe99cdf2",
+    "upstream_md": "a8ef9a079a7f4b62982b28dc848842cb2cb84d0e879165dfcfcca0d47980e7a0",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932",
-    "verifier": "4b751c65a00706c9a21eedda85ea2dc11a56b1d6d23ca64c32a5ab59bec932bc"
+    "verifier": "db6fe508894b2f96c68fb6c77d756f13e7d3e652eb154baae0e29afe2ba556db"
   },
-  "manifest_sha256": "76ad1ca6a266ee568d0a4749eae210e9e581dabe9f42550a1e60b36bddb57ca5",
+  "manifest_sha256": "5da47b6eac933efbb727b64f7f362c5c476e5999951544e64033513a1ace3841",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
@@ -367,14 +367,14 @@
   "src_loc": {
     "modules": {
       "__init__.py": 23,
-      "contracts.py": 128,
-      "definitions.py": 233,
+      "contracts.py": 158,
+      "definitions.py": 226,
       "lanes.py": 171,
-      "manifest.py": 227,
-      "ratchet.py": 198,
+      "manifest.py": 218,
+      "ratchet.py": 187,
       "telemetry.py": 100,
       "tracks.py": 117
     },
-    "total": 1197
+    "total": 1200
   }
 }

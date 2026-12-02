@@ -19,15 +19,13 @@ import sota_convergence.contracts as sc
 from sota_convergence.manifest import load_sealed_prereg_sha256
 from sota_convergence.tracks import TRACK_REGISTRY
 
-DEFAULT_MONTY_LIMITS: pydantic_monty.ResourceLimits = {
-    "max_feed_duration_secs": 2.0,
-    "max_turn_duration_secs": 2.0,
+_Limits = pydantic_monty.ResourceLimits
+DEFAULT_MONTY_LIMITS: _Limits = {"max_feed_duration_secs": 2.0, "max_turn_duration_secs": 2.0} | {
     "max_memory": 64 * 1024 * 1024,
     "max_recursion_depth": 128,
 }
 _BROKER_PORTS = (4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8)
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_TRADING = sc.ConvergenceTrack.TRADING
+_HEX64_RE, _TRADING = re.compile(r"^[0-9a-f]{64}$"), sc.ConvergenceTrack.TRADING
 _TRADING_VERIFIER_MSG = "TRADING promotion requires ADR-0011 manifest verifier."
 
 
@@ -47,12 +45,10 @@ def _probe_closed(family: socket.AddressFamily, addr: tuple[Any, ...]) -> bool:
 
 def broker_ports_clear() -> bool:
     """Fail-closed check: explicit MAC_BROKER_PORTS=='0' and zero IPv4/IPv6 broker listeners."""
-    if os.environ.get("MAC_BROKER_PORTS") != "0":
-        return False
-    return all(
-        _probe_closed(socket.AF_INET, ("127.0.0.1", port))
-        and _probe_closed(socket.AF_INET6, ("::1", port, 0, 0))
-        for port in _BROKER_PORTS
+    return os.environ.get("MAC_BROKER_PORTS") == "0" and all(
+        _probe_closed(socket.AF_INET, ("127.0.0.1", p))
+        and _probe_closed(socket.AF_INET6, ("::1", p, 0, 0))
+        for p in _BROKER_PORTS
     )
 
 
@@ -61,17 +57,14 @@ def _validate_trading_receipt(
 ) -> tuple[str, str] | None:
     if r is None:
         return ("adr0011_manifest_verifier_required", _TRADING_VERIFIER_MSG)
-    if not isinstance(r, sc.VerifiedPairedReceipt) or r._token is not sc._RECEIPT_TOKEN:
+    if not sc.is_verified_receipt(r):
         return ("unverified_paired_receipt", "TRADING requires S4-minted VerifiedPairedReceipt.")
     if os.environ.get("MAC_BROKER_PORTS") != "0" or not broker_ports_clear():
         return ("mac_broker_ports_zero:FAIL", "MAC_BROKER_PORTS=0 and clear broker ports required.")
     ok_a = r.prereg_enforced and r.paired_verified and r.paired_holdout_verified
-    ok_b = (
-        r.paired_admission_passed
-        and 0 < r.admitted_cells <= r.total_cells
-        and r.fit_manifest_sha256 != r.holdout_manifest_sha256
-    )
-    if not (ok_a and ok_b and not r.export_eligible):
+    ok_b = r.paired_admission_passed and 0 < r.admitted_cells <= r.total_cells
+    ok_c = r.fit_manifest_sha256 != r.holdout_manifest_sha256 and not r.export_eligible
+    if not (ok_a and ok_b and ok_c):
         return ("paired_receipt_not_admitted", "Paired receipt did not pass S4 admission.")
     sealed = load_sealed_prereg_sha256()
     if not isinstance(sealed, str) or not _HEX64_RE.fullmatch(sealed):
@@ -106,8 +99,8 @@ def evaluate_ratchet(
     base: dict[str, Any] = {"candidate_id": candidate_id, "track": tr, "trial_number": trial_number}
     base |= {"baseline_score": baseline_score, "candidate_score": candidate_score}
 
-    def _out(act: sc.RatchetAction, gates: tuple[str, ...], reason: str) -> sc.RatchetOutcome:
-        return sc.RatchetOutcome(**base, action=act, failed_gates=gates, reason=reason)
+    def _out(a: sc.RatchetAction, g: tuple[str, ...], r: str) -> sc.RatchetOutcome:
+        return sc.RatchetOutcome(**base, action=a, failed_gates=g, reason=r)
 
     vals = (baseline_score, candidate_score, min_improvement, escalate_hitl_above)
     if isinstance(trial_number, bool) or trial_number < 1:
@@ -120,7 +113,7 @@ def evaluate_ratchet(
         return _out(rev, ("empty_verdicts",), f"{tr.value} requires oracle verdicts.")
     missing = sorted(set(TRACK_REGISTRY[tr].mandatory_gates) - {v.gate_id for v in verdicts})
     failed = [f"missing_mandatory_gates:{g}" for g in missing] + [
-        f"{v.gate_id}:mutable_oracle" if not v.immutable_oracle else f"{v.gate_id}:{v.status.value}"
+        f"{v.gate_id}:{'mutable_oracle' if not v.immutable_oracle else v.status.value}"
         for v in verdicts
         if not v.immutable_oracle or v.status != sc.GateStatus.PASS
     ]
@@ -157,42 +150,38 @@ class DualMemoryLedger:
         if record.track == _TRADING and record.outcome != sc.RatchetAction.REVERT:
             if err := _validate_trading_receipt(paired_receipt, expected_prereg_sha256):
                 raise ValueError(f"{_TRADING_VERIFIER_MSG} ({err[0]})")
-            assert paired_receipt is not None  # noqa: S101
-            if record.provenance != paired_receipt.provenance_dict():
+            if paired_receipt is None or record.provenance != paired_receipt.provenance_dict():
                 raise ValueError(f"{_TRADING_VERIFIER_MSG} (provenance_mismatch)")
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         target = self.path_for(record.kind)
-        with target.open("a", encoding="utf-8") as handle:
-            handle.write(record.model_dump_json() + "\n")
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(record.model_dump_json() + "\n")
         return target
 
     def load(self, kind: sc.MemoryKind | None = None) -> list[sc.MemoryRecord]:
-        kinds = (kind,) if kind is not None else tuple(sc.MemoryKind)
+        ks = (kind,) if kind is not None else tuple(sc.MemoryKind)
         return [
-            sc.MemoryRecord.model_validate(json.loads(line))
-            for k in kinds
+            sc.MemoryRecord.model_validate(json.loads(ln))
+            for k in ks
             if (p := self.path_for(k)).exists()
             for raw in p.read_text("utf-8").splitlines()
-            if (line := raw.strip())
+            if (ln := raw.strip())
         ]
 
     def has_prior_failure_fingerprint(self, tags: Sequence[str]) -> bool:
         """Detect exact tag-set overlap with prior reverted experiments (anti-crowding)."""
         q = frozenset(t.strip().lower() for t in tags if t.strip())
         return bool(q) and any(
-            rec.outcome == sc.RatchetAction.REVERT
-            and q == frozenset(t.strip().lower() for t in rec.fingerprint_tags if t.strip())
-            for rec in self.load(sc.MemoryKind.EXPERIMENTATION)
+            r.outcome == sc.RatchetAction.REVERT
+            and q == frozenset(t.strip().lower() for t in r.fingerprint_tags if t.strip())
+            for r in self.load(sc.MemoryKind.EXPERIMENTATION)
         )
 
 
 def run_monty_sandbox(
-    code: str,
-    inputs: dict[str, Any] | None = None,
-    *,
-    limits: pydantic_monty.ResourceLimits | None = None,
+    code: str, inputs: dict[str, Any] | None = None, *, limits: _Limits | None = None
 ) -> Any:
     """Execute untrusted Python expressions inside pydantic-monty's isolated Rust sandbox."""
     cfg = DEFAULT_MONTY_LIMITS if limits is None else {**DEFAULT_MONTY_LIMITS, **limits}
-    with pydantic_monty.Monty() as monty, monty.checkout(limits=cfg) as session:
-        return session.feed_run(code, inputs=inputs)
+    with pydantic_monty.Monty() as m, m.checkout(limits=cfg) as s:
+        return s.feed_run(code, inputs=inputs)
