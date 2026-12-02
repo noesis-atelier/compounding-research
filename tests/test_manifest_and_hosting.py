@@ -30,7 +30,13 @@ from prometheus_client import CollectorRegistry
 from scripts.convergence_audit import run_audit, validate_compose
 
 import sota_convergence.definitions as definitions_mod
-from sota_convergence.contracts import ConvergenceTrack, MemoryKind, MemoryRecord, RatchetAction
+from sota_convergence.contracts import (
+    ConvergenceTrack,
+    GateStatus,
+    MemoryKind,
+    MemoryRecord,
+    RatchetAction,
+)
 from sota_convergence.definitions import (
     architecture_adr_gate_asset,
     convergence_manifest_asset,
@@ -45,8 +51,9 @@ from sota_convergence.manifest import (
     discover_adrs,
     verify_convergence_manifest,
 )
-from sota_convergence.ratchet import DualMemoryLedger
+from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet
 from sota_convergence.telemetry import _ConvergenceCollector, collect_convergence_metrics
+from sota_convergence.tracks import TRACK_REGISTRY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1022,30 +1029,35 @@ def test_definitions_failure_and_env_override_branches(
         assert res.metadata is not None
         return {k: v.value if isinstance(v, MetadataValue) else v for k, v in res.metadata.items()}
 
-    # 1. trading_track_gate_asset: MAC_BROKER_PORTS=1 -> REVERT
+    # 1. trading_track_gate_asset: MAC_BROKER_PORTS=1 -> REVERT with mac_broker_ports_zero:FAIL
     monkeypatch.delenv("CONVERGENCE_TRADING_RECEIPT", raising=False)
     monkeypatch.delenv("CONVERGENCE_GATE_RECEIPT", raising=False)
+    monkeypatch.delenv("CONVERGENCE_GATE_RECEIPT_PATH", raising=False)
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     monkeypatch.setenv("MAC_BROKER_PORTS", "1")
-    assert _meta(trading_track_gate_asset())["ratchet_action"] == "REVERT"
+    m_ports = _meta(trading_track_gate_asset())
+    assert m_ports["ratchet_action"] == "REVERT"
+    assert f"mac_broker_ports_zero:{GateStatus.FAIL.value}" in m_ports["failed_gates"]
 
-    # 2. trading_track_gate_asset: absent NOESIS_ROOT -> fail-closed REVERT
+    # 2. trading_track_gate_asset: MAC_BROKER_PORTS=0 without verifier -> fail-closed REVERT
+    non_local_trading = tuple(
+        g
+        for g in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
+        if g != "mac_broker_ports_zero"
+    )
     monkeypatch.setenv("MAC_BROKER_PORTS", "0")
-    monkeypatch.setenv("NOESIS_ROOT", str(tmp_path / "absent_tier0"))
-    m_absent = _meta(trading_track_gate_asset())
-    assert m_absent["tier0_bridge_present"] is False
-    assert m_absent["ratchet_action"] == "REVERT"
-    assert any("pit_causal_wall_2026_10_15:DISCARD" in g for g in m_absent["failed_gates"])
+    m_default = _meta(trading_track_gate_asset())
+    assert m_default["ratchet_action"] == "REVERT"
+    assert m_default["baseline_score"] == 0.0
+    assert m_default["candidate_score"] == 0.0
+    assert "ADR-0011" in str(m_default.get("reason", ""))
+    assert not any(g.startswith("mac_broker_ports_zero:") for g in m_default["failed_gates"])
+    for gid in non_local_trading:
+        assert (
+            f"{gid}:{GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value}" in m_default["failed_gates"]
+        )
 
-    # 3. trading_track_gate_asset: broken NOESIS_ROOT -> tier0_bridge_present=True, REVERT
-    broken_t0 = tmp_path / "broken_tier0"
-    broken_t0.mkdir()
-    monkeypatch.setenv("NOESIS_ROOT", str(broken_t0))
-    m_broken = _meta(trading_track_gate_asset())
-    assert m_broken["tier0_bridge_present"] is True
-    assert m_broken["ratchet_action"] == "REVERT"
-
-    # 3b. trading_track_gate_asset: valid NOESIS_ROOT + pre-wall Parquet receipt -> KEEP
+    # 3. trading_track_gate_asset: ADR-0011 rejects bare PASS receipts, pit_parquet, and NOESIS_ROOT
     good_t0 = tmp_path / "good_tier0"
     (good_t0 / "src" / "tier0_sota").mkdir(parents=True)
     (good_t0 / "ARCHITECTURE_MANIFEST.json").write_text("{}", encoding="utf-8")
@@ -1053,24 +1065,56 @@ def test_definitions_failure_and_env_override_branches(
         'PIT_WALL = "2026-10-15"\n', encoding="utf-8"
     )
     pre_pq = tmp_path / "pre_wall.parquet"
-    post_pq = tmp_path / "post_wall.parquet"
     pl.DataFrame({"bar_date": ["2026-10-14", "2026-10-15"]}).write_parquet(pre_pq)
-    pl.DataFrame({"bar_date": ["2026-10-15", "2026-10-16"]}).write_parquet(post_pq)
+    corrupt_pq = tmp_path / "corrupt.parquet"
+    corrupt_pq.write_text("not a parquet file", encoding="utf-8")
     t_rec = tmp_path / "trading_receipt.json"
-    t_gates = {
-        "hftbacktest_1x_2x_cost_parity": "PASS",
-        "cpcv_min_16_samples": "PASS",
-        "dsr_pbo_mintrl_true_trial_n": "PASS",
-        "hansen_spa_and_newey_west_hac": "PASS",
-        "decimal_rule612_and_drawdown_invariants": "PASS",
-    }
+    t_gates = {g: "PASS" for g in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates}
     t_rec.write_text(json.dumps({"pit_parquet": str(pre_pq), "gates": t_gates}), encoding="utf-8")
     monkeypatch.setenv("NOESIS_ROOT", str(good_t0))
     monkeypatch.setenv("CONVERGENCE_TRADING_RECEIPT", str(t_rec))
-    assert _meta(trading_track_gate_asset())["ratchet_action"] == "KEEP"
-    # Post-wall Parquet fails closed to REVERT
-    t_rec.write_text(json.dumps({"pit_parquet": str(post_pq), "gates": t_gates}), encoding="utf-8")
-    assert _meta(trading_track_gate_asset())["ratchet_action"] == "REVERT"
+    monkeypatch.setenv("CONVERGENCE_GATE_RECEIPT", str(t_rec))
+    monkeypatch.setenv("CONVERGENCE_GATE_RECEIPT_PATH", str(t_rec))
+
+    captured: dict[str, Any] = {}
+
+    def _spy_ratchet(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return evaluate_ratchet(**kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(definitions_mod, "evaluate_ratchet", _spy_ratchet)
+        m_bare_pass = _meta(trading_track_gate_asset())
+    assert m_bare_pass["ratchet_action"] == "REVERT"
+    assert m_bare_pass["baseline_score"] == 0.0
+    assert m_bare_pass["candidate_score"] == 0.0
+    assert captured["baseline_score"] == 0.0
+    assert captured["candidate_score"] == 0.0
+    assert captured["candidate_score"] <= captured["baseline_score"]
+    for v in captured["verdicts"]:
+        if v.gate_id != "mac_broker_ports_zero":
+            assert v.status == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE
+            assert v.observed is None
+            assert "ADR-0011" in v.notes
+    for gid in non_local_trading:
+        assert (
+            f"{gid}:{GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value}" in m_bare_pass["failed_gates"]
+        )
+
+    # Corrupt pit_parquet and absent NOESIS_ROOT are never opened by trading_track_gate_asset.
+    t_rec.write_text(
+        json.dumps({"pit_parquet": str(corrupt_pq), "gates": t_gates}), encoding="utf-8"
+    )
+    monkeypatch.setenv("NOESIS_ROOT", str(tmp_path / "absent_tier0"))
+    m_corrupt = _meta(trading_track_gate_asset())
+    assert m_corrupt["ratchet_action"] == "REVERT"
+    assert (
+        f"pit_causal_wall_2026_10_15:{GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value}"
+        in (m_corrupt["failed_gates"])
+    )
+    monkeypatch.delenv("CONVERGENCE_TRADING_RECEIPT", raising=False)
+    monkeypatch.delenv("CONVERGENCE_GATE_RECEIPT", raising=False)
+    monkeypatch.delenv("CONVERGENCE_GATE_RECEIPT_PATH", raising=False)
 
     # 4. architecture_adr_gate_asset: .html UI asset and missing Atlas -> REVERT
     iso_repo = _copy_audit_workspace(tmp_path / "arch_repo")
@@ -1274,17 +1318,20 @@ def test_marimo_workbench_trading_keep_ledger_row_carries_campaign_provenance(
     tmp_path: Path,
 ) -> None:
     wb_repo = _copy_audit_workspace(tmp_path / "wb_trading_keep_repo")
-    ledger = DualMemoryLedger(wb_repo / "artifacts" / "memory")
-    ledger.append(
-        MemoryRecord(
-            record_id="wb-trading-keep-1",
-            kind=MemoryKind.EXPERIMENTATION,
-            track=ConvergenceTrack.TRADING,
-            hypothesis_summary="Root runner recorded TRADING KEEP campaign action",
-            outcome=RatchetAction.KEEP,
-            fingerprint_tags=("wb", "trading"),
-            correlation_cluster="cluster-trading",
-        )
+    # Simulate a pre-S1 persisted TRADING/KEEP row on disk without calling DualMemoryLedger.append.
+    mem_dir = wb_repo / "artifacts" / "memory"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+    historical_row = MemoryRecord(
+        record_id="wb-trading-keep-1",
+        kind=MemoryKind.IDEATION,
+        track=ConvergenceTrack.TRADING,
+        hypothesis_summary="Root runner recorded TRADING KEEP campaign action",
+        outcome=RatchetAction.KEEP,
+        fingerprint_tags=("wb", "trading"),
+        correlation_cluster="cluster-trading",
+    )
+    (mem_dir / "ideation.jsonl").write_text(
+        historical_row.model_dump_json() + "\n", encoding="utf-8"
     )
 
     texts, defs_ns = _run_isolated_workbench(wb_repo, "wb_trading_keep_isolated")
@@ -1385,7 +1432,7 @@ def test_wave3_adrs_0006_to_0008_atlas_and_lane_frontier_contract() -> None:
     manifest = build_convergence_manifest(REPO_ROOT)
     assert manifest["adrs"]["count"] == 11
     assert manifest["src_loc"]["total"] <= 1200
-    assert manifest["src_loc"]["total"] == 1197
+    assert manifest["src_loc"]["total"] == sum(manifest["src_loc"]["modules"].values())
 
     expected_adrs = {
         "ADR-0009-shared-lab-runner-and-cross-org-security-gate.md": (
@@ -1741,21 +1788,25 @@ def test_wave8_recursive_src_loc_and_exact_madr4_heading_validation(tmp_path: Pa
 
     # 1. Nested src/sota_convergence/**/*.py is counted, hashed, audited, and enforces caps
     nested_root = _copy_audit_workspace(tmp_path / "nested_src")
+    base_total = sum(count_src_lines(nested_root / "src" / "sota_convergence").values())
+    added_lines = max(10, 1201 - base_total)
     sub_dir = nested_root / "src" / "sota_convergence" / "subpkg"
     sub_dir.mkdir(parents=True)
     nested_file = sub_dir / "hidden.py"
-    nested_file.write_text("\n".join(f"x_{i} = {i}" for i in range(10)) + "\n", encoding="utf-8")
+    nested_file.write_text(
+        "\n".join(f"x_{i} = {i}" for i in range(added_lines)) + "\n", encoding="utf-8"
+    )
     pycache_dir = sub_dir / "__pycache__"
     pycache_dir.mkdir()
     (pycache_dir / "ignored.py").write_text("ignored = 1\n", encoding="utf-8")
 
     counts = count_src_lines(nested_root / "src" / "sota_convergence")
-    assert counts["subpkg/hidden.py"] == 10
+    assert counts["subpkg/hidden.py"] == added_lines
     assert "subpkg/__pycache__/ignored.py" not in counts
-    assert sum(counts.values()) == 1197 + 10
+    assert sum(counts.values()) == base_total + added_lines
 
     manifest_before = build_convergence_manifest(nested_root)
-    updated_src = "\n".join(f"x_{i} = {i + 1}" for i in range(10)) + "\n"
+    updated_src = "\n".join(f"x_{i} = {i + 1}" for i in range(added_lines)) + "\n"
     nested_file.write_text(updated_src, encoding="utf-8")
     manifest_after = build_convergence_manifest(nested_root)
     assert (

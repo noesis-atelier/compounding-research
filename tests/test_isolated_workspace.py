@@ -14,12 +14,15 @@ import tempfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from scripts.isolate_workspace import compute_ports, provision_workspace
 
+from sota_convergence.contracts import ConvergenceTrack, MemoryKind, MemoryRecord, RatchetAction
 from sota_convergence.lanes import load_and_validate_orca, validate_orca_yaml_schema
+from sota_convergence.ratchet import DualMemoryLedger
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -486,3 +489,141 @@ def test_make_tree_writable_tolerates_missing_root_and_transient_files(
     monkeypatch.setattr(os, "walk", walk_with_phantom)
     _make_tree_writable(root)
     assert kept.stat().st_mode & stat.S_IWUSR
+
+
+def _run_isolated_workbench_app(dest: Path) -> dict[str, Any]:
+    driver = (
+        "import json, sys\n"
+        "from notebooks import workbench\n"
+        "outputs, defs = workbench.app.run()\n"
+        "texts = [getattr(o, 'text', str(o)) for o in outputs if o is not None]\n"
+        "mem_df = defs['mem_df']\n"
+        "print(json.dumps({\n"
+        "  'texts': texts,\n"
+        "  'height': mem_df.height,\n"
+        "  'record_ids': mem_df['record_id'].to_list(),\n"
+        "  'outcomes': mem_df['outcome'].to_list(),\n"
+        "  'sandbox_probe': defs['sandbox_probe'],\n"
+        "}))\n"
+    )
+    env = {
+        **os.environ,
+        "PYTHONPATH": f"{dest}:{REPO_ROOT / 'src'}",
+        "MAC_BROKER_PORTS": "0",
+    }
+    proc = subprocess.run(
+        [sys.executable, "-c", driver],
+        cwd=dest,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def test_isolated_workspace_workbench_honest_empty_state_and_populated_memory(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "private-research" / "empty-wb-lab"
+    try:
+        info = provision_workspace(
+            slug="empty-wb-lab",
+            offset=465,
+            title="Empty Workbench Lab",
+            focus="Verify honest empty dual-memory state in isolated workbench.",
+            initial_topic="empty-wb-probe",
+            cluster="isolated-cluster",
+            dest=dest,
+            sync_env=False,
+            init_git=False,
+            register_orca=False,
+        )
+        wb_file = dest / "notebooks" / "workbench.py"
+        wb_src = wb_file.read_text(encoding="utf-8")
+        assert "MemoryKind" not in wb_src
+        assert "'KEEP' AS outcome" not in wb_src
+
+        marimo_bin = Path(sys.executable).with_name("marimo")
+        chk = subprocess.run(
+            [str(marimo_bin), "check", "--strict", str(wb_file)],
+            cwd=dest,
+            env={
+                **os.environ,
+                "XDG_CONFIG_HOME": str(tmp_path / "xdg-cfg"),
+                "XDG_CACHE_HOME": str(tmp_path / "xdg-cache"),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert chk.returncode == 0, chk.stderr or chk.stdout
+
+        # 1. Fresh empty workspace: 0 records, no invented KEEP, no table, zero trading surface.
+        empty_res = _run_isolated_workbench_app(dest)
+        assert empty_res["height"] == 0
+        assert empty_res["sandbox_probe"] == 29
+        empty_texts = [str(t) for t in empty_res["texts"]]
+        rendered_empty = "\n".join(empty_texts)
+        assert "KEEP" not in rendered_empty
+        assert "Backtest Receipts" not in rendered_empty
+        mem_view = next(t for t in empty_texts if "Private Dual Memory" in t)
+        assert "0 dual-memory records" in mem_view
+        assert "<marimo-table" not in mem_view
+
+        # 2. Blank-only JSONL + external symlinked JSONL stay empty and never leak target payload.
+        mem_dir = dest / "artifacts" / "memory"
+        (mem_dir / "blank.jsonl").write_text("\n   \t\n", encoding="utf-8")
+        ext_target = tmp_path / "outside_secret.jsonl"
+        ext_target.write_text(
+            json.dumps(
+                {
+                    "record_id": "SYMLINK_LEAK",
+                    "kind": "IDEATION",
+                    "track": "GENERAL_RESEARCH",
+                    "outcome": "KEEP",
+                    "correlation_cluster": "leak",
+                    "hypothesis_summary": "Should never be read via symlink",
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (mem_dir / "linked.jsonl").symlink_to(ext_target)
+        blank_res = _run_isolated_workbench_app(dest)
+        assert blank_res["height"] == 0
+        blank_texts = [str(t) for t in blank_res["texts"]]
+        rendered_blank = "\n".join(blank_texts)
+        assert "KEEP" not in rendered_blank
+        assert "SYMLINK_LEAK" not in rendered_blank
+        blank_mem_view = next(t for t in blank_texts if "Private Dual Memory" in t)
+        assert "0 dual-memory records" in blank_mem_view
+        assert "<marimo-table" not in blank_mem_view
+
+        # 3. Populated dual-memory ledger renders real records in a table.
+        ledger = DualMemoryLedger(mem_dir)
+        ledger.append(
+            MemoryRecord(
+                record_id="iso-exp-1",
+                kind=MemoryKind.EXPERIMENTATION,
+                track=ConvergenceTrack.GENERAL_RESEARCH,
+                hypothesis_summary="Populated isolated workbench memory record",
+                outcome=RatchetAction.REVERT,
+                fingerprint_tags=("iso", "wb"),
+                correlation_cluster="isolated-cluster",
+            )
+        )
+        pop_res = _run_isolated_workbench_app(dest)
+        assert pop_res["height"] == 1
+        assert pop_res["record_ids"] == ["iso-exp-1"]
+        assert pop_res["outcomes"] == ["REVERT"]
+        pop_texts = [str(t) for t in pop_res["texts"]]
+        pop_mem_view = next(t for t in pop_texts if "Private Dual Memory" in t)
+        assert "<marimo-table" in pop_mem_view
+        assert "iso-exp-1" in pop_mem_view
+        assert "0 dual-memory records" not in pop_mem_view
+    finally:
+        _make_tree_writable(dest)
+        cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None
+        if cbm_rt and Path(cbm_rt).exists():
+            shutil.rmtree(cbm_rt, ignore_errors=True)

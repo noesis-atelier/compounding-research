@@ -418,6 +418,8 @@ def _assert_dagster_metadata(res: Any) -> None:
     assert trading_meta["mandatory_gates"] == len(
         TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
     )
+    assert trading_meta["ratchet_action"] == RatchetAction.REVERT.value
+    assert float(trading_meta["candidate_score"]) <= float(trading_meta["baseline_score"])
 
     mem_meta = _dagster_asset_metadata(res, "dual_memory_snapshot_asset")
     assert "ideation_records" in mem_meta
@@ -862,16 +864,16 @@ class TestTier2BoundaryAndFailClosed:
     """Boundary value analysis and isolated tmp_path fail-closed negative probes."""
 
     @pytest.mark.parametrize(
-        ("bar_date", "expected_action"),
+        ("bar_date", "expect_pre_wall"),
         [
-            ("2026-10-14", RatchetAction.KEEP),
-            ("2026-10-15", RatchetAction.KEEP),
-            ("2026-10-16", RatchetAction.REVERT),
-            ("2026-11-01", RatchetAction.REVERT),
+            ("2026-10-14", True),
+            ("2026-10-15", True),
+            ("2026-10-16", False),
+            ("2026-11-01", False),
         ],
     )
     def test_tier2_trading_pit_wall_2026_10_15_boundary(
-        self, tmp_path: Path, bar_date: str, expected_action: RatchetAction
+        self, tmp_path: Path, bar_date: str, expect_pre_wall: bool
     ) -> None:
         parquet_path = tmp_path / "pit_bars.parquet"
         pl.DataFrame({"bar_date": ["2026-10-10", bar_date], "ret": [0.01, 0.02]}).write_parquet(
@@ -884,6 +886,7 @@ class TestTier2BoundaryAndFailClosed:
         assert row is not None
         max_date = str(row[0])
         pre_wall = max_date <= "2026-10-15"
+        assert pre_wall is expect_pre_wall
 
         verdicts = tuple(
             GateVerdict(
@@ -911,7 +914,13 @@ class TestTier2BoundaryAndFailClosed:
             candidate_score=1.5,
             verdicts=verdicts,
         )
-        assert outcome.action == expected_action
+        assert outcome.action == RatchetAction.REVERT
+        if expect_pre_wall:
+            assert "pit_causal_wall_2026_10_15:FAIL" not in outcome.failed_gates
+            assert "adr0011_manifest_verifier_required" in outcome.failed_gates
+            assert "ADR-0011" in outcome.reason
+        else:
+            assert "pit_causal_wall_2026_10_15:FAIL" in outcome.failed_gates
 
     @pytest.mark.parametrize("track", list(ConvergenceTrack))
     def test_tier2_ratchet_missing_mandatory_gates_reverts(self, track: ConvergenceTrack) -> None:
@@ -2108,15 +2117,9 @@ class TestTier4RealWorldWorkflows:
         )
         assert ledger.has_prior_failure_fingerprint(("evalfail", "overreg")) is True
 
-    def test_tier4_workflow_2_trading_pit_wall_and_noesis_bridge(self, tmp_path: Path) -> None:
-        with DagsterInstance.ephemeral() as instance:
-            dag_res = materialize(_dagster_assets(), instance=instance)
-        assert dag_res.success is True
-        trading_meta = _dagster_asset_metadata(dag_res, "trading_track_gate_asset")
-        assert trading_meta["reference_repo"] == "noesis"
-        assert trading_meta["pit_wall"] == "<= 2026-10-15"
-        assert trading_meta["mandatory_gates"] == 7
-
+    def test_tier4_workflow_2_trading_pit_wall_and_noesis_bridge(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         pre_parquet = tmp_path / "pre_wall.parquet"
         post_parquet = tmp_path / "post_wall.parquet"
         pl.DataFrame({"dt": ["2026-10-14", "2026-10-15"], "pnl": [12.5, 18.0]}).write_parquet(
@@ -2125,6 +2128,37 @@ class TestTier4RealWorldWorkflows:
         pl.DataFrame({"dt": ["2026-10-15", "2026-10-16"], "pnl": [18.0, 99.0]}).write_parquet(
             post_parquet
         )
+
+        # Bare all-PASS trading receipt cannot promote trading_track_gate_asset to KEEP (ADR-0011).
+        bare_receipt = tmp_path / "bare_trading_receipt.json"
+        bare_receipt.write_text(
+            json.dumps(
+                {
+                    "pit_parquet": str(pre_parquet),
+                    "gates": {
+                        g: "PASS" for g in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("CONVERGENCE_TRADING_RECEIPT", str(bare_receipt))
+        monkeypatch.setenv("CONVERGENCE_GATE_RECEIPT_PATH", str(bare_receipt))
+        with DagsterInstance.ephemeral() as instance:
+            dag_res = materialize(_dagster_assets(), instance=instance)
+        assert dag_res.success is True
+        trading_meta = _dagster_asset_metadata(dag_res, "trading_track_gate_asset")
+        assert trading_meta["reference_repo"] == "noesis"
+        assert trading_meta["pit_wall"] == "<= 2026-10-15"
+        assert trading_meta["mandatory_gates"] == 7
+        assert trading_meta["ratchet_action"] == RatchetAction.REVERT.value
+        assert float(trading_meta["candidate_score"]) <= float(trading_meta["baseline_score"])
+        for gid in TRACK_REGISTRY[ConvergenceTrack.TRADING].mandatory_gates:
+            if gid != "mac_broker_ports_zero":
+                assert (
+                    f"{gid}:{GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value}"
+                    in trading_meta["failed_gates"]
+                )
 
         pre_row = duckdb.execute(
             "SELECT MAX(dt) FROM read_parquet(?)",
@@ -2140,15 +2174,20 @@ class TestTier4RealWorldWorkflows:
         assert pre_max <= "2026-10-15"
         assert post_max > "2026-10-15"
 
-        keep_res = evaluate_ratchet(
-            candidate_id="trading-pre-wall",
-            track_name=ConvergenceTrack.TRADING.value,
-            trial_number=1,
-            baseline_score=1.1,
-            candidate_score=1.8,
-            verdicts=_make_passing_verdicts(ConvergenceTrack.TRADING),
-        )
-        assert keep_res.action == RatchetAction.KEEP
+        # ADR-0011 S1: caller-supplied all-PASS verdicts cannot promote TRADING to KEEP/HITL.
+        for cid, hitl in (("trading-pre-wall", None), ("trading-pre-wall-hitl", 1.5)):
+            blocked_res = evaluate_ratchet(
+                candidate_id=cid,
+                track_name=ConvergenceTrack.TRADING.value,
+                trial_number=1,
+                baseline_score=1.1,
+                candidate_score=1.8,
+                verdicts=_make_passing_verdicts(ConvergenceTrack.TRADING),
+                escalate_hitl_above=hitl,
+            )
+            assert blocked_res.action == RatchetAction.REVERT
+            assert "adr0011_manifest_verifier_required" in blocked_res.failed_gates
+            assert "ADR-0011" in blocked_res.reason
 
         post_verdicts = tuple(
             GateVerdict(

@@ -53,16 +53,45 @@ def test_ratchet_keep_escalate_and_edge_guards() -> None:
     assert kept.action == RatchetAction.KEEP
     assert kept.failed_gates == ()
 
+    arch_kept = evaluate_ratchet(
+        candidate_id="cand-arch-keep",
+        track_name=ConvergenceTrack.ARCHITECTURE_ADR.value,
+        trial_number=2,
+        baseline_score=0.50,
+        candidate_score=0.72,
+        verdicts=_passing_verdicts(ConvergenceTrack.ARCHITECTURE_ADR),
+    )
+    assert arch_kept.action == RatchetAction.KEEP
+    assert arch_kept.failed_gates == ()
+
     escalated = evaluate_ratchet(
         candidate_id="cand-hitl",
-        track_name=ConvergenceTrack.TRADING.value,
+        track_name=ConvergenceTrack.GENERAL_RESEARCH.value,
         trial_number=16,
         baseline_score=0.60,
         candidate_score=0.96,
-        verdicts=_passing_verdicts(ConvergenceTrack.TRADING),
+        verdicts=_passing_verdicts(ConvergenceTrack.GENERAL_RESEARCH),
         escalate_hitl_above=0.95,
     )
     assert escalated.action == RatchetAction.ESCALATE_HITL
+
+    # ADR-0011 S1: TRADING refuses caller-supplied PASS promotion (neither KEEP nor ESCALATE_HITL).
+    for cid, score, hitl in (
+        ("cand-trading-keep", 0.90, None),
+        ("cand-trading-hitl", 0.96, 0.95),
+    ):
+        trading_out = evaluate_ratchet(
+            candidate_id=cid,
+            track_name=ConvergenceTrack.TRADING.value,
+            trial_number=16,
+            baseline_score=0.60,
+            candidate_score=score,
+            verdicts=_passing_verdicts(ConvergenceTrack.TRADING),
+            escalate_hitl_above=hitl,
+        )
+        assert trading_out.action == RatchetAction.REVERT
+        assert "adr0011_manifest_verifier_required" in trading_out.failed_gates
+        assert "ADR-0011" in trading_out.reason
 
     empty_verdicts = evaluate_ratchet(
         candidate_id="cand-empty",
@@ -234,3 +263,61 @@ def test_dual_memory_ledger_empty_blank_lines_and_corrupt_jsonl(tmp_path: Path) 
         handle.write("{corrupt-json\n")
     with pytest.raises(json.JSONDecodeError):
         ledger.load(MemoryKind.EXPERIMENTATION)
+
+
+def test_dual_memory_ledger_rejects_trading_promotion_records(tmp_path: Path) -> None:
+    ledger = DualMemoryLedger(tmp_path / "memory")
+    for kind in (MemoryKind.IDEATION, MemoryKind.EXPERIMENTATION):
+        for outcome in (RatchetAction.KEEP, RatchetAction.ESCALATE_HITL):
+            rec = MemoryRecord(
+                record_id=f"bad-{kind.value.lower()}-{outcome.value.lower()}",
+                kind=kind,
+                track=ConvergenceTrack.TRADING,
+                hypothesis_summary="Unadmitted trading promotion attempt.",
+                outcome=outcome,
+                fingerprint_tags=("trading", "unadmitted"),
+            )
+            with pytest.raises(ValueError, match="ADR-0011"):
+                ledger.append(rec)
+    assert not (tmp_path / "memory").exists()
+    assert ledger.load() == []
+
+    # TRADING REVERT and non-trading KEEP/ESCALATE_HITL remain allowed.
+    allowed = (
+        MemoryRecord(
+            record_id="trading-idea-revert",
+            kind=MemoryKind.IDEATION,
+            track=ConvergenceTrack.TRADING,
+            hypothesis_summary="Reverted trading hypothesis.",
+            outcome=RatchetAction.REVERT,
+            fingerprint_tags=("trading", "revert"),
+        ),
+        MemoryRecord(
+            record_id="trading-exp-revert",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.TRADING,
+            hypothesis_summary="Reverted trading experiment.",
+            outcome=RatchetAction.REVERT,
+            fingerprint_tags=("trading", "revert"),
+        ),
+        MemoryRecord(
+            record_id="gen-keep",
+            kind=MemoryKind.IDEATION,
+            track=ConvergenceTrack.GENERAL_RESEARCH,
+            hypothesis_summary="General research KEEP.",
+            outcome=RatchetAction.KEEP,
+            fingerprint_tags=("general", "keep"),
+        ),
+        MemoryRecord(
+            record_id="arch-keep",
+            kind=MemoryKind.EXPERIMENTATION,
+            track=ConvergenceTrack.ARCHITECTURE_ADR,
+            hypothesis_summary="Architecture ADR KEEP.",
+            outcome=RatchetAction.KEEP,
+            fingerprint_tags=("arch", "keep"),
+        ),
+    )
+    for rec in allowed:
+        ledger.append(rec)
+    assert len(ledger.load(MemoryKind.IDEATION)) == 2
+    assert len(ledger.load(MemoryKind.EXPERIMENTATION)) == 2

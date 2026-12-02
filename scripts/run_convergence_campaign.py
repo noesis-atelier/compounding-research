@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import os
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,12 @@ from sota_convergence.definitions import broker_ports_clear, count_mlflow_runs
 from sota_convergence.manifest import verify_convergence_manifest
 from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_monty_sandbox
 from sota_convergence.tracks import TRACK_REGISTRY
+
+_TRADING_REFUSAL = "ADR-0011 manifest verifier required; bare receipt statuses rejected."
+
+
+class _TradingReceiptRefusedError(ValueError):
+    """Raised when bare --gate-receipt is supplied for --track TRADING."""
 
 
 def _repo_root() -> Path:
@@ -113,13 +120,15 @@ def _build_verdicts(
     for gid in contract.mandatory_gates:
         if gid in local:
             st, obs, note = local[gid]
+        elif track == ConvergenceTrack.TRADING:
+            st, obs, note = GateStatus.DISCARD_INSUFFICIENT_EVIDENCE, None, _TRADING_REFUSAL
         elif gid in receipt:
             st, obs, note = receipt[gid]
         else:
             st, obs, note = (
                 GateStatus.DISCARD_INSUFFICIENT_EVIDENCE,
                 None,
-                "No verified external oracle receipt supplied (fail-closed).",
+                "No verified oracle receipt (fail-closed).",
             )
         verdicts.append(
             GateVerdict(gate_id=gid, status=st, metric_name=gid, observed=obs, notes=note)
@@ -155,12 +164,12 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
     args = _parse_args(argv)
     repo_root = _repo_root()
     track = ConvergenceTrack(args.track)
+    if track == ConvergenceTrack.TRADING and args.gate_receipt.strip():
+        raise _TradingReceiptRefusedError(f"--gate-receipt refused: {_TRADING_REFUSAL}")
     tags = tuple(t.strip() for t in args.tags.split(",") if t.strip())
     receipt = _load_gate_receipt(args.gate_receipt)
     mem_raw = args.memory_dir or os.environ.get("CONVERGENCE_MEMORY_DIR", "")
-    ledger = DualMemoryLedger(
-        Path(mem_raw) if mem_raw.strip() else repo_root / "artifacts" / "memory"
-    )
+    ledger = DualMemoryLedger(Path(mem_raw) if mem_raw.strip() else repo_root / "artifacts/memory")
     crowded = ledger.has_prior_failure_fingerprint(tags)
 
     mlflow_uri = _normalize_sqlite_uri(
@@ -226,12 +235,15 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
         receipt=receipt,
     )
     cid = f"{args.topic}-{last_run_id[:12]}"
+    is_trading = track == ConvergenceTrack.TRADING
+    base_score = 0.0 if is_trading else args.baseline
+    cand_score = 0.0 if is_trading else (best_score if best_score is not None else args.baseline)
     outcome = evaluate_ratchet(
         candidate_id=cid,
         track_name=track.value,
         trial_number=trial_n,
-        baseline_score=args.baseline,
-        candidate_score=best_score if best_score is not None else args.baseline,
+        baseline_score=base_score,
+        candidate_score=cand_score,
         verdicts=verdicts,
     )
     kinds = (
@@ -265,6 +277,7 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
         "candidate_score": outcome.candidate_score,
         "action": outcome.action.value,
         "failed_gates": list(outcome.failed_gates),
+        "reason": _TRADING_REFUSAL if is_trading else outcome.reason,
         "crowded": crowded,
         "sandbox_errors": sandbox_errors,
         "mlflow_experiment": study_name,
@@ -273,7 +286,12 @@ def run_campaign(argv: list[str] | None = None) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    print(json.dumps(run_campaign(argv), indent=2, sort_keys=True))
+    try:
+        result = run_campaign(argv)
+    except _TradingReceiptRefusedError as exc:
+        print(f"[REFUSED] {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 
 

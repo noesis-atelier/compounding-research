@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import dspy
-import duckdb
 import gepa
 import mlflow
 import optuna
@@ -23,12 +22,10 @@ from sota_convergence.ratchet import DualMemoryLedger, evaluate_ratchet, run_mon
 from sota_convergence.tracks import TRACK_REGISTRY
 
 _BROKER_PORTS = (4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8)
-_PASS, _FAIL, _MISS = (
-    sc.GateStatus.PASS,
-    sc.GateStatus.FAIL,
-    sc.GateStatus.DISCARD_INSUFFICIENT_EVIDENCE,
-)
+_PASS, _FAIL = sc.GateStatus.PASS, sc.GateStatus.FAIL
+_MISS = sc.GateStatus.DISCARD_INSUFFICIENT_EVIDENCE
 _VALID_STATUS = {s.value for s in sc.GateStatus}
+_TRADING_NOTE = "ADR-0011 manifest verifier required; bare receipt statuses are rejected."
 _ARCH_LOCAL_GATES = (
     "zero_overlap_plane_bijection",
     "delete_to_add_loc_ratchet",
@@ -74,24 +71,23 @@ def broker_ports_clear() -> bool:
     return True
 
 
-def _load_receipt(env_var: str) -> tuple[dict[str, Any], dict[str, sc.GateStatus]]:
+def _load_receipt(env_var: str) -> dict[str, sc.GateStatus]:
     raw = _env(env_var)
     if not raw or not (p := Path(raw)).is_file():
-        return {}, {}
+        return {}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}, {}
+        return {}
     if not isinstance(data, dict):
-        return {}, {}
+        return {}
     raw_g = data.get("gates", data)
-    out = {
+    return {
         str(gid): sc.GateStatus(st)
         for gid, val in (raw_g.items() if isinstance(raw_g, dict) else ())
         if isinstance(st := val.get("status") if isinstance(val, dict) else val, str)
         and st in _VALID_STATUS
     }
-    return data, out
 
 
 def _mat(**kw: Any) -> MaterializeResult:
@@ -157,36 +153,37 @@ def dual_memory_snapshot_asset() -> MaterializeResult:
 
 @asset(group_name="convergence_tracks", deps=[dual_memory_snapshot_asset])
 def trading_track_gate_asset() -> MaterializeResult:
-    """Verify the Noesis discovery boundary, PIT receipt and zero broker ports."""
+    """Verify local broker-port/lane invariants; fail closed until ADR-0011 verifier lands."""
     root, contract = _repo_root(), TRACK_REGISTRY[sc.ConvergenceTrack.TRADING]
-    _, lane_v = load_and_validate_orca(root)
-    t0 = Path(_env("NOESIS_ROOT", str(root.parent / "noesis")))
-    t0_present, discovery = t0.is_dir(), t0 / "src" / "tier0_sota" / "discovery.py"
-    t0_ok = (
-        t0_present
-        and (t0 / "ARCHITECTURE_MANIFEST.json").is_file()
-        and discovery.is_file()
-        and "2026-10-15" in discovery.read_text("utf-8")
+    mac_ok = broker_ports_clear() and not load_and_validate_orca(root)[1]
+    verdicts = tuple(
+        sc.GateVerdict(
+            gate_id=g,
+            status=(_PASS if mac_ok else _FAIL) if g == "mac_broker_ports_zero" else _MISS,
+            metric_name=g,
+            observed=(1.0 if mac_ok else 0.0) if g == "mac_broker_ports_zero" else None,
+            threshold=1.0 if g == "mac_broker_ports_zero" else None,
+            notes="" if g == "mac_broker_ports_zero" else _TRADING_NOTE,
+        )
+        for g in contract.mandatory_gates
     )
-    rec, sm = _load_receipt("CONVERGENCE_TRADING_RECEIPT")
-    pit_pq = Path(str(rec["pit_parquet"])) if rec.get("pit_parquet") else None
-    pit_st = _FAIL if (t0_present and not t0_ok) else _MISS
-    if t0_ok and pit_pq and pit_pq.is_file():
-        with duckdb.connect(":memory:") as conn:
-            row = conn.execute(
-                "SELECT MAX(bar_date) FROM read_parquet(?)", [str(pit_pq)]
-            ).fetchone()
-        pit_st = _PASS if (row and str(row[0]) <= "2026-10-15") else _FAIL
-    sm["pit_causal_wall_2026_10_15"] = pit_st
-    sm["mac_broker_ports_zero"] = _PASS if (broker_ports_clear() and not lane_v) else _FAIL
-    out = _eval_track("dagster-trading-bridge", sc.ConvergenceTrack.TRADING, 1, 0.5, 1.0, sm)
+    out = evaluate_ratchet(
+        candidate_id="dagster-trading-bridge",
+        track_name=sc.ConvergenceTrack.TRADING.value,
+        trial_number=1,
+        baseline_score=0.0,
+        candidate_score=0.0,
+        verdicts=verdicts,
+    )
     return _mat(
         reference_repo=contract.reference_repo,
         mandatory_gates=len(contract.mandatory_gates),
         pit_wall="<= 2026-10-15",
         ratchet_action=out.action.value,
+        baseline_score=out.baseline_score,
+        candidate_score=out.candidate_score,
         failed_gates=list(out.failed_gates),
-        tier0_bridge_present=t0_present,
+        reason=_TRADING_NOTE,
     )
 
 
@@ -204,7 +201,7 @@ def architecture_adr_gate_asset() -> MaterializeResult:
     )
     if not (root / "docs" / "STARRED_AND_BEYOND_ATLAS.md").is_file():
         v.append("Missing docs/STARRED_AND_BEYOND_ATLAS.md")
-    _, rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
+    rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
     st = _PASS if not v else _FAIL
     out = _eval_track(
         "dagster-arch-adr",
@@ -250,7 +247,7 @@ def general_research_ratchet_asset() -> MaterializeResult:
             Path(m) if (m := _env("CONVERGENCE_MEMORY_DIR")) else tmp / "memory"
         )
         crowded = ledger.has_prior_failure_fingerprint(("monty", "optuna"))
-        _, rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
+        rs = _load_receipt("CONVERGENCE_GATE_RECEIPT")
         sm = {
             **rs,
             "zero_trust_sandbox_isolation": _PASS,
