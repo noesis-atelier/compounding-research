@@ -277,3 +277,30 @@ upstream = "pydantic"
 feature = "Read-only SEC-backed rank export using the pinned Noesis ADR-0035 model and ranker"
 contract = "https://github.com/seathatflowsinourveins/noesis/blob/b7ee85e5bdc470a42f95c66f7e530a603361b743/src/tier0_sota/conviction.py"
 max_loc = 100
+
+[files."scripts/backtest_manifest_schema.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "Strict offline Pydantic v2 wire schema for ADR-0011 inbound backtest manifests"
+max_loc = 300
+
+[files."scripts/backtest_manifest_gates.py"]
+how = "integrate"
+upstream = "pydantic"
+secondary_upstreams = ["skfolio", "ml4t-diagnostic", "hftbacktest"]
+feature = "Consumer config, stricter-wins resolvers, and PIT/cost/CPCV/DSR-PBO-MinTRL gate evaluators"
+max_loc = 300
+
+[files."scripts/backtest_manifest_eval.py"]
+how = "integrate"
+upstream = "pydantic"
+secondary_upstreams = ["arch", "statsmodels", "doubleml", "mapie"]
+feature = "Joint SPA/HAC/DoubleML/MAPIE, Rule-612 risk, early-entry, vol-gating, and holdout cell evaluator"
+max_loc = 300
+
+[files."scripts/verify_backtest_manifest.py"]
+how = "integrate"
+upstream = "pydantic"
+secondary_upstreams = ["skfolio", "ml4t-diagnostic", "arch", "statsmodels", "doubleml", "mapie"]
+feature = "Offline SHA-256-pinned ADR-0011 backtest manifest verifier CLI and aggregate-only guards"
+max_loc = 300

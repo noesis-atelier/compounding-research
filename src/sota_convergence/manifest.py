@@ -125,6 +125,7 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
         repo_root, list((repo_root / "docker").glob("Dockerfile*"))
     )
     inputs["templates_sha256"] = _sha256_tree(repo_root, list((repo_root / "templates").rglob("*")))
+    inputs["verifier"] = _sha256_tree(repo_root, list(repo_root.glob("scripts/*backtest*.py")))
     src_py = [p for p in src_dir.rglob("*.py") if "__pycache__" not in p.parts]
     inputs["src_sha256"] = _sha256_tree(repo_root, src_py)
     payload: dict[str, Any] = {
