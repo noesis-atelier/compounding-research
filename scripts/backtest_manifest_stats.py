@@ -60,15 +60,13 @@ def is_rule612_quantized(
     if not dec.is_finite() or dec <= 0:
         return False
     if entry_price is None:
-        subdollar_ceiling = (
-            Decimal("1.00") * Decimal(str(stop_cap)) if stop_cap is not None else None
-        )
-        tick = (
-            Decimal("0.01")
-            if (subdollar_ceiling is not None and dec >= subdollar_ceiling)
-            else Decimal("0.0001")
-        )
-        return (dec % tick) == Decimal("0")
+        if (dec % Decimal("0.0001")) != Decimal("0"):
+            return False
+        if (dec % Decimal("0.01")) == Decimal("0"):
+            return True
+        if stop_cap is not None and dec >= Decimal(str(stop_cap)):
+            return False
+        return stop_frac is None or dec < Decimal(str(stop_frac)) + Decimal("0.002")
     ep_dec = Decimal(str(entry_price))
     tick = Decimal("0.0001") if ep_dec < Decimal("1.00") else Decimal("0.01")
     if (dec % tick) != Decimal("0"):

@@ -1647,6 +1647,7 @@ def test_r2_effective_wall_split_membership_positive_oos_and_exact_reconciliatio
     assert (
         v_dee["cells"][0]["early_entry"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
     )
+    assert v_dee["cells"][0]["early_entry"]["notes"] == "Missing matched OOS early-entry comparator"
     assert v_dee["cells"][0]["ratchet_scores"] is None
 
     # 5. Null catalog_snapshot_sha256 -> pit gate DISCARD_INSUFFICIENT_EVIDENCE & not admitted.
@@ -1942,3 +1943,91 @@ def test_r4_subdollar_missing_price_stat_error_and_disjoint_prewall_alignment(
         config=_valid_config(),
     )
     assert v_paired["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+
+def test_r5_contaminated_fit_holdout_precedence_and_subdollar_missing_price_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # 1a. Contaminated FIT (holdout_rows_accessed=1) MUST fail paired holdout status/verification.
+    fit_leak = _valid_long_manifest(include_holdout=False)
+    fit_leak["holdout_rows_accessed"] = 1
+    fl_raw, fl_sha = _serialize_and_hash(fit_leak)
+    h1_raw, h1_sha = _serialize_and_hash(_valid_holdout_manifest(fl_sha))
+    vp_leak = verify_paired_manifest_bytes(
+        fl_raw,
+        fit_sha256=fl_sha,
+        holdout_bytes=h1_raw,
+        holdout_sha256=h1_sha,
+        config=_valid_config(),
+    )
+    assert vp_leak["paired_holdout_verified"] is False
+    assert vp_leak["paired_admission_passed"] is False
+    assert vp_leak["export_eligible"] is False
+    assert vp_leak["cells"][0]["holdout"]["disjoint_prewall"] is False
+    assert vp_leak["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert vp_leak["cells"][0]["holdout"]["paired_verified"] is False
+
+    # 1b. Contaminated FIT (source_start_date before registered FIT interval) MUST fail pairing.
+    fit_oob = _valid_long_manifest(include_holdout=False)
+    fit_oob["cells"][0]["source_start_date"] = "2023-12-31"
+    fo_raw, fo_sha = _serialize_and_hash(fit_oob)
+    h2_raw, h2_sha = _serialize_and_hash(_valid_holdout_manifest(fo_sha))
+    vp_oob = verify_paired_manifest_bytes(
+        fo_raw,
+        fit_sha256=fo_sha,
+        holdout_bytes=h2_raw,
+        holdout_sha256=h2_sha,
+        config=_valid_config(),
+    )
+    assert vp_oob["paired_holdout_verified"] is False
+    assert vp_oob["paired_admission_passed"] is False
+    assert vp_oob["export_eligible"] is False
+    assert vp_oob["cells"][0]["holdout"]["disjoint_prewall"] is False
+    assert vp_oob["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert vp_oob["cells"][0]["holdout"]["paired_verified"] is False
+
+    # 2a. Standalone HOLDOUT: missing min_label_start_ns + measured 2x mean <= hurdle -> FAIL.
+    h_bad_mean = _valid_holdout_manifest("9" * 64)
+    h_bad_mean["cells"][0]["min_label_start_ns"] = None
+    h_bad_mean["cells"][0]["2x"]["mean_bps"] = -1.5
+    v_bm = _verify(h_bad_mean)
+    assert v_bm["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_bm["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 2b. Standalone HOLDOUT: missing min_label_start_ns + post-wall end -> FAIL (not masked).
+    h_post_wall = _valid_holdout_manifest("9" * 64)
+    h_post_wall["cells"][0]["min_label_start_ns"] = None
+    h_post_wall["cells"][0]["max_label_end_ns"] = PREWALL_WALL_NS + 1
+    v_pw = _verify(h_post_wall)
+    assert v_pw["cells"][0]["holdout"]["status"] == GateStatus.FAIL.value
+    assert v_pw["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 2c. Standalone HOLDOUT: missing ONLY source_start_date + passing metrics -> DISCARD.
+    h_no_sdate = _valid_holdout_manifest("9" * 64)
+    h_no_sdate["cells"][0]["source_start_date"] = None
+    v_nsd = _verify(h_no_sdate)
+    assert v_nsd["cells"][0]["holdout"]["status"] == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    assert v_nsd["cells"][0]["holdout"]["disjoint_prewall"] is False
+
+    # 3a. Impossible sub-dollar missing entry_price: $0.0160 with 1% stop (0.016 > 0.012) -> FAIL.
+    imp_sub = _valid_long_manifest()
+    imp_sub["cells"][0]["1x"]["entry_price"] = 0.80
+    imp_sub["cells"][0]["1x"]["stop_distance"] = "0.0080"
+    imp_sub["cells"][0]["1x"]["stop_frac"] = 0.01
+    imp_sub["cells"][0]["2x"]["entry_price"] = None
+    imp_sub["cells"][0]["2x"]["stop_distance"] = "0.0160"
+    imp_sub["cells"][0]["2x"]["stop_frac"] = 0.01
+    assert (
+        _verify(imp_sub)["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"]["status"]
+        == GateStatus.FAIL.value
+    )
+
+    # 3b. Satisfiable sub-dollar missing entry_price: $0.0080 with 1% stop -> DISCARD.
+    sat_sub = copy.deepcopy(imp_sub)
+    sat_sub["cells"][0]["2x"]["stop_distance"] = "0.0080"
+    assert (
+        _verify(sat_sub)["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )

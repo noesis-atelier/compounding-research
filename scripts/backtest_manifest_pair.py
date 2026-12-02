@@ -172,11 +172,6 @@ def _evaluate_paired_verdict(
         cid = fv["cell_id"]
         hv = hv_cells.get(cid)
         c_errs = _cell_pair_errors(f_cells[cid], h_cells.get(cid), hv, hs, he, m_errs)
-        cell_pair_ok = not c_errs
-        cell_paired_passed = (
-            cell_pair_ok and fv["cell_admitted"] and fv["early_entry"]["status"] == tm.PASS.value
-        )
-        cell_out = dict(fv)
         fit_pit_ok = (
             fv["gates"]["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
             == tm.PASS.value
@@ -186,6 +181,8 @@ def _evaluate_paired_verdict(
             and hv["gates"]["pit_causal_wall_2026_10_15"]["subchecks"]["prewall_bounds"]["status"]
             == tm.PASS.value
         )
+        if not fit_pit_ok:
+            c_errs.append("fit_pit_bounds_not_passed")
         dp_ok = (
             hv is not None
             and bool(hv["holdout"].get("disjoint_prewall"))
@@ -193,6 +190,11 @@ def _evaluate_paired_verdict(
             and hold_pit_ok
             and not (set(c_errs) & _DISJOINT_ERRORS)
         )
+        cell_pair_ok = (not c_errs) and dp_ok
+        cell_paired_passed = (
+            cell_pair_ok and fv["cell_admitted"] and fv["early_entry"]["status"] == tm.PASS.value
+        )
+        cell_out = dict(fv)
         cell_out["holdout"] = {
             **(hv["holdout"] if hv is not None else fv["holdout"]),
             "status": tm.PASS.value if cell_pair_ok else tm.FAIL.value,
