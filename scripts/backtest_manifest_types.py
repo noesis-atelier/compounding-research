@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from typing import Annotated, Any
 
@@ -25,6 +25,10 @@ MAX_STAT_ABS = 1e12
 _DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 PASS, FAIL, DISCARD = GateStatus.PASS, GateStatus.FAIL, GateStatus.DISCARD_INSUFFICIENT_EVIDENCE
+
+
+def ns_to_utc_date(ts_ns: int) -> date:
+    return datetime.fromtimestamp(ts_ns // 1_000_000_000, tz=UTC).date()
 
 
 def _iso_date(value: str) -> str:
@@ -64,6 +68,7 @@ StopDist = Annotated[str | float, AfterValidator(_stop_dist)]
 NonNegInt = Annotated[int, Field(ge=0, le=MAX_TRIALS)]
 PosInt = Annotated[int, Field(ge=1, le=MAX_TRIALS)]
 TimestampNs = Annotated[int, Field(ge=1, le=MAX_NS)]
+PrewallNs = Annotated[int, Field(ge=1, le=PREWALL_WALL_NS)]
 DurationNs = Annotated[int, Field(ge=0, le=MAX_NS)]
 BoundedFloat = Annotated[float, Field(ge=-MAX_STAT_ABS, le=MAX_STAT_ABS)]
 NonNegFloat = Annotated[float, Field(ge=0.0, le=MAX_STAT_ABS)]
@@ -94,9 +99,8 @@ class ConsumerConfig(StrictModel):
     expected_fit_end_ns: TimestampNs | None = None
     expected_holdout_start_ns: TimestampNs | None = None
     expected_holdout_end_ns: TimestampNs | None = None
-    expected_wall_ns: TimestampNs | None = None
+    expected_wall_ns: PrewallNs | None = None
     expected_reconciled_trials: PosInt | None = None
-    allow_null_catalog_snapshot: bool = False
     prereg_unused_inputs: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     n_trials_floor: PosInt = 172
     cpcv_min_samples: Annotated[int, Field(ge=16, le=MAX_TRIALS)] = 16

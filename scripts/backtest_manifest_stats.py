@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from statistics import NormalDist
 from typing import Any
@@ -16,10 +17,44 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
 PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 
 
+def _active_window_span_days(m: sm.BacktestManifest) -> int | None:
+    sp = m.split_config
+    spans: list[int] = []
+    if m.window == "FIT":
+        spans.append(
+            (tm.ns_to_utc_date(sp.fit_end_ns) - tm.ns_to_utc_date(sp.fit_start_ns)).days + 1
+        )
+        if sp.fit_start_date and sp.fit_end_date:
+            spans.append(
+                (date.fromisoformat(sp.fit_end_date) - date.fromisoformat(sp.fit_start_date)).days
+                + 1
+            )
+    else:
+        if sp.holdout_start_ns is not None and sp.holdout_end_ns is not None:
+            spans.append(
+                (tm.ns_to_utc_date(sp.holdout_end_ns) - tm.ns_to_utc_date(sp.holdout_start_ns)).days
+                + 1
+            )
+        if sp.holdout_start_date and sp.holdout_end_date:
+            spans.append(
+                (
+                    date.fromisoformat(sp.holdout_end_date)
+                    - date.fromisoformat(sp.holdout_start_date)
+                ).days
+                + 1
+            )
+    if all(c.source_start_date and c.source_end_date for c in m.cells):
+        c_min = min(date.fromisoformat(str(c.source_start_date)) for c in m.cells)
+        c_max = max(date.fromisoformat(str(c.source_end_date)) for c in m.cells)
+        spans.append((c_max - c_min).days + 1)
+    return min(spans) if spans else None
+
+
 def is_rule612_quantized(
     stop_distance: str | float,
     entry_price: float | None = None,
     stop_frac: float | None = None,
+    stop_cap: float | None = None,
 ) -> bool:
     dec = Decimal(stop_distance) if isinstance(stop_distance, str) else Decimal(str(stop_distance))
     if not dec.is_finite() or dec <= 0:
@@ -30,9 +65,11 @@ def is_rule612_quantized(
     )
     if (dec % tick) != Decimal("0"):
         return False
-    if ep_dec is not None and stop_frac is not None:
+    if ep_dec is not None:
         implied = dec / ep_dec
-        if abs(implied - Decimal(str(stop_frac))) > Decimal("0.002"):
+        if stop_cap is not None and implied > Decimal(str(stop_cap)):
+            return False
+        if stop_frac is not None and abs(implied - Decimal(str(stop_frac))) > Decimal("0.002"):
             return False
     return True
 
@@ -48,6 +85,7 @@ def eval_spa_hac_gate(
     cks: dict[str, dict[str, Any]] = {}
     m_reg = set(m.registered_cell_ids) if m.registered_cell_ids is not None else None
     c_reg = set(cfg.expected_cell_ids) if cfg.expected_cell_ids else None
+    present = {cell.cell_id for cell in m.cells}
     if m_reg is not None and c.cell_id not in m_reg:
         cks["joint_spa"] = tm.sc(FAIL, 0.0, float(len(m_reg)), "consumer", "Unregistered cell_id")
     elif m.joint_spa is None:
@@ -63,9 +101,21 @@ def eval_spa_hac_gate(
         cnt_ok = j1.spa_n_models == len(s1) == len(j1.cell_ids) and j2.spa_n_models == len(
             s2
         ) == len(j2.cell_ids)
+        span = _active_window_span_days(m)
+        max_d = max(j1.spa_n_dates, j2.spa_n_dates)
         if not cnt_ok:
             cks["joint_spa"] = tm.sc(
                 FAIL, float(j2.spa_n_models), float(k_cells), "consumer", "SPA count"
+            )
+        elif span is not None and (span < 1 or max_d > span):
+            cks["joint_spa"] = tm.sc(
+                FAIL, float(max_d), float(max(0, span)), "consumer", "spa_n_dates > window span"
+            )
+        elif span is None:
+            cks["joint_spa"] = tm.sc(DISCARD, float(max_d), None, "consumer", "Missing window span")
+        elif not (s1 <= present and s2 <= present):
+            cks["joint_spa"] = tm.sc(
+                DISCARD, float(len(present)), float(k_cells), "consumer", "SPA cell missing"
             )
         elif min(j1.spa_n_models, j2.spa_n_models) < k_cells or not (reg <= s1 and reg <= s2):
             obs_k = float(min(j1.spa_n_models, j2.spa_n_models))
@@ -163,15 +213,17 @@ def eval_risk_gate(
         dd = max(abs(t1.max_session_drawdown_pct), abs(t2.max_session_drawdown_pct))
         cks["drawdown_fuse"] = tm.chk_req(s_ok and dd <= d_max, d_pok, dd, d_max, d_src, "Drawdown")
     q1_bad = t1.stop_distance is not None and not is_rule612_quantized(
-        t1.stop_distance, t1.entry_price, t1.stop_frac
+        t1.stop_distance, t1.entry_price, t1.stop_frac, s_max
     )
     q2_bad = t2.stop_distance is not None and not is_rule612_quantized(
-        t2.stop_distance, t2.entry_price, t2.stop_frac
+        t2.stop_distance, t2.entry_price, t2.stop_frac, s_max
     )
     if t1.rule612_quantized is False or t2.rule612_quantized is False:
         cks["quantized"] = tm.sc(FAIL, 0.0, 1.0, "consumer", "rule612_quantized=False")
     elif q1_bad or q2_bad:
-        cks["quantized"] = tm.sc(FAIL, 0.0, 1.0, "consumer", "stop_distance violates Rule-612 tick")
+        cks["quantized"] = tm.sc(
+            FAIL, 0.0, s_max, s_src, "stop_distance violates Rule-612 tick or stop cap"
+        )
     elif None in (t1.rule612_quantized, t2.rule612_quantized, t1.stop_distance, t2.stop_distance):
         cks["quantized"] = tm.sc(DISCARD, None, 1.0, "consumer", "Missing stop_distance/quantized")
     else:

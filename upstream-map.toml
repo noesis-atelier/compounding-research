@@ -296,11 +296,17 @@ upstream = "pydantic"
 feature = "MAC_BROKER_PORTS guard, symlink-safe I/O, strict JSON, raw-row scan, and atomic output"
 max_loc = 300
 
+[files."scripts/backtest_manifest_pit.py"]
+how = "integrate"
+upstream = "pydantic"
+feature = "ADR-0011 pre-wall bounds, active split membership, and PIT causality gate evaluator"
+max_loc = 300
+
 [files."scripts/backtest_manifest_gates.py"]
 how = "integrate"
 upstream = "pydantic"
 secondary_upstreams = ["skfolio", "ml4t-diagnostic", "hftbacktest"]
-feature = "ADR-0011 PIT causality, 1x/2x cost parity, CPCV, and DSR/PBO/MinTRL gate evaluators"
+feature = "ADR-0011 1x/2x cost parity, CPCV, and DSR/PBO/MinTRL trial-reconciliation gate evaluators"
 max_loc = 300
 
 [files."scripts/backtest_manifest_stats.py"]

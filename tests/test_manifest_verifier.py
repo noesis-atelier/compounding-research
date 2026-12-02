@@ -309,6 +309,8 @@ def _valid_holdout_manifest(parent_fit_sha256: str) -> dict[str, Any]:
     hm["window"] = "HOLDOUT"
     hm["parent_manifest_sha256"] = parent_fit_sha256
     hm["holdout_rows_accessed"] = 500
+    hm["joint_spa"]["1x"]["spa_n_dates"] = 10
+    hm["joint_spa"]["2x"]["spa_n_dates"] = 10
     for cell in hm["cells"]:
         cell["min_input_ts_ns"] = HOLDOUT_START_NS
         cell["max_input_ts_ns"] = HOLDOUT_END_NS - HOUR_NS
@@ -403,16 +405,21 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
     hold_payload = _valid_holdout_manifest(fit_sha)
     hold_path, hold_sha = _write_manifest(tmp_path, hold_payload, name="holdout.json")
 
-    # 1. Valid paired FIT + disjoint digest-verified HOLDOUT -> export_eligible=True!
+    # 1. Valid paired FIT + disjoint digest-verified HOLDOUT:
+    #    paired_admission_passed=True, while export_eligible stays False without verified FIT KEEP.
     paired = verify_paired_manifests(
         fit_path, fit_sha256=fit_sha, holdout_path=hold_path, holdout_sha256=hold_sha
     )
     assert paired["overall_admitted"] is True
     assert paired["paired_holdout_verified"] is True
-    assert paired["export_eligible"] is True
+    assert paired["paired_admission_passed"] is True
+    assert paired["fit_keep_verified"] is False
+    assert paired["export_eligible"] is False
+    assert "fit_keep_not_verified_in_s3_advisory_mode" in paired["export_block_reasons"]
     assert paired["manifest_sha256"] == fit_sha
     assert paired["holdout_manifest_sha256"] == hold_sha
-    assert all(c["export_eligible"] is True for c in paired["cells"])
+    assert all(c["paired_admission_passed"] is True for c in paired["cells"])
+    assert all(c["export_eligible"] is False for c in paired["cells"])
 
     # Also accepts parent_fit_manifest_sha256 alias on HOLDOUT manifest.
     alias_h = _valid_holdout_manifest(fit_sha)
@@ -422,7 +429,8 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
     v_alias = verify_paired_manifest_bytes(
         fit_raw, fit_sha256=fit_sha, holdout_bytes=alias_raw, holdout_sha256=alias_sha
     )
-    assert v_alias["export_eligible"] is True
+    assert v_alias["paired_admission_passed"] is True
+    assert v_alias["export_eligible"] is False
 
     # 2. CLI paired invocation with --holdout-manifest + --holdout-sha256 succeeds.
     out_paired = tmp_path / "paired_verdict.json"
@@ -441,7 +449,9 @@ def test_paired_fit_and_holdout_export_eligibility_and_mismatches(
         ]
     )
     assert rc == 0
-    assert json.loads(out_paired.read_text(encoding="utf-8"))["export_eligible"] is True
+    cli_paired = json.loads(out_paired.read_text(encoding="utf-8"))
+    assert cli_paired["paired_admission_passed"] is True
+    assert cli_paired["export_eligible"] is False
 
     # Half-specified paired CLI flags refused (exit 2).
     assert (
@@ -1425,3 +1435,235 @@ def test_adversarial_edge_cases_unregistered_cell_null_thresholds_and_paired_dat
     )
     assert v_ov["paired_holdout_verified"] is False
     assert v_ov["export_eligible"] is False
+
+
+def test_r2_spa_dates_bound_implied_stop_cap_and_missing_spa_cell_in_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    # 1. spa_n_dates=690 on Oct 2-15 HOLDOUT (14-day span) MUST FAIL.
+    bad_dates = _valid_holdout_manifest("9" * 64)
+    bad_dates["joint_spa"]["2x"]["spa_n_dates"] = 690
+    v_dates = _verify(bad_dates)
+    assert (
+        v_dates["cells"][0]["gates"]["hansen_spa_and_newey_west_hac"]["status"]
+        == GateStatus.FAIL.value
+    )
+    assert v_dates["overall_admitted"] is False
+
+    # 2. $2.10 stop on $100 entry declared as stop_frac=0.02 MUST FAIL hard 2% cap.
+    bad_stop = _valid_long_manifest()
+    bad_stop["cells"][0]["2x"]["entry_price"] = 100.0
+    bad_stop["cells"][0]["2x"]["stop_distance"] = "2.10"
+    bad_stop["cells"][0]["2x"]["stop_frac"] = 0.02
+    v_stop = _verify(bad_stop)
+    assert (
+        v_stop["cells"][0]["gates"]["decimal_rule612_and_drawdown_invariants"]["status"]
+        == GateStatus.FAIL.value
+    )
+
+    # 3. joint_spa.cell_ids citing a cell absent from manifest.cells MUST stay fail-closed.
+    omitted = _valid_long_manifest()
+    omitted["cells"] = [omitted["cells"][0]]
+    v_om = _verify(omitted)
+    assert v_om["overall_admitted"] is False
+    assert (
+        v_om["cells"][0]["gates"]["hansen_spa_and_newey_west_hac"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+
+
+def test_r2_cross_manifest_lineage_parity_prereg_holdout_and_cross_kind_disjointness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    fit_p = _valid_long_manifest(include_holdout=False)
+    fit_raw, fit_sha = _serialize_and_hash(fit_p)
+
+    # 1. Mismatched cost_table_sha256, truth_definition_sha256, bar_source, delay_bars -> rejected.
+    mutations = (
+        lambda h: h.__setitem__("cost_table_sha256", "1" * 64),
+        lambda h: h["cells"][0].__setitem__("truth_definition_sha256", "2" * 64),
+        lambda h: h["cells"][0].__setitem__("bar_source", "other-bars-1m"),
+        lambda h: h["cells"][0]["early_entry_control"].__setitem__("delay_bars", 10),
+    )
+    for mutate in mutations:
+        hm = _valid_holdout_manifest(fit_sha)
+        mutate(hm)
+        h_raw, h_sha = _serialize_and_hash(hm)
+        vp = verify_paired_manifest_bytes(
+            fit_raw, fit_sha256=fit_sha, holdout_bytes=h_raw, holdout_sha256=h_sha
+        )
+        assert vp["paired_admission_passed"] is False
+        assert vp["export_eligible"] is False
+
+    # 2. Neither FIT nor consumer registered holdout interval -> HOLDOUT cannot pick its own.
+    unreg_fit = _valid_long_manifest(include_holdout=False)
+    unreg_fit["split_config"]["holdout_start_ns"] = None
+    unreg_fit["split_config"]["holdout_end_ns"] = None
+    uf_raw, uf_sha = _serialize_and_hash(unreg_fit)
+    uh = _valid_holdout_manifest(uf_sha)
+    uh_raw, uh_sha = _serialize_and_hash(uh)
+    v_unreg = verify_paired_manifest_bytes(
+        uf_raw, fit_sha256=uf_sha, holdout_bytes=uh_raw, holdout_sha256=uh_sha
+    )
+    assert v_unreg["paired_admission_passed"] is False
+    assert "holdout_interval_not_preregistered" in v_unreg["export_block_reasons"]
+
+    # 3. Cross-kind date overlap: FIT label_end_date (Oct 3) > HOLDOUT source_start_date (Oct 2).
+    ov_fit = _valid_long_manifest(include_holdout=False)
+    ov_fit["split_config"]["fit_end_ns"] = HOLDOUT_START_NS - 1
+    ov_fit["cells"][0]["source_end_date"] = "2026-09-30"
+    ov_fit["cells"][0]["label_end_date"] = "2026-10-03"
+    of_raw, of_sha = _serialize_and_hash(ov_fit)
+    oh = _valid_holdout_manifest(of_sha)
+    oh["split_config"]["fit_end_ns"] = HOLDOUT_START_NS - 1
+    oh["cells"][0]["source_start_date"] = "2026-10-02"
+    oh["cells"][0]["label_start_date"] = "2026-10-04"
+    oh_raw, oh_sha = _serialize_and_hash(oh)
+    v_cross = verify_paired_manifest_bytes(
+        of_raw, fit_sha256=of_sha, holdout_bytes=oh_raw, holdout_sha256=oh_sha
+    )
+    assert v_cross["paired_admission_passed"] is False
+    assert "holdout_cell_dates_not_disjoint" in v_cross["cells"][0]["holdout"]["pair_errors"]
+
+
+def test_r2_effective_wall_split_membership_positive_oos_and_exact_reconciliation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    assert "allow_null_catalog_snapshot" not in ConsumerConfig.model_fields
+
+    # 1. Earlier configured wall min(configured_wall, 2026-10-15) catches date > effective wall.
+    m_wall = _valid_long_manifest()
+    m_wall["split_config"]["wall_ns"] = FIT_END_NS
+    m_wall["split_config"]["holdout_start_ns"] = None
+    m_wall["split_config"]["holdout_end_ns"] = None
+    m_wall["cells"][0]["source_end_date"] = "2026-10-05"
+    v_w = _verify(m_wall, config=ConsumerConfig(expected_wall_ns=FIT_END_NS))
+    assert v_w["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"] == GateStatus.FAIL.value
+
+    # 2. Cell source_start_date before active FIT split window MUST FAIL.
+    m_oob = _valid_long_manifest()
+    m_oob["cells"][0]["source_start_date"] = "2023-12-31"
+    assert (
+        _verify(m_oob)["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
+        == GateStatus.FAIL.value
+    )
+
+    # 3. Negative matched OOS expectancy (-2.0 beating -10.0 control) MUST FAIL.
+    m_neg = _valid_long_manifest()
+    m_neg["cells"][0]["early_entry_control"]["early_oos_mean_bps_2x"] = -2.0
+    m_neg["cells"][0]["early_entry_control"]["control_mean_bps_2x"] = -10.0
+    assert _verify(m_neg)["cells"][0]["early_entry"]["status"] == GateStatus.FAIL.value
+
+    # 4. require_early_entry=False with DISCARD early_entry MUST still emit ratchet_scores=None.
+    m_disc_ee = _valid_long_manifest()
+    m_disc_ee["cells"][0]["early_entry_control"]["delay_bars"] = None
+    v_dee = _verify(m_disc_ee, config=ConsumerConfig(require_early_entry=False))
+    assert v_dee["cells"][0]["ratchet_scores"] is None
+
+    # 5. Null catalog_snapshot_sha256 -> pit gate DISCARD_INSUFFICIENT_EVIDENCE & not admitted.
+    m_nc = _valid_long_manifest()
+    m_nc["catalog_snapshot_sha256"] = None
+    v_nc = _verify(m_nc)
+    assert v_nc["overall_admitted"] is False
+    assert (
+        v_nc["cells"][0]["gates"]["pit_causal_wall_2026_10_15"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+
+    # 6. Over-reported n_trials_cumulative (177 vs reconciled 176) MUST NOT be admitted.
+    m_over = _valid_long_manifest()
+    m_over["n_trials_cumulative"] = 177
+    m_over["mlflow_reconciled_trials"] = 176
+    v_over = _verify(m_over)
+    assert v_over["overall_admitted"] is False
+    assert (
+        v_over["cells"][0]["gates"]["dsr_pbo_mintrl_true_trial_n"]["status"]
+        == GateStatus.DISCARD_INSUFFICIENT_EVIDENCE.value
+    )
+
+
+def test_r2_no_masking_bytes_subclass_private_pair_and_dir_fd_unlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.backtest_manifest_io as iom
+    import scripts.backtest_manifest_pair as pm
+
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    assert not hasattr(pm, "evaluate_paired_verdict")
+
+    # 1. Supplied values under UNAVAILABLE_NO_FIT_VINTAGE / NOT_COMPUTED cannot mask failures.
+    m_sr = _valid_long_manifest()
+    m_sr["cells"][0]["stress_regimes"] = {
+        "status": "UNAVAILABLE_NO_FIT_VINTAGE",
+        "vixcls_ge_30_mean_bps_2x": -12.0,
+        "bamlh0a0hym2_ge_6_mean_bps_2x": None,
+    }
+    assert _verify(m_sr)["cells"][0]["stress_regimes"]["status"] == GateStatus.FAIL.value
+
+    m_vg = _valid_long_manifest()
+    m_vg["cells"][0]["vol_gating_ablation"] = {
+        "status": "NOT_COMPUTED",
+        "gated_brier": -0.05,
+    }
+    v_vg = _verify(m_vg, config=ConsumerConfig(require_vol_gating_ablation=False))
+    assert v_vg["cells"][0]["vol_gating_ablation"]["status"] == GateStatus.FAIL.value
+    assert v_vg["overall_admitted"] is False
+
+    m_ee = _valid_long_manifest()
+    m_ee["cells"][0]["early_entry_control"] = {
+        "status": "NOT_COMPUTED",
+        "early_oos_mean_bps_2x": -1.0,
+        "control_mean_bps_2x": 4.0,
+    }
+    v_ee = _verify(m_ee, config=ConsumerConfig(require_early_entry=False))
+    assert v_ee["cells"][0]["early_entry"]["status"] == GateStatus.FAIL.value
+    assert v_ee["overall_admitted"] is False
+
+    # 2. bytes subclass whose .decode() diverges from raw buffer MUST be refused.
+    class _EvilBytes(bytes):
+        def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
+            return "{}"
+
+    raw, sha = _serialize_and_hash(_valid_long_manifest())
+    with pytest.raises(ManifestRejectionError, match="exact bytes"):
+        verify_manifest_bytes(_EvilBytes(raw), expected_sha256=sha)
+    h_raw, h_sha = _serialize_and_hash(_valid_holdout_manifest(sha))
+    with pytest.raises(ManifestRejectionError, match="exact bytes"):
+        verify_paired_manifest_bytes(
+            raw, fit_sha256=sha, holdout_bytes=_EvilBytes(h_raw), holdout_sha256=h_sha
+        )
+
+    # 3. Protected templates/ and docker/ repo paths refused, and mid-write OSError unlinks leaf.
+    mpath, msha = _write_manifest(tmp_path, _valid_long_manifest())
+    for prot in (REPO_ROOT / "templates" / "v.json", REPO_ROOT / "docker" / "v.json"):
+        assert (
+            verifier_main(
+                ["--manifest", str(mpath), "--expected-sha256", msha, "--output", str(prot)]
+            )
+            == 2
+        )
+
+    class _FailingWriter:
+        def __init__(self, fd: int) -> None:
+            self._fd = fd
+
+        def __enter__(self) -> _FailingWriter:
+            return self
+
+        def write(self, _text: str) -> int:
+            raise OSError("simulated disk full")
+
+        def flush(self) -> None:
+            return None
+
+        def __exit__(self, *_args: object) -> None:
+            os.close(self._fd)
+
+    out_fail = tmp_path / "partial_dir" / "verdict.json"
+    monkeypatch.setattr(iom.os, "fdopen", lambda fd, *_a, **_k: _FailingWriter(fd))
+    with pytest.raises(ManifestRejectionError, match="writing output"):
+        iom.write_output_atomic(out_fail, "{}\n")
+    assert not out_fail.exists()

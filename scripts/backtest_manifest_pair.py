@@ -1,4 +1,4 @@
-"""Paired FIT + HOLDOUT cross-manifest export eligibility verifier (ADR-0011:53)."""
+"""Internal paired FIT + HOLDOUT cross-manifest evaluator (ADR-0011:53)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     import backtest_manifest_schema as sm
     import backtest_manifest_types as tm
+
+__all__: list[str] = []
 
 
 def _manifest_pair_errors(
@@ -29,21 +31,35 @@ def _manifest_pair_errors(
         errs.append("holdout_study_id_mismatch")
     if hm.risk_kernel_sha256 != fm.risk_kernel_sha256:
         errs.append("holdout_risk_kernel_sha256_mismatch")
+    if hm.cost_table_sha256 != fm.cost_table_sha256:
+        errs.append("holdout_cost_table_sha256_mismatch")
     if {c.cell_id for c in hm.cells} != {c.cell_id for c in fm.cells}:
         errs.append("holdout_cell_set_mismatch")
     if set(hm.registered_cell_ids or ()) != set(fm.registered_cell_ids or ()):
         errs.append("holdout_registered_cell_ids_mismatch")
     if hold_v["ineligibility_reasons"]:
         errs.append("holdout_manifest_ineligible")
+    fit_has_h = fsp.holdout_start_ns is not None and fsp.holdout_end_ns is not None
+    cfg_has_h = (
+        cfg.expected_holdout_start_ns is not None and cfg.expected_holdout_end_ns is not None
+    )
+    if not (fit_has_h or cfg_has_h):
+        errs.append("holdout_interval_not_preregistered")
     hs, he = hsp.holdout_start_ns, hsp.holdout_end_ns
-    if hs is None or he is None or not (fsp.fit_end_ns < hs <= he <= tm.PREWALL_WALL_NS):
+    eff_wall = min(
+        tm.PREWALL_WALL_NS,
+        cfg.expected_wall_ns if cfg.expected_wall_ns is not None else tm.PREWALL_WALL_NS,
+    )
+    if hs is None or he is None or not (fsp.fit_end_ns < hs <= he <= eff_wall):
         errs.append("holdout_interval_not_disjoint_prewall")
     if hsp.fit_start_ns != fsp.fit_start_ns or hsp.fit_end_ns != fsp.fit_end_ns:
         errs.append("holdout_fit_split_mismatch")
-    if fsp.holdout_start_ns is not None and (
-        hs != fsp.holdout_start_ns or he != fsp.holdout_end_ns
-    ):
+    if fit_has_h and (hs != fsp.holdout_start_ns or he != fsp.holdout_end_ns):
         errs.append("holdout_split_differs_from_fit_prereg")
+    if (
+        fsp.holdout_start_date is not None and hsp.holdout_start_date != fsp.holdout_start_date
+    ) or (fsp.holdout_end_date is not None and hsp.holdout_end_date != fsp.holdout_end_date):
+        errs.append("holdout_split_dates_mismatch")
     if cfg.expected_holdout_start_ns is not None and hs != cfg.expected_holdout_start_ns:
         errs.append("holdout_start_ns_mismatch_config")
     if cfg.expected_holdout_end_ns is not None and he != cfg.expected_holdout_end_ns:
@@ -67,28 +83,49 @@ def _cell_pair_errors(
         hc.definition_id != fc.definition_id
         or hc.definition_source_sha256 != fc.definition_source_sha256
         or hc.definition_params_sha256 != fc.definition_params_sha256
+        or hc.truth_definition_id != fc.truth_definition_id
+        or hc.truth_definition_sha256 != fc.truth_definition_sha256
+        or hc.bar_source != fc.bar_source
         or hc.kind != fc.kind
         or hc.direction != fc.direction
         or hc.trigger_timeframe != fc.trigger_timeframe
     ):
         errs.append("holdout_cell_identity_mismatch")
+    fec, hec = fc.early_entry_control, hc.early_entry_control
+    if (fec is not None and fec.status == "COMPUTED") or (
+        hec is not None and hec.status == "COMPUTED"
+    ):
+        same_delay = (
+            fec is not None
+            and hec is not None
+            and fec.status == hec.status == "COMPUTED"
+            and fec.delay_bars == hec.delay_bars
+            and fec.delay_seconds == hec.delay_seconds
+        )
+        if not same_delay:
+            errs.append("holdout_cell_delay_mismatch")
+    fit_max_ns = max(fc.max_input_ts_ns, fc.max_label_end_ns)
+    hold_min_ns = (
+        min(hc.min_input_ts_ns, hc.min_label_start_ns)
+        if hc.min_input_ts_ns is not None and hc.min_label_start_ns is not None
+        else hc.min_input_ts_ns
+    )
     if (
         hs is None
         or he is None
-        or hc.min_input_ts_ns is None
-        or hc.min_input_ts_ns < hs
-        or hc.min_input_ts_ns <= max(fc.max_input_ts_ns, fc.max_label_end_ns)
+        or hold_min_ns is None
+        or hold_min_ns < hs
+        or hold_min_ns <= fit_max_ns
         or max(hc.max_input_ts_ns, hc.max_label_end_ns) > he
     ):
         errs.append("holdout_cell_timestamps_not_disjoint")
-    if (
-        fc.source_end_date is not None
-        and hc.source_start_date is not None
-        and hc.source_start_date <= fc.source_end_date
-    ) or (
-        fc.label_end_date is not None
-        and hc.label_start_date is not None
-        and hc.label_start_date <= fc.label_end_date
+    if None in (
+        fc.source_end_date,
+        fc.label_end_date,
+        hc.source_start_date,
+        hc.label_start_date,
+    ) or max(str(fc.source_end_date), str(fc.label_end_date)) >= min(
+        str(hc.source_start_date), str(hc.label_start_date)
     ):
         errs.append("holdout_cell_dates_not_disjoint")
     if not hv["cell_admitted"] or hv["holdout"]["status"] != tm.PASS.value:
@@ -98,7 +135,7 @@ def _cell_pair_errors(
     return errs
 
 
-def evaluate_paired_verdict(
+def _evaluate_paired_verdict(
     fm: sm.BacktestManifest,
     fit_v: dict[str, Any],
     fit_sha: str,
@@ -123,7 +160,7 @@ def evaluate_paired_verdict(
         hv = hv_cells.get(cid)
         c_errs = _cell_pair_errors(f_cells[cid], h_cells.get(cid), hv, hs, he, m_errs)
         cell_pair_ok = not c_errs
-        exp_ok = (
+        cell_paired_passed = (
             cell_pair_ok and fv["cell_admitted"] and fv["early_entry"]["status"] == tm.PASS.value
         )
         cell_out = dict(fv)
@@ -135,26 +172,34 @@ def evaluate_paired_verdict(
             "pair_errors": c_errs,
             "holdout_gates": hv["gates"] if hv is not None else None,
         }
-        cell_out["export_eligible"] = exp_ok
+        cell_out["paired_admission_passed"] = cell_paired_passed
+        cell_out["fit_keep_verified"] = False
+        cell_out["export_eligible"] = False
         paired_cells.append(cell_out)
 
     paired_ok = (not m_errs) and all(c["holdout"]["paired_verified"] for c in paired_cells)
     overall_admitted = fit_v["overall_admitted"] and hold_v["overall_admitted"] and paired_ok
-    export_eligible = overall_admitted and all(c["export_eligible"] for c in paired_cells)
+    paired_admission_passed = overall_admitted and all(
+        c["paired_admission_passed"] for c in paired_cells
+    )
+    export_blocks = list(m_errs)
+    if not paired_admission_passed and not export_blocks:
+        export_blocks.append("cell_paired_admission_failed")
+    export_blocks.append("fit_keep_not_verified_in_s3_advisory_mode")
     return {
         **fit_v,
         "holdout_manifest_sha256": hold_sha,
         "paired_holdout_verified": paired_ok,
+        "paired_admission_passed": paired_admission_passed,
+        "fit_keep_verified": False,
         "window": "FIT+HOLDOUT",
         "fit_overall_admitted": fit_v["overall_admitted"],
         "holdout_overall_admitted": hold_v["overall_admitted"],
         "overall_admitted": overall_admitted,
-        "export_eligible": export_eligible,
+        "export_eligible": False,
         "ineligibility_reasons": sorted(
             set(fit_v["ineligibility_reasons"]) | set(hold_v["ineligibility_reasons"])
         ),
-        "export_block_reasons": (
-            m_errs if m_errs else ([] if export_eligible else ["cell_not_export_eligible"])
-        ),
+        "export_block_reasons": export_blocks,
         "cells": paired_cells,
     }

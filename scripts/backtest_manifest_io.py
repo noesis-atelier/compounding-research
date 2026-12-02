@@ -1,4 +1,4 @@
-"""Fail-closed I/O, MAC_BROKER_PORTS guard, strict JSON, raw-row scan & atomic output writer."""
+"""Fail-closed I/O, MAC_BROKER_PORTS guard, strict JSON, raw-row scan & dir_fd atomic writer."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -20,20 +21,22 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _DARWIN_ROOT_NAMES = frozenset(("tmp", "var", "etc"))
-_PROTECTED_FILENAMES = frozenset(
+_PROTECTED_FILENAMES_LOWER = frozenset(
     (
-        "SOTA_CONVERGENCE_MANIFEST.json",
-        "UPSTREAM_SKILLS_LOCK.json",
+        "sota_convergence_manifest.json",
+        "upstream_skills_lock.json",
         "upstream-map.toml",
-        "UPSTREAM.md",
+        "upstream.md",
         "pyproject.toml",
         "uv.lock",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "GEMINI.md",
+        "agents.md",
+        "claude.md",
+        "gemini.md",
     )
 )
-_PROTECTED_REPO_DIRS = frozenset(("src", "scripts", "docs", "rules", "tests", "artifacts", ".git"))
+_PROTECTED_REPO_DIRS = frozenset(
+    ("src", "scripts", "docs", "rules", "tests", "artifacts", "templates", "docker", ".git")
+)
 _FORBIDDEN_ROW_KEYS = frozenset(
     (
         "bars",
@@ -123,6 +126,9 @@ def read_regular_file_bytes(path: Path, *, max_bytes: int = tm.MAX_MANIFEST_BYTE
 
 
 def parse_strict_json_object(raw: bytes) -> dict[str, Any]:
+    if type(raw) is not bytes:
+        raise tm.ManifestRejectionError("Manifest payload input must be exact bytes.")
+
     def _reject_const(token: str) -> Any:
         raise tm.ManifestRejectionError(f"Non-finite JSON constant refused: {token}")
 
@@ -166,24 +172,50 @@ def reject_raw_market_rows(obj: Any, depth: int = 0) -> None:
             reject_raw_market_rows(item, depth + 1)
 
 
-def _check_not_protected_output(out_path: Path, forbidden_inputs: tuple[Path, ...]) -> None:
+def _check_not_protected_output(
+    out_path: Path, forbidden_inputs: tuple[Path, ...], parent_fd: int | None = None
+) -> None:
     target = Path(os.path.abspath(str(out_path)))
-    resolved_target = target.parent.resolve() / target.name
+    resolved = target.parent.resolve() / target.name
+    par_st = os.fstat(parent_fd) if parent_fd is not None else None
     for inp in forbidden_inputs:
-        if resolved_target == inp.resolve():
+        if resolved == inp.resolve():
             raise tm.ManifestRejectionError(f"Refusing to overwrite input path: {out_path}")
-    parts = resolved_target.parts
-    if ".git" in parts or resolved_target.name in _PROTECTED_FILENAMES:
+        if par_st is not None and inp.name == target.name:
+            with suppress(OSError):
+                ist = os.stat(inp.parent)
+                if (ist.st_dev, ist.st_ino) == (par_st.st_dev, par_st.st_ino):
+                    raise tm.ManifestRejectionError(f"Refusing input directory target: {out_path}")
+    parts = tuple(p.lower() for p in resolved.parts)
+    if ".git" in parts or resolved.name.lower() in _PROTECTED_FILENAMES_LOWER:
         raise tm.ManifestRejectionError(f"Refusing protected output path: {out_path}")
     for i in range(len(parts) - 1):
         if parts[i] == "artifacts" and parts[i + 1] in ("memory", "receipts"):
             raise tm.ManifestRejectionError(f"Refusing protected ledger path: {out_path}")
+    if par_st is not None:
+        for d in _PROTECTED_REPO_DIRS:
+            with suppress(OSError):
+                dst = os.stat(_REPO_ROOT / d)
+                if (dst.st_dev, dst.st_ino) == (par_st.st_dev, par_st.st_ino):
+                    raise tm.ManifestRejectionError(f"Refusing protected dir inode: {out_path}")
     try:
-        rel = resolved_target.relative_to(_REPO_ROOT)
+        rel = resolved.relative_to(_REPO_ROOT)
     except ValueError:
         return
-    if rel.parts and rel.parts[0] in _PROTECTED_REPO_DIRS:
+    if rel.parts and rel.parts[0].lower() in _PROTECTED_REPO_DIRS:
         raise tm.ManifestRejectionError(f"Refusing protected repository path: {out_path}")
+
+
+def _open_dir_component(cur_fd: int, part: str, *, create: bool) -> int:
+    dflags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(part, dflags, dir_fd=cur_fd)
+    except FileNotFoundError:
+        if not create:
+            raise
+        with suppress(FileExistsError):
+            os.mkdir(part, 0o700, dir_fd=cur_fd)
+        return os.open(part, dflags, dir_fd=cur_fd)
 
 
 def write_output_atomic(
@@ -191,18 +223,48 @@ def write_output_atomic(
 ) -> None:
     check_no_symlink_ancestors(out_path)
     _check_not_protected_output(out_path, forbidden_inputs)
+    abs_path = Path(os.path.abspath(str(out_path)))
+    parts = abs_path.parts
+    if len(parts) < 2 or parts[-1] in ("", ".", ".."):
+        raise tm.ManifestRejectionError(f"Invalid output path: {out_path}")
+    leaf = parts[-1]
+    cur_fd = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY)
+    cur_path = Path(parts[0])
     try:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise tm.ManifestRejectionError(f"Refused creating output dir {out_path}: {exc}") from exc
-    check_no_symlink_ancestors(out_path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(out_path, flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-    except OSError as exc:
-        raise tm.ManifestRejectionError(f"Refused writing output {out_path}: {exc}") from exc
+        for idx, part in enumerate(parts[1:-1]):
+            next_path = cur_path / part
+            try:
+                if idx == 0 and _is_darwin_root_private_link(next_path):
+                    priv_fd = _open_dir_component(cur_fd, "private", create=False)
+                    os.close(cur_fd)
+                    cur_fd = priv_fd
+                    nxt_fd = _open_dir_component(cur_fd, part, create=False)
+                    cur_path = Path("/private") / part
+                else:
+                    nxt_fd = _open_dir_component(cur_fd, part, create=True)
+                    cur_path = next_path
+            except OSError as exc:
+                raise tm.ManifestRejectionError(
+                    f"Refused output ancestor {next_path}: {exc}"
+                ) from exc
+            os.close(cur_fd)
+            cur_fd = nxt_fd
+        _check_not_protected_output(cur_path / leaf, forbidden_inputs, parent_fd=cur_fd)
+        fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            leaf_fd = os.open(leaf, fflags, 0o600, dir_fd=cur_fd)
+        except OSError as exc:
+            raise tm.ManifestRejectionError(f"Refused writing output {out_path}: {exc}") from exc
+        try:
+            with os.fdopen(leaf_fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                fh.flush()
+        except OSError as exc:
+            with suppress(OSError):
+                os.unlink(leaf, dir_fd=cur_fd)
+            raise tm.ManifestRejectionError(f"Failed writing output {out_path}: {exc}") from exc
+    finally:
+        os.close(cur_fd)
 
 
 def load_consumer_config(path: Path) -> tm.ConsumerConfig:

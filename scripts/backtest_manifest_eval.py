@@ -9,11 +9,13 @@ from sota_convergence.tracks import TRACK_REGISTRY
 
 try:
     import scripts.backtest_manifest_gates as gm
+    import scripts.backtest_manifest_pit as pitm
     import scripts.backtest_manifest_schema as sm
     import scripts.backtest_manifest_stats as stm
     import scripts.backtest_manifest_types as tm
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     import backtest_manifest_gates as gm
+    import backtest_manifest_pit as pitm
     import backtest_manifest_schema as sm
     import backtest_manifest_stats as stm
     import backtest_manifest_types as tm
@@ -24,12 +26,31 @@ PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 
 def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
     ec, thr = c.early_entry_control, cfg.early_entry_hac_t_min
-    if ec is None or ec.status == "NOT_COMPUTED":
-        return tm.sc(DISCARD, None, thr, "consumer", "Early-entry NOT_COMPUTED")
+    min_exp = max(0.0, cfg.min_mean_bps_2x)
+    if ec is None:
+        return tm.sc(DISCARD, None, thr, "consumer", "Early-entry missing")
     if (ec.delay_bars is not None and ec.delay_bars <= 0) or (
         ec.delay_seconds is not None and ec.delay_seconds <= 0
     ):
         return tm.sc(FAIL, 0.0, 1.0, "consumer", "Non-positive control delay")
+    if ec.trigger_precision is not None and not (0.0 <= ec.trigger_precision <= 1.0):
+        return tm.sc(FAIL, ec.trigger_precision, 1.0, "consumer", "trigger_precision out of [0,1]")
+    if ec.early_oos_mean_bps_2x is not None and ec.early_oos_mean_bps_2x <= min_exp:
+        return tm.sc(
+            FAIL, ec.early_oos_mean_bps_2x, min_exp, "consumer", "Non-positive matched OOS mean"
+        )
+    if (
+        ec.early_oos_mean_bps_2x is not None
+        and ec.control_mean_bps_2x is not None
+        and ec.early_oos_mean_bps_2x <= ec.control_mean_bps_2x
+    ):
+        return tm.sc(
+            FAIL, ec.early_oos_mean_bps_2x, ec.control_mean_bps_2x, "consumer", "Early <= control"
+        )
+    if ec.edge_vs_control_hac_t is not None and ec.edge_vs_control_hac_t < thr:
+        return tm.sc(FAIL, ec.edge_vs_control_hac_t, thr, "consumer", "Edge HAC t below hurdle")
+    if ec.status == "NOT_COMPUTED":
+        return tm.sc(DISCARD, None, thr, "consumer", "Early-entry NOT_COMPUTED")
     if (ec.delay_bars is None and ec.delay_seconds is None) or None in (
         ec.early_oos_mean_bps_2x,
         ec.control_mean_bps_2x,
@@ -42,18 +63,20 @@ def _eval_early_entry(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, A
         cfg.control_entry_delay_seconds is None
         or ec.delay_seconds == cfg.control_entry_delay_seconds
     )
-    tp_ok = ec.trigger_precision is None or 0.0 <= ec.trigger_precision <= 1.0
     tv = float(ec.edge_vs_control_hac_t or 0.0)
-    em = float(ec.early_oos_mean_bps_2x or 0.0)
-    cm = float(ec.control_mean_bps_2x or 0.0)
-    ok = c.all_triggers_scored and d_ok and tp_ok and em > cm and tv >= thr
-    return tm.chk(ok, tv, thr, "consumer", "Matched OOS early-entry vs delayed comparator")
+    return tm.chk(
+        c.all_triggers_scored and d_ok,
+        tv,
+        thr,
+        "consumer",
+        "Matched OOS early-entry vs delayed comparator",
+    )
 
 
 def _eval_vol_gating(c: sm.CellEvidence) -> dict[str, Any]:
     vg = c.vol_gating_ablation
-    if vg is None or vg.status == "NOT_COMPUTED":
-        return tm.sc(DISCARD, None, 0.0, "consumer", "Vol-gating NOT_COMPUTED")
+    if vg is None:
+        return tm.sc(DISCARD, None, 0.0, "consumer", "Vol-gating missing")
     scores = (
         vg.baseline_brier,
         vg.gated_brier,
@@ -67,6 +90,16 @@ def _eval_vol_gating(c: sm.CellEvidence) -> dict[str, Any]:
         return tm.sc(FAIL, bad, 0.0, "consumer", "Negative proper score")
     if vg.vol_surface_arbitrage_free is False:
         return tm.sc(FAIL, 0.0, 1.0, "consumer", "Vol surface not arbitrage-free")
+    pairs = (
+        (vg.baseline_brier, vg.gated_brier, "Brier"),
+        (vg.baseline_crps, vg.gated_crps, "CRPS"),
+        (vg.baseline_log_loss, vg.gated_log_loss, "log_loss"),
+    )
+    for base, gated, label in pairs:
+        if base is not None and gated is not None and (base - gated) <= 0.0:
+            return tm.sc(FAIL, base - gated, 0.0, "consumer", f"{label} did not improve")
+    if vg.status == "NOT_COMPUTED":
+        return tm.sc(DISCARD, None, 0.0, "consumer", "Vol-gating NOT_COMPUTED")
     if (vg.baseline_log_loss is None) != (vg.gated_log_loss is None):
         return tm.sc(DISCARD, None, 0.0, "consumer", "Incomplete log_loss pair")
     if None in (
@@ -78,33 +111,28 @@ def _eval_vol_gating(c: sm.CellEvidence) -> dict[str, Any]:
     ):
         return tm.sc(DISCARD, None, 0.0, "consumer", "Incomplete vol-gating")
     bi = float(vg.baseline_brier or 0.0) - float(vg.gated_brier or 0.0)
-    ci = float(vg.baseline_crps or 0.0) - float(vg.gated_crps or 0.0)
-    ll_ok = (
-        vg.baseline_log_loss is None
-        or (float(vg.baseline_log_loss) - float(vg.gated_log_loss or 0.0)) > 0.0
-    )
-    return tm.chk(
-        bool(vg.vol_surface_arbitrage_free) and bi > 0.0 and ci > 0.0 and ll_ok,
-        bi,
-        0.0,
-        "consumer",
-        "Vol-gating",
-    )
+    return tm.sc(PASS, bi, 0.0, "consumer", "Vol-gating")
 
 
 def _eval_stress(c: sm.CellEvidence, cfg: tm.ConsumerConfig) -> dict[str, Any]:
     sr = c.stress_regimes
     if sr is None:
         return {"status": DISCARD.value, "judged": False, "notes": "Missing stress_regimes block."}
+    vals = [
+        v for v in (sr.vixcls_ge_30_mean_bps_2x, sr.bamlh0a0hym2_ge_6_mean_bps_2x) if v is not None
+    ]
     if sr.status == "UNAVAILABLE_NO_FIT_VINTAGE":
+        if vals:
+            return {
+                "status": FAIL.value,
+                "judged": True,
+                "notes": "Contradictory metrics supplied under UNAVAILABLE_NO_FIT_VINTAGE.",
+            }
         return {
             "status": "UNAVAILABLE_NO_FIT_VINTAGE",
             "judged": False,
             "notes": "ALFRED vintage unavailable.",
         }
-    vals = [
-        v for v in (sr.vixcls_ge_30_mean_bps_2x, sr.bamlh0a0hym2_ge_6_mean_bps_2x) if v is not None
-    ]
     if any(v < cfg.stress_min_mean_bps_2x for v in vals):
         return {"status": FAIL.value, "judged": len(vals) == 2, "notes": "Stress below minimum."}
     if len(vals) < 2:
@@ -161,7 +189,7 @@ def evaluate_cell_verdict(
     mac_ok = (not m.live_execution_enabled) and m.broker_ports_open == 0
     mac_sc = tm.chk(mac_ok, float(m.broker_ports_open), 0.0, "consumer", "MAC_BROKER_PORTS=0")
     gate_map = {
-        "pit_causal_wall_2026_10_15": gm.eval_pit_gate(m, c, cfg),
+        "pit_causal_wall_2026_10_15": pitm.eval_pit_gate(m, c, cfg),
         "hftbacktest_1x_2x_cost_parity": gm.eval_costs_gate(m, c, cfg),
         "cpcv_min_16_samples": gm.eval_cpcv_gate(m, c, cfg),
         "dsr_pbo_mintrl_true_trial_n": gm.eval_dsr_pbo_gate(m, c, cfg),
@@ -188,16 +216,19 @@ def evaluate_cell_verdict(
         else vol["status"] != FAIL.value
     )
     stress_ok = stress["status"] in (PASS.value, "UNAVAILABLE_NO_FIT_VINTAGE")
-    ec = c.early_entry_control
-    has_agg = (
-        ec is not None
-        and ec.status == "COMPUTED"
-        and ec.early_oos_mean_bps_2x is not None
-        and ec.control_mean_bps_2x is not None
-    )
     admitted = (not ineligible) and (not unk_pg) and all_7 and ee_ok and vol_ok and stress_ok
+    ec = c.early_entry_control
     cand = ec.early_oos_mean_bps_2x if ec is not None else None
     base = ec.control_mean_bps_2x if ec is not None else None
+    ratchet_ok = (
+        admitted
+        and ee["status"] == PASS.value
+        and ordered["hansen_spa_and_newey_west_hac"]["status"] == PASS.value
+        and cand is not None
+        and base is not None
+        and cand > max(0.0, cfg.min_mean_bps_2x)
+        and cand > base
+    )
     r_scores = (
         {
             "baseline_score": base,
@@ -205,7 +236,7 @@ def evaluate_cell_verdict(
             "metric": "early_entry_control.early_oos_mean_bps_2x_vs_control_mean_bps_2x",
             "comparator": ">",
         }
-        if (admitted and has_agg and cand is not None and base is not None and cand > base)
+        if ratchet_ok
         else None
     )
     return {
@@ -224,5 +255,7 @@ def evaluate_cell_verdict(
         "holdout": holdout,
         "ratchet_scores": r_scores,
         "cell_admitted": admitted,
+        "paired_admission_passed": False,
+        "fit_keep_verified": False,
         "export_eligible": False,
     }

@@ -210,6 +210,7 @@ class CellEvidence(StrictModel):
     bar_source: tm.NonEmpty
     all_triggers_scored: bool
     min_input_ts_ns: tm.TimestampNs | None = None
+    min_label_start_ns: tm.TimestampNs | None = None
     max_input_ts_ns: tm.TimestampNs
     max_label_end_ns: tm.TimestampNs
     source_start_date: tm.IsoDate | None = None

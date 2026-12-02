@@ -47,6 +47,7 @@ __all__ = [
     "verify_manifest_bytes",
     "verify_manifest_file",
     "verify_paired_manifest_bytes",
+    "verify_paired_manifest_files",
     "verify_paired_manifests",
 ]
 
@@ -56,8 +57,8 @@ def _verify_bytes_and_parse(
 ) -> tuple[dict[str, Any], str]:
     iom.require_mac_broker_ports_zero()
     pin = iom.validate_hex64(expected_sha256, "expected SHA-256 pin")
-    if not isinstance(raw_bytes, bytes):
-        raise tm.ManifestRejectionError("Manifest input must be raw bytes.")
+    if type(raw_bytes) is not bytes:
+        raise tm.ManifestRejectionError("Manifest input must be exact bytes.")
     if len(raw_bytes) > max_bytes:
         raise tm.ManifestRejectionError(f"Payload size {len(raw_bytes)} exceeds max {max_bytes}.")
     actual = hashlib.sha256(raw_bytes).hexdigest()
@@ -104,7 +105,7 @@ def _evaluate_manifest_payload(
         manifest.shadow is not None and manifest.shadow.harmful_shift_detected
     ):
         ineligible.append("harmful_shift_detected")
-    if manifest.catalog_snapshot_sha256 is None and not cfg.allow_null_catalog_snapshot:
+    if manifest.catalog_snapshot_sha256 is None:
         ineligible.append("missing_catalog_snapshot_sha256")
     if manifest.registered_cell_ids is None:
         ineligible.append("missing_registered_cell_ids")
@@ -119,6 +120,8 @@ def _evaluate_manifest_payload(
         "manifest_sha256": verified_sha256,
         "holdout_manifest_sha256": None,
         "paired_holdout_verified": False,
+        "paired_admission_passed": False,
+        "fit_keep_verified": False,
         "prereg_sha256": manifest.prereg_sha256,
         "compounding_run_id": manifest.compounding_run_id,
         "study_id": manifest.study_id,
@@ -129,7 +132,10 @@ def _evaluate_manifest_payload(
         "overall_admitted": overall_admitted,
         "export_eligible": False,
         "ineligibility_reasons": ineligible,
-        "export_block_reasons": ["requires_paired_holdout_admission"],
+        "export_block_reasons": [
+            "requires_paired_holdout_admission",
+            "fit_keep_not_verified_in_s3_advisory_mode",
+        ],
         "cells": cells,
     }
     return manifest, verdict
@@ -182,7 +188,7 @@ def verify_paired_manifest_bytes(
     )
     fm, fit_v = _evaluate_manifest_payload(fit_p, verified_sha256=fit_sha, config=cfg)
     hm, hold_v = _evaluate_manifest_payload(hold_p, verified_sha256=hold_sha, config=cfg)
-    return pm.evaluate_paired_verdict(fm, fit_v, fit_sha, hm, hold_v, hold_sha, cfg)
+    return pm._evaluate_paired_verdict(fm, fit_v, fit_sha, hm, hold_v, hold_sha, cfg)
 
 
 def verify_paired_manifests(
@@ -207,6 +213,9 @@ def verify_paired_manifests(
         config=config,
         max_bytes=max_bytes,
     )
+
+
+verify_paired_manifest_files = verify_paired_manifests
 
 
 def main(argv: list[str] | None = None) -> int:

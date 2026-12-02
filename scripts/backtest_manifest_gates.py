@@ -1,4 +1,4 @@
-"""Core ADR-0011 TRADING gate evaluators: PIT causality, 1x/2x costs, CPCV, and DSR/PBO/MinTRL."""
+"""Core ADR-0011 TRADING gate evaluators: 1x/2x costs, CPCV, and DSR/PBO/MinTRL."""
 
 from __future__ import annotations
 
@@ -14,115 +14,6 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
 
 PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 _VALID_VAR_SOURCES = frozenset(("caller", "empirical_trials"))
-
-
-def _pit_violations(
-    m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig
-) -> list[str]:
-    sp, wall, cut = m.split_config, tm.PREWALL_WALL_NS, tm.PREWALL_CUTOFF_DATE
-    hs, he = sp.holdout_start_ns, sp.holdout_end_ns
-    mx = max(c.max_input_ts_ns, c.max_label_end_ns)
-    is_f, is_h, us = m.window == "FIT", m.window == "HOLDOUT", m.universe_selected_at_ns
-    dts = (c.source_start_date, c.source_end_date, c.label_start_date, c.label_end_date)
-    sp_dts = (sp.fit_start_date, sp.fit_end_date, sp.holdout_start_date, sp.holdout_end_date)
-    rules = (
-        (sp.wall_ns > wall or sp.fit_end_ns > wall, "split > wall"),
-        (hs is not None and he is not None and not (sp.fit_end_ns < hs <= he <= wall), "holdout"),
-        (bool(sp.fit_start_date and sp.fit_end_date and sp.fit_start_date > sp.fit_end_date), "fd"),
-        (
-            bool(
-                sp.holdout_start_date
-                and sp.holdout_end_date
-                and sp.holdout_start_date > sp.holdout_end_date
-            ),
-            "hd",
-        ),
-        (
-            bool(
-                sp.fit_end_date
-                and sp.holdout_start_date
-                and sp.fit_end_date >= sp.holdout_start_date
-            ),
-            "f>=h",
-        ),
-        (any(d is not None and d > cut for d in sp_dts), "split date > cut"),
-        (
-            cfg.expected_fit_start_ns is not None and sp.fit_start_ns != cfg.expected_fit_start_ns,
-            "fs",
-        ),
-        (cfg.expected_fit_end_ns is not None and sp.fit_end_ns != cfg.expected_fit_end_ns, "fe"),
-        (cfg.expected_holdout_start_ns is not None and hs != cfg.expected_holdout_start_ns, "hs"),
-        (cfg.expected_holdout_end_ns is not None and he != cfg.expected_holdout_end_ns, "he"),
-        (cfg.expected_wall_ns is not None and sp.wall_ns != cfg.expected_wall_ns, "wall bind"),
-        (mx > wall, "cell > wall"),
-        (
-            c.min_input_ts_ns is not None
-            and c.min_input_ts_ns > min(c.max_input_ts_ns, c.max_label_end_ns),
-            "min>max",
-        ),
-        (is_f and mx > sp.fit_end_ns, "FIT > fit_end"),
-        (
-            is_f and c.min_input_ts_ns is not None and c.min_input_ts_ns < sp.fit_start_ns,
-            "FIT < start",
-        ),
-        (is_f and m.holdout_rows_accessed > 0, "FIT accessed holdout"),
-        (is_h and (hs is None or he is None), "HOLDOUT missing bounds"),
-        (is_h and he is not None and mx > he, "HOLDOUT > end"),
-        (
-            is_h and hs is not None and c.min_input_ts_ns is not None and c.min_input_ts_ns < hs,
-            "ov",
-        ),
-        (
-            bool(
-                c.source_start_date
-                and c.source_end_date
-                and c.source_start_date > c.source_end_date
-            ),
-            "src_dt",
-        ),
-        (
-            bool(c.label_start_date and c.label_end_date and c.label_start_date > c.label_end_date),
-            "lbl_dt",
-        ),
-        (any(d is not None and d > cut for d in dts), f"date > {cut}"),
-        (us is not None and us > sp.fit_start_ns, "universe lookahead"),
-        (c.truth_definition_id is not None and c.truth_definition_id == c.definition_id, "truth"),
-    )
-    return [msg for violated, msg in rules if violated]
-
-
-def eval_pit_gate(
-    m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig
-) -> dict[str, Any]:
-    wall = tm.PREWALL_WALL_NS
-    mx = max(c.max_input_ts_ns, c.max_label_end_ns)
-    dts = (c.source_start_date, c.source_end_date, c.label_start_date, c.label_end_date)
-    bad = _pit_violations(m, c, cfg)
-    miss = c.min_input_ts_ns is None or any(d is None for d in dts)
-    bst = FAIL if bad else (DISCARD if miss else PASS)
-    bnote = "; ".join(bad) if bad else ("Missing chronological bounds" if miss else "OK")
-    cks = {"prewall_bounds": tm.sc(bst, float(mx), float(wall), "consumer", bnote)}
-    ui = cfg.prereg_unused_inputs
-    unused = set(ui.get("*", ())) | set(ui.get(c.cell_id, ()))
-    for name in ("bar_close", "finra_t1_lag", "sec_acceptance"):
-        cnt = getattr(c.causality, name) if c.causality is not None else None
-        if cnt is None:
-            cks[name] = tm.sc(DISCARD, None, 0.0, "consumer", f"Missing {name}")
-        elif cnt.violations is not None and cnt.violations > 0:
-            cks[name] = tm.sc(FAIL, float(cnt.violations), 0.0, "consumer", "Violations > 0")
-        elif cnt.eligible is None or cnt.checked is None or cnt.violations is None:
-            cks[name] = tm.sc(DISCARD, None, 0.0, "consumer", "Partial causality counts")
-        elif cnt.checked > cnt.eligible:
-            cks[name] = tm.sc(FAIL, float(cnt.checked), float(cnt.eligible), "consumer", "ch>el")
-        elif cnt.checked < cnt.eligible:
-            cks[name] = tm.sc(
-                DISCARD, float(cnt.checked), float(cnt.eligible), "consumer", "partial"
-            )
-        elif cnt.eligible == 0 and name not in unused:
-            cks[name] = tm.sc(DISCARD, 0.0, 1.0, "consumer", "Zero eligible unattested")
-        else:
-            cks[name] = tm.sc(PASS, 0.0, 0.0, "consumer", "Zero violations")
-    return tm.agg("pit_causal_wall_2026_10_15", cks, c.producer_gates, "prewall_bounds")
 
 
 def eval_costs_gate(
@@ -205,11 +96,8 @@ def eval_cpcv_gate(
         and _q_ord(t1)
         and _q_ord(t2)
     )
-    p_obs, p05, p05_m = (
-        min(t1.cpcv_oos_paths, t2.cpcv_oos_paths),
-        t2.cpcv_oos_splits_p05_bps,
-        cfg.cpcv_p05_min_bps,
-    )
+    p_obs = min(t1.cpcv_oos_paths, t2.cpcv_oos_paths)
+    p05, p05_m = t2.cpcv_oos_splits_p05_bps, cfg.cpcv_p05_min_bps
     cks: dict[str, dict[str, Any]] = {
         "cpcv_structure": tm.chk(ok_s, float(t2.cpcv_splits), float(es), "consumer", "Splits"),
         "oos_paths": tm.chk_req(p_obs >= p_min, p_pok, float(p_obs), p_min, p_src, "OOS paths"),
@@ -249,20 +137,24 @@ def eval_dsr_pbo_gate(
     m_rec, c_rec = m.mlflow_reconciled_trials, cfg.expected_reconciled_trials
     reg_len = len(m.registered_cell_ids) if m.registered_cell_ids else 0
     nf = max(cfg.n_trials_floor, len(m.cells), reg_len, m_rec or 0, c_rec or 0)
-    under = (
-        (m_rec is not None and m.n_trials_cumulative < m_rec)
-        or (c_rec is not None and m.n_trials_cumulative < c_rec)
-        or (m_rec is not None and c_rec is not None and m_rec != c_rec)
-    )
     n_obs = float(m.n_trials_cumulative)
+    under = (m_rec is not None and m.n_trials_cumulative < m_rec) or (
+        c_rec is not None and m.n_trials_cumulative < c_rec
+    )
     if under:
-        n_ck = tm.sc(FAIL, n_obs, float(nf), "consumer", "Trial reconciliation mismatch")
+        n_ck = tm.sc(FAIL, n_obs, float(nf), "consumer", "Under-reported n_trials_cumulative")
     elif m_rec is None:
         n_ck = tm.sc(DISCARD, n_obs, float(nf), "consumer", "Missing mlflow_reconciled_trials")
-    else:
+    elif m.n_trials_cumulative != m_rec or (
+        c_rec is not None and (m.n_trials_cumulative != c_rec or m_rec != c_rec)
+    ):
         n_ck = tm.sc(
-            PASS if m.n_trials_cumulative >= nf else DISCARD, n_obs, float(nf), "consumer", "N"
+            DISCARD, n_obs, float(nf), "consumer", "Trial count mismatch vs reconciliation"
         )
+    elif m.n_trials_cumulative < nf:
+        n_ck = tm.sc(DISCARD, n_obs, float(nf), "consumer", "n_trials_cumulative below floor")
+    else:
+        n_ck = tm.sc(PASS, n_obs, float(nf), "consumer", "Exact reconciled N")
     cks = {"n_trials_cumulative": n_ck}
     if None in (t1.dsr, t2.dsr) or t1.sharpe_unit != "PER_TRADE" or t2.sharpe_unit != "PER_TRADE":
         cks["dsr"] = tm.sc(DISCARD, None, d_min, d_src, "Missing DSR/unit")
