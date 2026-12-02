@@ -222,7 +222,7 @@ def evaluate_cell_verdict(
         "dsr_pbo_mintrl_true_trial_n": gm.eval_dsr_pbo_gate(m, c, cfg),
         "hansen_spa_and_newey_west_hac": stm.eval_spa_hac_gate(m, c, cfg),
         "decimal_rule612_and_drawdown_invariants": stm.eval_risk_gate(m, c, cfg),
-        "mac_broker_ports_zero": tm.agg(
+        "mac_broker_ports_zero": gm.agg(
             "mac_broker_ports_zero",
             {"local_and_manifest_ports": mac_sc},
             c.producer_gates,

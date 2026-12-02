@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 from collections.abc import Mapping
@@ -24,6 +26,15 @@ IMMUTABLE_MAX_DRAWDOWN_ABS_PCT, MAX_GROUPS, MAX_CELLS = 1.50, 64, 10_000
 MAX_TRIALS, MAX_NS, MAX_STAT_ABS = 1_000_000_000, 9_999_999_999_999_999_999, 1e12
 _DATE_RE, _PREREG_KEY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"), secrets.token_bytes(32)
 PASS, FAIL, DISCARD = GateStatus.PASS, GateStatus.FAIL, GateStatus.DISCARD_INSUFFICIENT_EVIDENCE
+
+
+def _rotate_prereg_key() -> None:
+    global _PREREG_KEY
+    _PREREG_KEY = secrets.token_bytes(32)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_rotate_prereg_key)
 
 
 def ns_to_utc_date(ts_ns: int) -> date:
@@ -222,10 +233,28 @@ class ConsumerConfig(StrictModel):
         return cp
 
     def model_copy(self, **kw: Any) -> ConsumerConfig:
+        if kw.get("deep"):
+            return self._clean_copy(copy.deepcopy(self).model_copy(**(kw | {"deep": False})))
         return self._clean_copy(super().model_copy(**kw))
 
     def copy(self, **kw: Any) -> ConsumerConfig:
+        if kw.get("deep"):
+            return self._clean_copy(copy.deepcopy(self).copy(**(kw | {"deep": False})))
         return self._clean_copy(super().copy(**kw))  # ty: ignore[deprecated]
+
+    def __copy__(self) -> ConsumerConfig:
+        return self._clean_copy(super().__copy__())
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> ConsumerConfig:
+        m = {} if memo is None else memo
+        raw = {
+            k: dict(v) if isinstance(v, MappingProxyType) else v for k, v in self.__dict__.items()
+        }
+        cp = type(self).model_construct(
+            _fields_set=copy.deepcopy(self.__pydantic_fields_set__, m), **copy.deepcopy(raw, m)
+        )
+        m[id(self)] = cp
+        return self._clean_copy(cp)
 
 
 def _sign_prereg_config(cfg: ConsumerConfig) -> bytes:
@@ -241,8 +270,8 @@ def _sign_prereg_config(cfg: ConsumerConfig) -> bytes:
         raise TypeError(f"Unsupported type: {type(v)!r}")
 
     body = {k: _c(getattr(cfg, k)) for k in ConsumerConfig.model_fields}
-    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    return hmac.new(_PREREG_KEY, raw, hashlib.sha256).digest()
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return hmac.new(_PREREG_KEY, f"pid={os.getpid()}:".encode() + raw, hashlib.sha256).digest()
 
 
 def is_prereg_enforced(cfg: Any) -> bool:
@@ -252,22 +281,6 @@ def is_prereg_enforced(cfg: Any) -> bool:
         return len(s) == 32 and hmac.compare_digest(s, _sign_prereg_config(cfg))
     except (TypeError, ValueError):
         return False
-
-
-def _rbound(c: float, p: float | None, gt: bool) -> tuple[float, str, bool]:
-    if p is None:
-        return float(c), "missing_producer_threshold", False
-    if (c > p) if gt else (c < p):
-        return float(c), "consumer", True
-    return (float(p), "producer", True) if p != c else (float(c), "both", True)
-
-
-def rmin(c: float, p: float | None) -> tuple[float, str, bool]:
-    return _rbound(c, p, True)
-
-
-def rmax(c: float, p: float | None) -> tuple[float, str, bool]:
-    return _rbound(c, p, False)
 
 
 def sc(st: GateStatus, obs: float | None, thr: float | None, src: str, note: str) -> dict[str, Any]:
@@ -282,18 +295,3 @@ def chk(ok: bool, obs: float | None, thr: float | None, src: str, note: str) -> 
 def chk_req(ok: bool, pok: bool, obs: float | None, thr: float | None, src: str, nt: str):
     st = FAIL if not ok else (PASS if pok else DISCARD)
     return sc(st, obs, thr, src, nt if (not ok or pok) else f"Missing producer threshold ({nt})")
-
-
-def agg(gid: str, cks: dict[str, dict[str, Any]], pg: dict[str, bool], pri: str) -> dict[str, Any]:
-    fails = [k for k, v in cks.items() if v["status"] == FAIL.value]
-    discs = [k for k, v in cks.items() if v["status"] == DISCARD.value]
-    if fails or discs:
-        ks, st = (fails, FAIL) if fails else (discs, DISCARD)
-        gov, note = cks[ks[0]], "; ".join(f"{k}: {cks[k]['notes']}" for k in ks)
-    elif pg.get(gid) is False:
-        gov, st, note = cks[pri], DISCARD, f"Producer vetoed {gid}."
-    else:
-        gov, st, note = cks[pri], PASS, "All criteria satisfied."
-    d = {"gate_id": gid, "status": st.value, "observed": gov["observed"], "notes": note}
-    e = {"effective_threshold": gov["effective_threshold"], "subchecks": cks}
-    return d | e | {"threshold_source": gov["threshold_source"]}

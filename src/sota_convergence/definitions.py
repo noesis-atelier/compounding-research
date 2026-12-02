@@ -23,9 +23,8 @@ from sota_convergence.tracks import TRACK_REGISTRY
 
 DualMemoryLedger, broker_ports_clear = sr.DualMemoryLedger, sr.broker_ports_clear
 evaluate_ratchet, run_monty_sandbox = sr.evaluate_ratchet, sr.run_monty_sandbox
-_PASS, _FAIL = sc.GateStatus.PASS, sc.GateStatus.FAIL
+_PASS, _FAIL, _MAC_G = sc.GateStatus.PASS, sc.GateStatus.FAIL, "mac_broker_ports_zero"
 _MISS, _VALID = sc.GateStatus.DISCARD_INSUFFICIENT_EVIDENCE, {s.value for s in sc.GateStatus}
-_MAC_G = "mac_broker_ports_zero"
 _TRADING_NOTE = "ADR-0011 manifest verifier required; bare receipt statuses are rejected."
 _A1 = ("zero_overlap_plane_bijection", "delete_to_add_loc_ratchet")
 _ARCH_LOCAL = (*_A1, "bounded_1_to_12_madr4_adrs", "deterministic_sha256_manifest_parity")
@@ -202,8 +201,8 @@ def general_research_ratchet_asset() -> MaterializeResult:
     with tempfile.TemporaryDirectory() as td:
         tmp, uri = Path(td), _env("MLFLOW_TRACKING_URI") or _env("CONVERGENCE_MLFLOW_URI")
         cl = mlflow.MlflowClient(uri or f"sqlite:///{(tmp / 'mlflow.db').as_posix()}")
-        exp = cl.get_experiment_by_name(en)
-        eid, rid = exp.experiment_id if exp else cl.create_experiment(en), "none"
+        exp, rid = cl.get_experiment_by_name(en), "none"
+        eid = exp.experiment_id if exp else cl.create_experiment(en)
         for tr in study.trials:
             rid = cl.create_run(eid).info.run_id
             cl.log_metric(rid, "sandbox_score", float(tr.value or 0.0))

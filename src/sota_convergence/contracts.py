@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -17,6 +18,15 @@ _Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Tup = Annotated[tuple[str, ...], Field(min_length=1)]
 _PROV_KEYS = ("fit_manifest_sha256", "holdout_manifest_sha256", "prereg_sha256", "admitted_cells")
 _RECEIPT_KEY = secrets.token_bytes(32)
+
+
+def _rotate_receipt_key() -> None:
+    global _RECEIPT_KEY
+    _RECEIPT_KEY = secrets.token_bytes(32)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_rotate_receipt_key)
 
 
 class _Frozen(BaseModel):
@@ -105,8 +115,8 @@ class VerifiedPairedReceipt(BaseModel):
 
 def _sign_receipt(r: VerifiedPairedReceipt) -> bytes:
     body = {k: [type(v := getattr(r, k)).__name__, v] for k in VerifiedPairedReceipt.model_fields}
-    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    return hmac.new(_RECEIPT_KEY, raw, hashlib.sha256).digest()
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return hmac.new(_RECEIPT_KEY, f"pid={os.getpid()}:".encode() + raw, hashlib.sha256).digest()
 
 
 def is_verified_receipt(r: Any) -> bool:

@@ -53,12 +53,11 @@ def load_sealed_prereg_sha256(repo_root: Path | None = None) -> str | None:
     """Return exact 64-hex SHA-256 of configs/trading_prereg.v1.json matching sealed manifest."""
     root = repo_root or Path(__file__).resolve().parents[2]
     prereg, mp = root / "configs/trading_prereg.v1.json", root / "SOTA_CONVERGENCE_MANIFEST.json"
-    if not prereg.is_file() or not mp.is_file():
-        return None
-    actual = _sha256_file(prereg)
     try:
-        doc = json.loads(mp.read_text("utf-8"))
-    except (OSError, ValueError):
+        if not prereg.is_file() or not mp.is_file():
+            return None
+        actual, doc = _sha256_file(prereg), json.loads(mp.read_text("utf-8"))
+    except (OSError, ValueError, RecursionError):
         return None
     inp = doc.get("inputs_sha256") if isinstance(doc, dict) else None
     s = inp.get("trading_prereg_v1") if isinstance(inp, dict) else None
@@ -84,7 +83,7 @@ def _parse_compose_services(compose_path: Path) -> dict[str, Any]:
             prs = pr if isinstance(pr := c.get("profiles"), list) else []
             cds = cd if isinstance(cd := c.get("cap_drop"), list) else []
             d = {"ports": pts, "profiles": prs, "network_mode": c.get("network_mode")}
-            ro, usr = bool(c.get("read_only", False)), c.get("user")
+            ro, usr = bool(c.get("read_only")), c.get("user")
             out[n] = d | {"read_only": ro, "cap_drop": cds, "user": usr}
     return out
 
@@ -95,11 +94,8 @@ def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[
     if not isinstance(p, dict) or not isinstance(dgs, dict):
         raise TypeError("pyproject.toml [project]/[dependency-groups] must be tables")
     deps, opt = p.get("dependencies", []), p.get("optional-dependencies", {})
-    if (
-        not isinstance(deps, list)
-        or not isinstance(opt, dict)
-        or any(not isinstance(g, list) for g in opt.values())
-    ):
+    bad_opt = not isinstance(opt, dict) or any(not isinstance(g, list) for g in opt.values())
+    if not isinstance(deps, list) or bad_opt:
         raise TypeError("pyproject.toml dependencies/optional-dependencies malformed")
     specs: list[Any] = [*deps, *(x for g in opt.values() for x in g)]
     if any(not isinstance(s, str) for s in specs):
@@ -125,10 +121,9 @@ def _check_pyproject_overlaps(pyproject_path: Path, rejected: set[str]) -> list[
 
 def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
     """Build deterministic convergence manifest covering planes, ADRs, LOC, and supply chain."""
-    d = repo_root
-    src_dir, adrs = d / "src/sota_convergence", discover_adrs(d / "docs/adr")
+    d, src_dir = repo_root, repo_root / "src/sota_convergence"
+    adrs, sc_map = discover_adrs(d / "docs/adr"), count_src_lines(src_dir)
     up = tomllib.loads((d / "upstream-map.toml").read_text("utf-8"))
-    sc_map = count_src_lines(src_dir)
     cp, hp = d / "docker/compose.convergence.yml", d / "scripts/convergence_host.sh"
     raw_doc = yaml.safe_load((d / "convergence-lanes.yaml").read_text("utf-8"))
     lanes = rl if isinstance(raw_doc, dict) and isinstance(rl := raw_doc.get("lanes"), list) else []
@@ -138,13 +133,11 @@ def build_convergence_manifest(repo_root: Path) -> dict[str, Any]:
         for pid, e in sorted(up.get("planes", {}).items())
     }
     src_py = [p for p in src_dir.rglob("*.py") if "__pycache__" not in p.parts]
-    inputs = {
-        **{k: _sha256_file(d / rel) for k, rel in _SEALED_INPUTS},
-        "dockerfiles_sha256": _sha256_tree(d, list((d / "docker").glob("Dockerfile*"))),
-        "templates_sha256": _sha256_tree(d, list((d / "templates").rglob("*"))),
-        "verifier": _sha256_tree(d, list(d.glob("scripts/*backtest*.py"))),
-        "src_sha256": _sha256_tree(d, src_py),
-    }
+    df, tf = list((d / "docker").glob("Dockerfile*")), list((d / "templates").rglob("*"))
+    vf = list(d.glob("scripts/*backtest*.py"))
+    inputs = {k: _sha256_file(d / rel) for k, rel in _SEALED_INPUTS}
+    inputs |= {"dockerfiles_sha256": _sha256_tree(d, df), "templates_sha256": _sha256_tree(d, tf)}
+    inputs |= {"verifier": _sha256_tree(d, vf), "src_sha256": _sha256_tree(d, src_py)}
     adr_sha = {p.name: _sha256_file(p) for p in adrs}
     host = {"docker_compose_sha256": _sha256_file(cp), "mac_host_script_sha256": _sha256_file(hp)}
     host["docker_services"] = _parse_compose_services(cp)
@@ -172,8 +165,7 @@ def verify_convergence_manifest(repo_root: Path) -> list[str]:
     if exp["src_loc"]["total"] > mp:
         v.append(f"src/sota_convergence total LOC {exp['src_loc']['total']} > {mp}")
     v.extend(f"Module {m} LOC {n} > {mm}" for m, n in exp["src_loc"]["modules"].items() if n > mm)
-    adrs = exp["adrs"]["files"]
-    if not (1 <= len(adrs) <= ma):
+    if not (1 <= len(adrs := exp["adrs"]["files"]) <= ma):
         v.append(f"ADR count {len(adrs)} must stay bounded in 1..{ma}")
     for i, fn in enumerate(adrs, 1):
         if not (m := ADR_FILENAME_RE.match(fn)) or int(m.group(1)) != i:
@@ -195,8 +187,7 @@ def verify_convergence_manifest(repo_root: Path) -> list[str]:
             if not (m := _PARAM_PORT_RE.fullmatch(str(spec))):
                 v.append(f"Service {sn} port {spec!r} must use 127.0.0.1 param binding")
                 continue
-            hp = int(m.group(1))
-            if hp in _BROKER_PORTS:
+            if (hp := int(m.group(1))) in _BROKER_PORTS:
                 v.append(f"Service {sn} port {hp} collides with broker port")
             if hp in seen_p:
                 v.append(f"Duplicate Compose host port {hp} on {sn}")

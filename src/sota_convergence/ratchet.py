@@ -20,10 +20,9 @@ from sota_convergence.manifest import load_sealed_prereg_sha256
 from sota_convergence.tracks import TRACK_REGISTRY
 
 _Limits = pydantic_monty.ResourceLimits
-DEFAULT_MONTY_LIMITS: _Limits = {"max_feed_duration_secs": 2.0, "max_turn_duration_secs": 2.0} | {
-    "max_memory": 64 * 1024 * 1024,
-    "max_recursion_depth": 128,
-}
+_ML: _Limits = {"max_memory": 64 * 1024 * 1024, "max_recursion_depth": 128}
+_FT: _Limits = {"max_feed_duration_secs": 2.0, "max_turn_duration_secs": 2.0}
+DEFAULT_MONTY_LIMITS: _Limits = _FT | _ML
 _BROKER_PORTS = (4000 + 1, 4000 + 2, 7490 + 6, 7490 + 7, 8790 + 6, 8790 + 8)
 _HEX64_RE, _TRADING = re.compile(r"^[0-9a-f]{64}$"), sc.ConvergenceTrack.TRADING
 _TRADING_VERIFIER_MSG = "TRADING promotion requires ADR-0011 manifest verifier."
@@ -153,8 +152,7 @@ class DualMemoryLedger:
             if paired_receipt is None or record.provenance != paired_receipt.provenance_dict():
                 raise ValueError(f"{_TRADING_VERIFIER_MSG} (provenance_mismatch)")
         self.memory_dir.mkdir(parents=True, exist_ok=True)
-        target = self.path_for(record.kind)
-        with target.open("a", encoding="utf-8") as fh:
+        with (target := self.path_for(record.kind)).open("a", encoding="utf-8") as fh:
             fh.write(record.model_dump_json() + "\n")
         return target
 

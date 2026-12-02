@@ -16,6 +16,7 @@ from typing import Any, cast
 
 import pytest
 import scripts.backtest_manifest_prereg as prereg_mod
+import scripts.backtest_manifest_types as types_mod
 import scripts.run_convergence_campaign as campaign_mod
 from dagster import MaterializeResult, MetadataValue
 from pydantic import BaseModel
@@ -1728,3 +1729,154 @@ def test_r2_bool_unmasked_reason_ipv6_eaddrnotavail_ledger_io_and_include_group(
         encoding="utf-8",
     )
     assert manifest_mod._check_pyproject_overlaps(valid_pp, {"wandb"}) == []
+
+
+def test_r4_copy_deepcopy_fork_safe_hmac_and_fail_closed_seal_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    loaded_cfg, _ = load_prereg_config(PREREG_PATH)
+    assert is_prereg_enforced(loaded_cfg) is True
+
+    # 1. ConsumerConfig.__copy__, __deepcopy__, and model_copy(deep=True) succeed without
+    #    TypeError on MappingProxyType, strip prereg authority, and preserve frozen mappings.
+    shallow_cfg = copy.copy(loaded_cfg)
+    deep_cfg = copy.deepcopy(loaded_cfg)
+    deep_mc = loaded_cfg.model_copy(deep=True, update={"pbo_max": 0.50})
+    for label, cand in (
+        ("copy", shallow_cfg),
+        ("deepcopy", deep_cfg),
+        ("model_copy_deep", deep_mc),
+    ):
+        assert is_prereg_enforced(cand) is False, label
+        assert cand.prereg_enforced is False, label
+        assert dict(cand.expected_cell_bindings) == dict(loaded_cfg.expected_cell_bindings), label
+        with pytest.raises(TypeError):
+            cast(Any, cand.expected_cell_bindings)["legs.ignition.long"] = None
+        with pytest.raises(TypeError):
+            cast(Any, cand.prereg_unused_inputs)["*"] = ("bar_close",)
+    assert is_prereg_enforced(loaded_cfg) is True
+
+    # 2. PID binding & fork key-rotation invalidate both VerifiedPairedReceipt & ConsumerConfig.
+    bundle = tmp_path / "bundle"
+    _, fit_sha, _, hold_sha = _write_source_bundle(bundle)
+    rec, note = select_verified_trading_receipt(
+        bundle,
+        expected_fit_sha256=fit_sha,
+        expected_holdout_sha256=hold_sha,
+        expected_reconciled_trials=176,
+    )
+    assert rec is not None, note
+    assert is_verified_receipt(rec) is True
+
+    orig_pid = os.getpid()
+    monkeypatch.setattr(contracts_mod.os, "getpid", lambda: orig_pid + 1)
+    monkeypatch.setattr(types_mod.os, "getpid", lambda: orig_pid + 1)
+    assert is_verified_receipt(rec) is False
+    assert is_prereg_enforced(loaded_cfg) is False
+    out_pid = evaluate_ratchet(
+        candidate_id="r4-pid-mismatch",
+        track_name=ConvergenceTrack.TRADING.value,
+        trial_number=176,
+        baseline_score=rec.baseline_score,
+        candidate_score=rec.candidate_score,
+        verdicts=_passing_trading_verdicts(),
+        paired_receipt=rec,
+    )
+    assert out_pid.action == RatchetAction.REVERT
+    assert "unverified_paired_receipt" in out_pid.failed_gates
+    monkeypatch.undo()
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+    assert is_verified_receipt(rec) is True
+    assert is_prereg_enforced(loaded_cfg) is True
+
+    orig_rkey, orig_pkey = contracts_mod._RECEIPT_KEY, types_mod._PREREG_KEY
+    try:
+        contracts_mod._rotate_receipt_key()
+        types_mod._rotate_prereg_key()
+        assert orig_rkey != contracts_mod._RECEIPT_KEY
+        assert orig_pkey != types_mod._PREREG_KEY
+        assert is_verified_receipt(rec) is False
+        assert is_prereg_enforced(loaded_cfg) is False
+        out_fork = evaluate_ratchet(
+            candidate_id="r4-fork-rotated",
+            track_name=ConvergenceTrack.TRADING.value,
+            trial_number=176,
+            baseline_score=rec.baseline_score,
+            candidate_score=rec.candidate_score,
+            verdicts=_passing_trading_verdicts(),
+            paired_receipt=rec,
+        )
+        assert out_fork.action == RatchetAction.REVERT
+        assert "unverified_paired_receipt" in out_fork.failed_gates
+    finally:
+        contracts_mod._RECEIPT_KEY = orig_rkey
+        types_mod._PREREG_KEY = orig_pkey
+
+    # 3. load_sealed_prereg_sha256 fails closed on unreadable prereg & deeply nested manifest JSON.
+    bad_root = tmp_path / "bad_seal_repo"
+    (bad_root / "configs").mkdir(parents=True)
+    prereg_copy = bad_root / "configs" / "trading_prereg.v1.json"
+    prereg_copy.write_bytes(PREREG_PATH.read_bytes())
+    manifest_copy = bad_root / "SOTA_CONVERGENCE_MANIFEST.json"
+    manifest_copy.write_bytes((b"[" * 5000) + (b"]" * 5000))
+    assert load_sealed_prereg_sha256(bad_root) is None
+
+    # Unreadable prereg file returns None without crashing (OSError/PermissionError).
+    manifest_copy.write_text('{"inputs_sha256": {}}', encoding="utf-8")
+    monkeypatch.setattr(
+        manifest_mod, "_sha256_file", lambda _p: (_ for _ in ()).throw(PermissionError("denied"))
+    )
+    assert load_sealed_prereg_sha256(bad_root) is None
+    monkeypatch.undo()
+    monkeypatch.setenv("MAC_BROKER_PORTS", "0")
+
+    # Both Dagster and campaign runner cleanly return REVERT when seal/prereg read fails.
+    manifest_copy.write_bytes((b"[" * 5000) + (b"]" * 5000))
+    monkeypatch.setattr(definitions_mod, "_repo_root", lambda: bad_root)
+    monkeypatch.setattr(definitions_mod, "load_and_validate_orca", lambda _r: ({}, []))
+    monkeypatch.setenv("COMPOUNDING_RECEIPTS_DIR", str(bundle))
+    monkeypatch.setenv("COMPOUNDING_EXPECTED_FIT_SHA256", fit_sha)
+    monkeypatch.setenv("COMPOUNDING_EXPECTED_HOLDOUT_SHA256", hold_sha)
+    monkeypatch.setenv("COMPOUNDING_RECONCILED_TRIALS", "176")
+    mat_bad_seal = definitions_mod.trading_track_gate_asset()
+    assert isinstance(mat_bad_seal, MaterializeResult) and mat_bad_seal.metadata is not None
+    meta_bs = {
+        k: v.value if isinstance(v, MetadataValue) else v for k, v in mat_bad_seal.metadata.items()
+    }
+    assert meta_bs["ratchet_action"] == RatchetAction.REVERT.value
+
+    monkeypatch.setattr(campaign_mod, "_repo_root", lambda: bad_root)
+    res_bad_seal = campaign_mod.run_campaign(
+        [
+            "--topic",
+            "r4-bad-seal",
+            "--cluster",
+            "trading-early-entry",
+            "--track",
+            "TRADING",
+            "--hypothesis",
+            "Deeply nested seal manifest must REVERT cleanly in campaign runner.",
+            "--code",
+            "alpha + 1.0",
+            "--baseline",
+            "1.0",
+            "--trials",
+            "1",
+            "--receipts-dir",
+            str(bundle),
+            "--expected-fit-sha256",
+            fit_sha,
+            "--expected-holdout-sha256",
+            hold_sha,
+            "--expected-reconciled-trials",
+            "176",
+            "--mlflow-uri",
+            f"sqlite:///{(tmp_path / 'r4_mlflow.db').as_posix()}",
+            "--optuna-db",
+            str(tmp_path / "r4_optuna.db"),
+            "--memory-dir",
+            str(tmp_path / "r4_mem"),
+        ]
+    )
+    assert res_bad_seal["action"] == RatchetAction.REVERT.value
