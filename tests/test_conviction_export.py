@@ -211,6 +211,15 @@ def test_export_rejects_entire_batch(changes: dict, error: str) -> None:
     assert "sensitive-value" not in result.stderr
 
 
+def test_export_treats_null_catalyst_factor_as_no_factor() -> None:
+    # Only a factor object is refused. An explicit null carries no factor, like an omitted key.
+    omitted = export(json.dumps([SIGNAL]))
+    explicit_null = export(json.dumps([SIGNAL | {"catalyst_factor": None}]))
+    assert omitted.returncode == 0, omitted.stderr
+    assert explicit_null.returncode == 0, explicit_null.stderr
+    assert explicit_null.stdout == omitted.stdout
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
