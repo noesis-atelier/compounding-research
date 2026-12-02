@@ -31,6 +31,81 @@ CATALYST = {
     "trailing_tightness_mult": "1.00",
 }
 REFUSAL = "Set MAC_BROKER_PORTS=0 for the read-only research export."
+# The tier0.conviction-universe-rank.v1 wire shape: every key, with the JSON type of its value.
+# Captured from the exporter at Noesis a93c4782 and again at b7ee85e5; the two outputs were
+# byte-identical. Decimal fields travel as strings.
+RISK_KERNEL_SHA256 = "ad8071dcd4196c4c529c02107114ebfdda6692bc9d7c220031f1b19ea3e4d847"
+NULL = type(None)
+COST_MODEL_SHAPE = {
+    "leverage_stage": str,
+    "leverage_factor": str,
+    "is_leveraged_or_inverse": bool,
+    "annual_expense_rate": str,
+    "annual_margin_rate": str,
+    "annual_short_borrow_rate": str,
+    "realized_vol_annual": str,
+    "hold_days_estimate": int,
+    "daily_expense_bps": str,
+    "daily_vol_decay_bps": str,
+    "daily_financing_bps": str,
+    "daily_short_borrow_bps": str,
+    "total_daily_drag_bps": str,
+    "total_holding_drag_bps": str,
+    "total_holding_drag_fraction": str,
+}
+LEVERAGE_RESOLUTION_SHAPE = {
+    "underlying_symbol": str,
+    "resolved_symbol": str,
+    "resolved_exchange": str,
+    "requested_side": str,
+    "effective_side": str,
+    "leverage_stage": str,
+    "is_leveraged_or_inverse": bool,
+    "leverage_factor": str,
+    "delevered_by_regime_or_crash": bool,
+    "delever_reason": NULL,  # null on an entry that was not delevered
+    "base_trailing_pct": str,
+    "beta_scaled_trailing_pct": str,
+    "rule_612_stop_price": str,
+    "rule_612_stop_distance_pct": str,
+    "daily_drawdown_fuse_pct": str,
+    "exit_rate_reserve_fraction": str,
+    "entry_allowed": bool,
+    "blocked_reason": NULL,  # null on an allowed entry
+    "sized_shares": int,
+    "unprotected_shares_count": int,
+    "cost_model": COST_MODEL_SHAPE,
+}
+ENTRY_SHAPE = {
+    "rank": int,
+    "symbol": str,
+    "resolved_symbol": str,
+    "tv_symbol": str,
+    "potential_category": str,
+    "archetype": str,
+    "thesis_horizon": str,
+    "research_conviction_score": str,
+    "scanner_score": str,
+    "blended_score": str,
+    "as_of_ns": int,
+    "sec_accepted_ns": int,
+    "leverage_resolution": LEVERAGE_RESOLUTION_SHAPE,
+}
+RANK_SHAPE = {
+    "schema_version": str,
+    "generated_at_ns": int,
+    "prewall_cutoff_date": str,
+    "enforce_prewall": bool,
+    "paper_only": bool,
+    "live_execution_enabled": bool,
+    "risk_kernel_sha256": str,
+    "rule_612_max_stop_loss_pct": str,
+    "daily_drawdown_fuse_pct": str,
+    "exit_rate_reserve_fraction": str,
+    "unprotected_shares_count": int,
+    "ranked_count": int,
+    "entries": [ENTRY_SHAPE],
+}
 # Malformed, and one day past the wall: pinned Noesis reads this variable while it is imported.
 BAD_ENV_CUTOFFS = ["not-a-date", "2026-10-16"]
 
@@ -76,6 +151,31 @@ def test_export_preserves_decimal_and_noesis_rank_at_inclusive_wall() -> None:
     assert first["research_conviction_score"] == "88.01234567890123456789"
     assert first["sec_accepted_ns"] == WALL
     assert first["leverage_resolution"]["unprotected_shares_count"] == 0
+
+
+def assert_shape(value: object, shape: object, where: str) -> None:
+    """Require the exact key set and the exact JSON type at every level; a bool is not an int."""
+    if isinstance(shape, dict):
+        assert isinstance(value, dict), where
+        assert set(value) == set(shape), f"{where}: {sorted(set(value) ^ set(shape))}"
+        for key, expected in shape.items():
+            assert_shape(value[key], expected, f"{where}.{key}")
+    elif isinstance(shape, list):
+        assert isinstance(value, list) and value, where
+        for index, item in enumerate(value):
+            assert_shape(item, shape[0], f"{where}[{index}]")
+    else:
+        assert type(value) is shape, f"{where}: {type(value).__name__}"
+
+
+def test_export_output_has_the_pinned_wire_shape() -> None:
+    lower = SIGNAL | {"symbol": "SPY", "research_conviction_score": "10"}
+    result = export(json.dumps([lower, SIGNAL]))
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert_shape(payload, RANK_SHAPE, "rank")
+    assert payload["ranked_count"] == len(payload["entries"]) == 2
+    assert payload["risk_kernel_sha256"] == RISK_KERNEL_SHA256
 
 
 def test_export_accepts_json_integers_for_integer_fields() -> None:
