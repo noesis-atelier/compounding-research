@@ -31,6 +31,11 @@ export RUFF_CACHE_DIR="$TMP_DIR/ruff-cache"
 export HYPOTHESIS_STORAGE_DIRECTORY="$TMP_DIR/hypothesis"
 export INSPECT_TRACE_FILE="$TMP_DIR/inspect-trace.log"
 export SYFT_CHECK_FOR_APP_UPDATE=false
+export MLFLOW_DISABLE_TELEMETRY=true
+export DAGSTER_DISABLE_TELEMETRY=1
+# Trivy shares its version and usage endpoint. Cover scans invoked from pytest too.
+export TRIVY_DISABLE_TELEMETRY=true
+export TRIVY_SKIP_VERSION_CHECK=true
 
 if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
   export UV_CACHE_DIR="$TMP_DIR/uv-cache"
@@ -226,10 +231,10 @@ mkdir -p "$TMP_DIR/conviction"
 cp scripts/export_conviction_rank.py.lock "$TMP_DIR/conviction/uv.lock"
 LOCKFILES=("$REPO_ROOT/uv.lock" "$TMP_DIR/conviction/uv.lock")
 if command -v trivy >/dev/null 2>&1; then
-  trivy config --skip-version-check ${TRIVY_CFG_EXTRA_ARGS[@]+"${TRIVY_CFG_EXTRA_ARGS[@]}"} --exit-code 1 --severity CRITICAL,HIGH,MEDIUM docker/
+  trivy config ${TRIVY_CFG_EXTRA_ARGS[@]+"${TRIVY_CFG_EXTRA_ARGS[@]}"} --exit-code 1 --severity CRITICAL,HIGH,MEDIUM docker/
   for lockfile in "${LOCKFILES[@]}"; do
-    trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --exit-code 1 --severity CRITICAL,HIGH "$lockfile"
-    trivy fs --skip-version-check ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH,MEDIUM "$lockfile"
+    trivy fs ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --exit-code 1 --severity CRITICAL,HIGH "$lockfile"
+    trivy fs ${TRIVY_FS_EXTRA_ARGS[@]+"${TRIVY_FS_EXTRA_ARGS[@]}"} --scanners vuln --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH,MEDIUM "$lockfile"
   done
 else
   echo "[ERROR] trivy binary missing from PATH" >&2

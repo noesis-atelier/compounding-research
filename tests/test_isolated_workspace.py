@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -86,7 +87,9 @@ def test_provision_workspace_validates_slug_and_nonempty_dest(tmp_path: Path) ->
             )
 
 
-def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path) -> None:
+def test_provision_isolated_workspace_end_to_end_without_network(
+    tmp_path: Path, telemetry_env: Callable[..., list[str]]
+) -> None:
     priv_root = tmp_path / "private-research"
     dest = priv_root / "test-isolated-lab"
     try:
@@ -142,6 +145,17 @@ def test_provision_isolated_workspace_end_to_end_without_network(tmp_path: Path)
 
         dag_cfg = yaml.safe_load((dest / "dagster_home" / "dagster.yaml").read_text("utf-8"))
         assert dag_cfg["telemetry"]["enabled"] is False
+        for entry in (
+            ("bash", "-c", ". ./scripts/env.sh && uv"),
+            ("bash", "scripts/check.sh"),
+            ("bash", "scripts/workspace_host.sh", "start"),
+            ("make", "-e", "eval"),
+            ("make", "-e", "campaign"),
+            ("make", "-e", "materialize"),
+        ):
+            assert telemetry_env(dest, *entry)[:2] == ["true", "1"], entry
+        docs_cfg = tomllib.loads((dest / "zensical.toml").read_text("utf-8"))
+        assert docs_cfg["project"]["theme"]["font"] is False
 
         lock = json.loads((dest / "UPSTREAM_SKILLS_LOCK.json").read_text("utf-8"))
         assert lock["skills_count"] == 4

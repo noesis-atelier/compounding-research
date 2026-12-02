@@ -14,14 +14,12 @@ def _():
     import polars as pl
     import yaml
 
-    from sota_convergence.contracts import MemoryKind
     from sota_convergence.lanes import load_and_validate_orca
     from sota_convergence.manifest import build_convergence_manifest, verify_convergence_manifest
     from sota_convergence.ratchet import run_monty_sandbox
     from sota_convergence.tracks import TRACK_REGISTRY
 
     return (
-        MemoryKind,
         Path,
         TRACK_REGISTRY,
         build_convergence_manifest,
@@ -126,13 +124,28 @@ def _(load_and_validate_orca, mo, pl, re, repo_root, yaml):
 
 
 @app.cell
-def _(MemoryKind, duckdb, mo, pl, repo_root, run_monty_sandbox):
-    schema = ["record_id", "kind", "track", "outcome", "cluster", "summary"]
-    memory_files = sorted(
-        p
-        for p in (repo_root / "artifacts" / "memory").glob("*.jsonl")
-        if p.is_file() and any(line.strip() for line in p.read_text(encoding="utf-8").splitlines())
+def _(mo):
+    mo.vstack(
+        [
+            mo.md("## Backtest Receipts"),
+            mo.md(
+                "This workbench has verified no trading backtest result. "
+                "A verified receipts view will be added once the manifest verifier lands."
+            ),
+        ]
     )
+    return
+
+
+@app.cell
+def _(duckdb, mo, pl, repo_root, run_monty_sandbox):
+    schema = ["record_id", "kind", "track", "outcome", "cluster", "summary"]
+    memory_files = []
+    for p in sorted((repo_root / "artifacts" / "memory").glob("*.jsonl")):
+        if not p.is_symlink() and p.is_file():
+            with p.open(encoding="utf-8") as fh:
+                if any(line.strip() for line in fh):
+                    memory_files.append(p)
     if memory_files:
         rows = duckdb.execute(
             "SELECT record_id, kind, track, outcome, "
@@ -141,19 +154,19 @@ def _(MemoryKind, duckdb, mo, pl, repo_root, run_monty_sandbox):
             [[p.as_posix() for p in memory_files]],
         ).fetchall()
     else:
-        rows = duckdb.execute(
-            "SELECT 'none' AS record_id, ? AS kind, 'GENERAL_RESEARCH' AS track, "
-            "'KEEP' AS outcome, 'empty' AS cluster, "
-            "'No dual-memory records materialized yet.' AS summary",
-            [MemoryKind.IDEATION.value],
-        ).fetchall()
+        rows = []
     mem_df = pl.DataFrame(rows, schema=schema, orient="row")
+    provenance_note = (
+        "Ledger rows record campaign history and recorded campaign actions only; "
+        "they do not establish an admitted trading backtest result."
+    )
 
     sandbox_probe = run_monty_sandbox("sum(v * v for v in xs)", inputs={"xs": [2, 3, 4]})
     heading = (
         f"## Dual Persistent Memory (DuckDB/Polars) & Monty Probe (`sum(xs^2) = {sandbox_probe}`)"
     )
-    mo.vstack([mo.md(heading), mo.ui.table(mem_df)])
+    memory_body = mo.ui.table(mem_df) if rows else mo.md("**0 dual-memory records.**")
+    mo.vstack([mo.md(heading), mo.md(provenance_note), memory_body])
     return mem_df, sandbox_probe
 
 
