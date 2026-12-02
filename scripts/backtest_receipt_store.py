@@ -60,6 +60,8 @@ def _gates_pass(gates: dict[str, tm.GateResult], direction: str | None) -> bool:
             raise _Refusal("invalid_pass_measurement")
         if gate.status == "PASS":
             primary = gate.subchecks[fields[0]]
+            if fields[0] == "prewall_bounds" and not valid_pass_measurement(fields[0], gate):
+                raise _Refusal("invalid_pass_measurement")
             if (
                 required != gate.subchecks.keys()
                 or subchecks != {"PASS"}
@@ -80,7 +82,7 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
     ids = {c.cell_id for c in v.cells}
     if v.manifest_sha256 == v.holdout_manifest_sha256 or len(ids) != len(v.cells):
         raise _Refusal("invalid_pair")
-    latest_fit, earliest_holdout_max = 0, float("inf")
+    latest_fit, earliest_holdout_min = 0, tm.PREWALL_WALL_NS + 1
     for c in v.cells:
         h = c.holdout
         fit_pass = _gates_pass(c.gates, c.direction)
@@ -124,11 +126,13 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
             ):
                 raise _Refusal("inconsistent_trial_counts")
             if h.disjoint_prewall:
-                # S3 supplies maxima for both windows. It checks minima in the source manifests.
                 hold_max = h.holdout_gates[pit].subchecks["prewall_bounds"].observed
-                if hold_max is None:
+                hold_min = h.observed_min_ts_ns
+                if hold_min is None or hold_max is None:
                     raise _Refusal("invalid_holdout")
-                earliest_holdout_max = min(earliest_holdout_max, hold_max)
+                if hold_min > hold_max:
+                    raise _Refusal("overlapping_windows")
+                earliest_holdout_min = min(earliest_holdout_min, hold_min)
             net = h.holdout_gates["hftbacktest_1x_2x_cost_parity"].subchecks["net_expectancy_2x"]
             if h.status == "PASS" and not valid_holdout_expectancy(h, net):
                 raise _Refusal("inconsistent_holdout_expectancy")
@@ -152,7 +156,7 @@ def _summarize(payload: dict[str, Any], name: str) -> dict[str, Any]:
         cell_pass = passed and h.paired_verified
         if c.paired_admission_passed != cell_pass or c.export_eligible or c.fit_keep_verified:
             raise _Refusal("invalid_cell_admission")
-    if earliest_holdout_max <= latest_fit:
+    if earliest_holdout_min <= latest_fit:
         raise _Refusal("overlapping_windows")
     admitted = sum(c.paired_admission_passed for c in v.cells)
     fit_admitted = all(c.cell_admitted for c in v.cells)

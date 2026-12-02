@@ -2,16 +2,21 @@
 
 import hashlib
 import json
-import math
 import os
 import socket
 from pathlib import Path
 
 import pytest
 from notebooks.convergence_workbench import app
-from scripts.backtest_manifest_types import PREWALL_WALL_NS
+from scripts.backtest_manifest_types import PREWALL_WALL_NS, ConsumerConfig
 from scripts.verify_backtest_manifest import main as verify
-from tests.test_manifest_verifier import _valid_holdout_manifest, _valid_long_manifest
+from tests.test_manifest_verifier import (
+    FIT_END_NS,
+    HOLDOUT_START_NS,
+    _valid_holdout_manifest,
+    _valid_long_manifest,
+    _verify,
+)
 
 
 @pytest.fixture
@@ -45,6 +50,9 @@ def emit_pair(
     fit_sha = hashlib.sha256(fit_path.read_bytes()).hexdigest()
     hold_path = directory.parent / "holdout.json"
     hold = _valid_holdout_manifest(fit_sha)
+    # Exercise both sources of the earliest timestamp, including sub-float-resolution differences.
+    hold["cells"][0]["min_input_ts_ns"] += 1
+    hold["cells"][1]["min_label_start_ns"] += 1
     if holdout_means is not None:
         tier = hold["cells"][0]["2x"]
         tier["mean_bps"], tier["cpcv_oos_mean_bps"] = holdout_means
@@ -188,7 +196,7 @@ def test_pass_gate_matches_governing_measurement(receipts):
 
 
 @pytest.mark.parametrize(
-    "ordering", ["equal", "earlier", "cross_cell", "after_wall", "one_ns_after_wall"]
+    "ordering", ["equal", "earlier", "cross_cell", "rounded_wall", "one_ns_after_wall"]
 )
 def test_disjoint_holdout_requires_later_prewall_maximum(receipts, ordering):
     emit_pair(receipts)
@@ -200,9 +208,9 @@ def test_disjoint_holdout_requires_later_prewall_maximum(receipts, ordering):
     hold_gate = cell["holdout"]["holdout_gates"][pit]
     maximum = {
         "equal": fit_max,
-        "earlier": math.nextafter(fit_max, -math.inf),
-        "cross_cell": math.nextafter(fit_max, math.inf),
-        "after_wall": math.nextafter(hold_gate["effective_threshold"], math.inf),
+        "earlier": fit_max - 1,
+        "cross_cell": fit_max + 1,
+        "rounded_wall": float(PREWALL_WALL_NS),
         "one_ns_after_wall": PREWALL_WALL_NS + 1,
     }[ordering]
     hold_gate["subchecks"]["prewall_bounds"]["observed"] = hold_gate["observed"] = maximum
@@ -210,10 +218,69 @@ def test_disjoint_holdout_requires_later_prewall_maximum(receipts, ordering):
         other_fit = verdict["cells"][1]["gates"][pit]
         other_fit["subchecks"]["prewall_bounds"]["observed"] = other_fit["observed"] = maximum
     file.write_text(json.dumps(verdict))
-    reason = (
-        "invalid_pass_measurement" if ordering.endswith("after_wall") else "overlapping_windows"
-    )
+    reason = "invalid_pass_measurement" if ordering.endswith("wall") else "overlapping_windows"
     assert load(receipts) == refused("pair.json", reason)
+
+
+def test_s3_emits_exact_window_bounds(receipts):
+    expected = emit_pair(receipts)
+    verdict = json.loads((receipts / "pair.json").read_bytes())
+    for cell in verdict["cells"]:
+        hold = cell["holdout"]
+        pit = "pit_causal_wall_2026_10_15"
+        for gates, end in [(cell["gates"], FIT_END_NS), (hold["holdout_gates"], PREWALL_WALL_NS)]:
+            for bounds in [gates[pit], gates[pit]["subchecks"]["prewall_bounds"]]:
+                assert type(bounds["observed"]) is int and bounds["observed"] == end
+                assert type(bounds["effective_threshold"]) is int
+                assert bounds["effective_threshold"] == PREWALL_WALL_NS
+        assert type(hold["observed_min_ts_ns"]) is int
+        assert hold["observed_min_ts_ns"] == HOLDOUT_START_NS == FIT_END_NS + 1
+    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+
+
+@pytest.mark.parametrize("field", ["observed", "effective_threshold"])
+@pytest.mark.parametrize("summary_only", [False, True])
+@pytest.mark.parametrize("value", [float(PREWALL_WALL_NS), float(HOLDOUT_START_NS)])
+def test_rounded_pit_timestamp_is_refused(receipts, field, summary_only, value):
+    emit_pair(receipts)
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    gate = verdict["cells"][0]["holdout"]["holdout_gates"]["pit_causal_wall_2026_10_15"]
+    gate[field] = value
+    if not summary_only:
+        gate["subchecks"]["prewall_bounds"][field] = value
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "invalid_pass_measurement")
+
+
+@pytest.mark.parametrize(
+    ("minimum", "reason"),
+    [
+        (FIT_END_NS, "overlapping_windows"),
+        (FIT_END_NS - 1, "overlapping_windows"),
+        (float(HOLDOUT_START_NS), "invalid_receipt"),
+        (True, "invalid_receipt"),
+        (None, "invalid_holdout"),
+    ],
+)
+def test_disjoint_claim_requires_exact_later_holdout_minimum(receipts, minimum, reason):
+    emit_pair(receipts)
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    verdict["cells"][0]["holdout"]["observed_min_ts_ns"] = minimum
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", reason)
+
+
+def test_disjoint_minimum_cannot_exceed_its_own_maximum(receipts):
+    emit_pair(receipts)
+    file = receipts / "pair.json"
+    verdict = json.loads(file.read_bytes())
+    gate = verdict["cells"][0]["holdout"]["holdout_gates"]["pit_causal_wall_2026_10_15"]
+    gate["observed"] = gate["subchecks"]["prewall_bounds"]["observed"] = HOLDOUT_START_NS + 1
+    verdict["cells"][0]["holdout"]["observed_min_ts_ns"] = HOLDOUT_START_NS + 2
+    file.write_text(json.dumps(verdict))
+    assert load(receipts) == refused("pair.json", "overlapping_windows")
 
 
 def test_paired_reconciled_trial_counts_agree(receipts):
@@ -237,47 +304,73 @@ def test_disjoint_claim_covers_registered_fit_cell_missing_from_holdout(receipts
     assert hold["disjoint_prewall"] and fit_only["holdout"]["holdout_gates"] is None
     fit_gate = fit_only["gates"][pit]
     fit_gate["observed"] = fit_gate["subchecks"]["prewall_bounds"]["observed"] = hold[
-        "holdout_gates"
-    ][pit]["observed"]
+        "observed_min_ts_ns"
+    ]
     file.write_text(json.dumps(verdict))
     assert load(receipts) == refused("pair.json", "overlapping_windows")
 
 
-@pytest.mark.parametrize(
-    ("mean", "net_threshold", "hold_threshold", "accept"),
-    [
-        (1.0, 0.0, 0.0, False),
-        (16.76, 0.0, 0.0, True),
-        (18.26, 3.0, 2.0, False),
-        (18.26, 2.0, 3.0, True),
-    ],
-)
-def test_holdout_mean_reconciles_with_net_expectancy(
-    receipts, mean, net_threshold, hold_threshold, accept
-):
+@pytest.mark.parametrize(("net", "hold", "effective"), [(3, 2, 16.76), (2, 3, 16.76), (3, 18, 18)])
+def test_s3_and_s4_admit_mean_above_both_configured_floors(receipts, net, hold, effective):
+    expected = emit_pair(receipts, config={"min_mean_bps_2x": net, "holdout_min_mean_bps_2x": hold})
+    verdict = json.loads((receipts / "pair.json").read_bytes())
+    assert verdict["paired_admission_passed"]
+    for cell in verdict["cells"]:
+        assert cell["holdout"]["observed"] == 18.26
+        assert cell["holdout"]["effective_threshold"] == effective
+    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+
+
+def test_s3_reports_higher_net_floor_for_holdout(receipts):
+    source = _valid_holdout_manifest("a" * 64)
+    cfg = ConsumerConfig(
+        expected_reconciled_trials=176, min_mean_bps_2x=18, holdout_min_mean_bps_2x=2
+    )
+    hold = _verify(source, config=cfg)["cells"][0]["holdout"]
+    assert hold["status"] == "PASS" and hold["observed"] == 18.26
+    assert hold["effective_threshold"] == 18
+
+
+@pytest.mark.parametrize(("mean", "hold_floor"), [(1.0, 0.0), (16.76, 0.0), (18, 18)])
+def test_real_low_expectancy_holdout_is_nonadmitted(receipts, mean, hold_floor):
     expected = emit_pair(
         receipts,
-        config={
-            "min_mean_bps_2x": net_threshold,
-            "holdout_min_mean_bps_2x": hold_threshold,
-        },
+        holdout_fault="expectancy",
+        holdout_means=(mean, 0.75),
+        config={"holdout_min_mean_bps_2x": hold_floor},
     )
+    source = json.loads((receipts.parent / "holdout.json").read_bytes())
+    verdict = _verify(
+        source,
+        config=ConsumerConfig(expected_reconciled_trials=176, holdout_min_mean_bps_2x=hold_floor),
+    )
+    assert verdict["cells"][0]["holdout"]["status"] == "FAIL"
+    assert not verdict["cells"][0]["cell_admitted"] and not verdict["overall_admitted"]
+    assert expected["overall_status"] == "REJECTED" and not expected["paired_admission_passed"]
+    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+
+
+@pytest.mark.parametrize(
+    ("mean", "floor", "net_observed", "net_floor", "reason"),
+    [
+        (1, 0, 0.75, 0, "invalid_pass_measurement"),
+        (16.76, 16.76, 0.75, 0, "invalid_pass_measurement"),
+        (18, 16.76, 18.1, 0, "inconsistent_holdout_expectancy"),
+        (18.26, 16.76, 18.1, 18, "inconsistent_holdout_expectancy"),
+    ],
+)
+def test_forged_holdout_expectancy_pass_is_refused(
+    receipts, mean, floor, net_observed, net_floor, reason
+):
+    emit_pair(receipts)
     file = receipts / "pair.json"
     verdict = json.loads(file.read_bytes())
     hold = verdict["cells"][0]["holdout"]
-    hold["observed"] = mean
+    hold.update(observed=mean, effective_threshold=floor)
     net = hold["holdout_gates"]["hftbacktest_1x_2x_cost_parity"]["subchecks"]["net_expectancy_2x"]
-    assert net["observed"] == 16.76
+    net.update(observed=net_observed, effective_threshold=net_floor)
     file.write_text(json.dumps(verdict))
-    if accept:
-        assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
-    else:
-        assert load(receipts) == refused("pair.json", "inconsistent_holdout_expectancy")
-
-
-def test_holdout_uses_this_studys_measured_minimum(receipts):
-    expected = emit_pair(receipts, holdout_means=(1.0, 0.75))
-    assert load(receipts) == {"rows": [expected], "rejected": [], "status": "OK"}
+    assert load(receipts) == refused("pair.json", reason)
 
 
 @pytest.mark.parametrize("leg", ["fit", "holdout"])

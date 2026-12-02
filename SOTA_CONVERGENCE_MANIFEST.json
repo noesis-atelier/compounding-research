@@ -177,9 +177,9 @@
     "upstream_md": "c815c799ede42d73c2ee89c521977a191e3a23674acb9b3c69f4e58e796a1875",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932",
-    "verifier": "db3dd44040cc1b51481fbc5be5d77746a2851ea1d7c42aefe42f7fe50c1bf6c9"
+    "verifier": "14de27586de46039904492528649c9d5e4105a8afa87f0b6f79f50ef75546bea"
   },
-  "manifest_sha256": "af9f11d4fc44e52e098572c06a404c0fb509da393602217a8c204926b584f880",
+  "manifest_sha256": "c8b83b801609fd7349dbff98420e5e38080a974e7f33fb9258761a1de38b49ce",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

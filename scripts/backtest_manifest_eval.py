@@ -26,9 +26,11 @@ PASS, FAIL, DISCARD = tm.PASS, tm.FAIL, tm.DISCARD
 
 def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
     """Check the observable portion of an S3 PASS against its reported effective threshold."""
+    x, limit = score.observed, score.effective_threshold
+    if check == "prewall_bounds" and not (type(x) is int and type(limit) is int):
+        return False
     if score.status != "PASS":
         return True
-    x, limit = score.observed, score.effective_threshold
     if x is None or limit is None or score.threshold_source not in ("consumer", "producer", "both"):
         return False
     if check in ("bar_close", "finra_t1_lag", "sec_acceptance", "local_and_manifest_ports"):
@@ -37,7 +39,9 @@ def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
         return x == limit == 1
     if check in ("pbo", "doubleml", "joint_spa"):
         return 0 <= x < limit <= 1 and (check == "pbo" or limit < 1)
-    if check in ("net_expectancy_2x", "oos_p05", "holdout"):
+    if check == "holdout":
+        return x > limit >= tm.HOLDOUT_MIN_MEAN_BPS_2X
+    if check in ("net_expectancy_2x", "oos_p05"):
         return x > limit
     if check == "vol_gating_ablation":
         return x > limit == 0
@@ -48,12 +52,7 @@ def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
     if check == "drawdown_fuse":
         return 0 <= x <= limit <= tm.IMMUTABLE_MAX_DRAWDOWN_ABS_PCT and limit > 0
     if check == "prewall_bounds":
-        wall = tm.PREWALL_WALL_NS
-        # S3 emits floats, which round the inclusive wall to the next nanosecond.
-        return 0 < x <= limit and all(
-            t.is_integer() and t <= (wall if isinstance(t, int) else float(wall))
-            for t in (x, limit)
-        )
+        return 1 <= x <= limit <= tm.PREWALL_WALL_NS
     if check in ("cpcv_structure", "n_trials_cumulative"):
         return x.is_integer() and x == limit and x > 0
     if check in ("oos_paths", "samples"):
@@ -70,7 +69,7 @@ def valid_pass_measurement(check: str, score: tm.ScoreVerdict) -> bool:
 
 
 def valid_holdout_expectancy(holdout: tm.ScoreVerdict, net: tm.ScoreVerdict) -> bool:
-    """The 2x mean must cover S3's reported min(mean, CPCV mean) and both admission floors."""
+    """Require the S3 floor, mean > floor, and mean >= the reported min(mean, CPCV mean)."""
     mean, floor = holdout.observed, holdout.effective_threshold
     minimum, net_floor = net.observed, net.effective_threshold
     return (
@@ -79,7 +78,7 @@ def valid_holdout_expectancy(holdout: tm.ScoreVerdict, net: tm.ScoreVerdict) -> 
         and mean >= minimum
         and floor is not None
         and net_floor is not None
-        and mean > floor >= net_floor
+        and mean > floor == pitm.holdout_mean_floor(floor, net_floor)
     )
 
 
@@ -244,6 +243,8 @@ def evaluate_cell_verdict(
     )
     stress_ok = stress["status"] in (PASS.value, "UNAVAILABLE_NO_FIT_VINTAGE")
     admitted = (not ineligible) and (not unk_pg) and all_7 and ee_ok and vol_ok and stress_ok
+    if m.window == "HOLDOUT":
+        admitted = admitted and holdout["status"] == PASS.value
     ec = c.early_entry_control
     cand = ec.early_oos_mean_bps_2x if ec is not None else None
     base = ec.control_mean_bps_2x if ec is not None else None

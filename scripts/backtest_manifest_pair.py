@@ -171,7 +171,8 @@ def _evaluate_paired_verdict(
     for fv in fit_v["cells"]:
         cid = fv["cell_id"]
         hv = hv_cells.get(cid)
-        c_errs = _cell_pair_errors(f_cells[cid], h_cells.get(cid), hv, hs, he, m_errs)
+        hc = h_cells.get(cid)
+        c_errs = _cell_pair_errors(f_cells[cid], hc, hv, hs, he, m_errs)
         fit_pit_ok = fv["gates"]["pit_causal_wall_2026_10_15"]["status"] == tm.PASS.value
         hold_pit_ok = (
             hv is not None and hv["gates"]["pit_causal_wall_2026_10_15"]["status"] == tm.PASS.value
@@ -198,6 +199,11 @@ def _evaluate_paired_verdict(
             "disjoint_prewall": dp_ok,
             "paired_verified": cell_pair_ok,
             "holdout_manifest_sha256": hold_sha,
+            "observed_min_ts_ns": (
+                min(hc.min_input_ts_ns, hc.min_label_start_ns)
+                if hc and hc.min_input_ts_ns is not None and hc.min_label_start_ns is not None
+                else None
+            ),
             "pair_errors": c_errs,
             "holdout_gates": hv["gates"] if hv is not None else None,
         }

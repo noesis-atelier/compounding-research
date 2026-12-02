@@ -192,9 +192,7 @@ def eval_pit_gate(
     )
     bst = FAIL if bad else (DISCARD if miss else PASS)
     bnote = "; ".join(bad) if bad else ("Missing chronological bounds" if miss else "OK")
-    cks: dict[str, dict[str, Any]] = {
-        "prewall_bounds": tm.sc(bst, float(mx), float(eff_wall), "consumer", bnote)
-    }
+    cks: dict[str, dict[str, Any]] = {"prewall_bounds": tm.sc(bst, mx, eff_wall, "consumer", bnote)}
     if m.catalog_snapshot_sha256 is None:
         cks["catalog_snapshot"] = tm.sc(
             DISCARD, None, 1.0, "consumer", "Missing catalog_snapshot_sha256"
@@ -226,10 +224,15 @@ def eval_pit_gate(
     return tm.agg("pit_causal_wall_2026_10_15", cks, c.producer_gates, "prewall_bounds")
 
 
+def holdout_mean_floor(holdout_floor: float, net_floor: float) -> float:
+    return max(tm.HOLDOUT_MIN_MEAN_BPS_2X, holdout_floor, net_floor)
+
+
 def eval_holdout(
     m: sm.BacktestManifest, c: sm.CellEvidence, cfg: tm.ConsumerConfig, pit_st: str
 ) -> dict[str, Any]:
-    sp, thr = m.split_config, cfg.holdout_min_mean_bps_2x
+    sp = m.split_config
+    thr = holdout_mean_floor(cfg.holdout_min_mean_bps_2x, cfg.min_mean_bps_2x)
     eff_wall, eff_cut = _effective_wall(m, cfg)
     fit_b, hold_b = _split_bounds(sp, eff_wall, eff_cut)
     fit_e_dt, (hold_s_ns, hold_e_ns, _, _) = fit_b[3], hold_b

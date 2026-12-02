@@ -13,6 +13,7 @@ from sota_convergence.contracts import GateStatus
 
 PREWALL_CUTOFF_DATE = "2026-10-15"
 PREWALL_WALL_NS = 1_792_108_799_999_999_999
+HOLDOUT_MIN_MEAN_BPS_2X = 16.76
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 VERDICT_SCHEMA_VERSION = "compounding.backtest-verdict.v1"
 IMMUTABLE_MAX_STOP_FRAC = 0.02
@@ -107,6 +108,7 @@ class GateResult(ScoreVerdict):
 
 
 class PairedHoldout(ScoreVerdict):
+    observed_min_ts_ns: TimestampNs | None
     disjoint_prewall: bool
     paired_verified: bool
     holdout_manifest_sha256: Hex64
@@ -197,7 +199,7 @@ class ConsumerConfig(StrictModel):
     require_vol_gating_ablation: bool = True
     stress_min_mean_bps_2x: BoundedFloat = 0.0
     holdout_min_trades: PosInt = 16
-    holdout_min_mean_bps_2x: BoundedFloat = 0.0
+    holdout_min_mean_bps_2x: BoundedFloat = HOLDOUT_MIN_MEAN_BPS_2X
 
 
 def rmin(consumer: float, producer: float | None) -> tuple[float, str, bool]:
