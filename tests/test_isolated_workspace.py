@@ -197,9 +197,18 @@ def test_provision_isolated_workspace_end_to_end_without_network(
             assert (dest / rel).is_file(), f"Missing {rel}"
 
         codex_cfg = tomllib.loads((dest / ".codex" / "config.toml").read_text("utf-8"))
+        assert codex_cfg["model"] == "gpt-6.2-sol"
+        assert codex_cfg["model_reasoning_effort"] == "high"
+        assert codex_cfg["service_tier"] == "default"
+        assert codex_cfg["features"]["fast_mode"] is False
         assert codex_cfg["features"]["multi_agent_v2"] is True
         assert "codebase-memory" not in codex_cfg["mcp_servers"]
         assert "codebase-memory-mcp" in codex_cfg["mcp_servers"]
+
+        iso_lanes = yaml.safe_load((dest / "convergence-lanes.yaml").read_text("utf-8"))
+        assert iso_lanes["agents"]["codex"]["model"] == "gpt-6.2-sol"
+        assert iso_lanes["agents"]["codex"]["reasoning_effort"] == "high"
+        assert iso_lanes["agents"]["codex"]["service_tier"] == "default"
 
         oc_cfg = json.loads((dest / "opencode.json").read_text("utf-8"))
         assert oc_cfg["model"] == "anthropic/claude-opus-5-5"
@@ -271,7 +280,10 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         assert len(dispatches) == 3
         assert all("--run run-stub-123" in d for d in dispatches)
         assert any("--agent claude" in d and "--model claude-fable-5-2" in d for d in dispatches)
-        assert any("--agent codex" in d and "--model gpt-6.2-astra" in d for d in dispatches)
+        assert any(
+            "--agent codex" in d and "--model gpt-6.2-sol" in d and "--effort high" in d
+            for d in dispatches
+        )
         assert any(
             "--agent antigravity" in d and "--model gemini-4-neon-xhigh" in d for d in dispatches
         )
@@ -286,6 +298,13 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         )
         assert a_proc.returncode == 0
         agent_calls = log_file.read_text(encoding="utf-8").splitlines()
+        assert any(
+            "agent launch" in c
+            and "--agent codex" in c
+            and "--model gpt-6.2-sol" in c
+            and "--effort high" in c
+            for c in agent_calls
+        )
         assert any(
             "agent launch" in c
             and "--agent antigravity" in c

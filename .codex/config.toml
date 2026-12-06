@@ -1,10 +1,11 @@
 # Project-level OpenAI Codex CLI configuration (compounding-research)
-model = "gpt-6.2-astra"
-model_reasoning_effort = "xhigh"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+service_tier = "default"
 sandbox_mode = "workspace-write"
 
 [features]
-fast_mode = true
+fast_mode = false
 multi_agent_v2 = true
 memories = true
 

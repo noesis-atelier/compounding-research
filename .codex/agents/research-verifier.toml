@@ -1,6 +1,6 @@
 name = "research-verifier"
 description = "Read-only verifier auditing convergence_audit.py, PIT cutoffs, Marimo notebooks, Inspect evals, and zero broker-port bleed."
-model = "gpt-6.2-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 Follow canonical AGENTS.md.

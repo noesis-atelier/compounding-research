@@ -213,6 +213,10 @@ def test_pre_push_hook_and_multi_runtime_isolation() -> None:
         allowed_root = Path(cfg_servers["codebase-memory-mcp"]["env"]["CBM_ALLOWED_ROOT"])
         assert allowed_root.resolve() == ROOT.resolve()
     assert oc_cfg["mcp"]["nautilus-engine"]["enabled"] is False
+    assert codex_cfg["model"] == "gpt-6.2-sol"
+    assert codex_cfg["model_reasoning_effort"] == "high"
+    assert codex_cfg["service_tier"] == "default"
+    assert codex_cfg["features"]["fast_mode"] is False
     assert codex_cfg["mcp_servers"]["nautilus-engine"]["enabled"] is False
 
     bash_bin = shutil.which("bash")
