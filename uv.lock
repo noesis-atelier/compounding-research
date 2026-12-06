@@ -4228,7 +4228,7 @@ wheels = [
 
 [[package]]
 name = "skillevaluator"
-version = "1.2.1"
+version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bandit" },
@@ -4237,15 +4237,16 @@ dependencies = [
     { name = "jinja2" },
     { name = "markdown-it-py" },
     { name = "packaging" },
+    { name = "pathspec" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "regex" },
     { name = "rich" },
     { name = "uv" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3a/6b/6110b688150b49166de6ab335f586587193e51f773258aff8ed5e399e099/skillevaluator-1.2.1.tar.gz", hash = "sha256:91995da67ee769d2d5dfcf88153328f2dd509affb217fd7685eb015cb258e38b", size = 3645050, upload-time = "2026-11-25T19:50:41.602Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/60/ef648490e87186db5c2eed9683495cf1c107f323017a245ba5b3e59cdb14/skillevaluator-1.3.1.tar.gz", hash = "sha256:c13848062468c9d9930aaa6c8c79ead8526045805b92906e08570941e17bb9f4", size = 3759742, upload-time = "2026-12-01T07:30:46.394Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6c/85/a997485438ff09f5b1f5ddc2c225f01c7144004be806772db17301d443d9/skillevaluator-1.2.1-py3-none-any.whl", hash = "sha256:cfdd052adbcab802151017b3a283cbdeda33f80a71472ba193c8c1ffccc9cb9b", size = 2947983, upload-time = "2026-11-25T19:50:20.906Z" },
+    { url = "https://files.pythonhosted.org/packages/21/8f/c8e3f6b1b39b87159ad5acc8d2e140061120a8c394c1c78257cd2e182569/skillevaluator-1.3.1-py3-none-any.whl", hash = "sha256:84aaf8dfbe1a8869d9fcd67029d4c6af78fcf043f2260f4955b58f5ef39d61fe", size = 3028981, upload-time = "2026-12-01T07:30:26.041Z" },
 ]
 
 [[package]]
