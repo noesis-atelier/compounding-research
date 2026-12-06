@@ -58,6 +58,36 @@ def _opt_values(tokens: list[str], flag: str) -> list[str]:
     return vals
 
 
+def _assert_flag_absent(tokens: list[str], flag: str) -> None:
+    assert not any(tok == flag or tok.startswith(f"{flag}=") for tok in tokens), (
+        f"Unexpected forbidden option {flag} in {tokens!r}"
+    )
+    assert _opt_values(tokens, flag) == []
+
+
+def test_assert_flag_absent_rejects_all_title_forms_and_accepts_valid_run_create() -> None:
+    valid_argv = [
+        "orchestration",
+        "run-create",
+        "--environment",
+        "local",
+        "--objective",
+        "test-isolated-lab :: isolated-baseline",
+        "--json",
+    ]
+    assert _opt_values(valid_argv, "--objective") == ["test-isolated-lab :: isolated-baseline"]
+    _assert_flag_absent(valid_argv, "--title")
+
+    for forbidden_argv in (
+        [*valid_argv, "--title"],
+        [*valid_argv, "--title", "Legacy Title"],
+        [*valid_argv, "--title=Legacy Title"],
+        [*valid_argv, "--title="],
+    ):
+        with pytest.raises(AssertionError):
+            _assert_flag_absent(forbidden_argv, "--title")
+
+
 def test_compute_ports_rejects_zero_and_collisions() -> None:
     for bad_offset in (0, -5, 549, 786, 788, 56001):
         with pytest.raises(ValueError):
@@ -297,7 +327,7 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         run_create = [c for c in calls if c[:2] == ["orchestration", "run-create"]]
         assert len(run_create) == 1
         assert len(_opt_values(run_create[0], "--objective")) == 1
-        assert "--title" not in run_create[0]
+        _assert_flag_absent(run_create[0], "--title")
         dispatches = [c for c in calls if c[:2] == ["orchestration", "worker-start"]]
         assert len(dispatches) == 3
         assert all(_opt_values(d, "--run") == ["run-stub-123"] for d in dispatches)
