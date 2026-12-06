@@ -616,3 +616,10 @@ def test_codex_and_claude_standard_normal_speed_defaults() -> None:
     assert tmpl_codex["model_reasoning_effort"] == "high"
     assert tmpl_codex["service_tier"] == "default"
     assert tmpl_codex["features"]["fast_mode"] is False
+
+    tmpl_claude_path = (
+        REPO_ROOT / "templates" / "isolated_workspace" / ".claude" / "settings.json.tmpl"
+    )
+    tmpl_claude = json.loads(tmpl_claude_path.read_text(encoding="utf-8"))
+    assert tmpl_claude["fastMode"] is False
+    assert "hooks" not in tmpl_claude

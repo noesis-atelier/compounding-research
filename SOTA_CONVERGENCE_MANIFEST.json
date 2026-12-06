@@ -172,7 +172,7 @@
     "prek_toml": "ed50268d631451ea4667fd31109f7d69e7726c56a99b28d154f45870650b5dc6",
     "pyproject_toml": "c545ae9a427cb35675d3e257f03b7299453ae6c457fcce8e82ca5db9d319aa53",
     "src_sha256": "28b1b95c4c2297f1dd0cac0bf9aeb66c301a3f59a5d7eee7d6ae901ed6841b58",
-    "templates_sha256": "a84d6413ce80ea1d827a84ae098944b08af367e1d3906e9ce8ead6bce4a5678a",
+    "templates_sha256": "229b0a8b1572c1eb7813a5f25a79ca80d64351421cdf2addc90ca242c9e54225",
     "trading_prereg_v1": "731bf190a78786d06d449a86a27923ed2a23b3834ae7d1fb457ff8101dc78dbf",
     "upstream_map_toml": "25e70d0de81fb781cdf84670196b4b8c0d9dd77aea14c0855d5905c75c16cdbc",
     "upstream_md": "a8ef9a079a7f4b62982b28dc848842cb2cb84d0e879165dfcfcca0d47980e7a0",
@@ -180,7 +180,7 @@
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932",
     "verifier": "b2beeb22b91a817014015ccc74bbf4b7b7479d13c3df71c22189cdb993538879"
   },
-  "manifest_sha256": "4b5d34aa19ca0c4f11a524a7b6fdf4fd24ef2796abdd49bc0ca2d940e2b47fc0",
+  "manifest_sha256": "52dea463e890bba0c6df4c7ba435140814e5ceff88ecbdf34b8df81bbf1ae5ec",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",

@@ -200,6 +200,7 @@ def test_dagster_assets_and_inspect_eval(
 
 def test_pre_push_hook_and_multi_runtime_isolation() -> None:
     mcp_cfg = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
+    claude_cfg = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     gem_cfg = json.loads((ROOT / ".gemini" / "settings.json").read_text(encoding="utf-8"))
     agy_cfg = json.loads((ROOT / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
     oc_cfg = json.loads((ROOT / "opencode.json").read_text(encoding="utf-8"))
@@ -212,6 +213,8 @@ def test_pre_push_hook_and_multi_runtime_isolation() -> None:
         assert "codebase-memory" not in cfg_servers
         allowed_root = Path(cfg_servers["codebase-memory-mcp"]["env"]["CBM_ALLOWED_ROOT"])
         assert allowed_root.resolve() == ROOT.resolve()
+    assert claude_cfg["fastMode"] is False
+    assert "hooks" not in claude_cfg
     assert oc_cfg["mcp"]["nautilus-engine"]["enabled"] is False
     assert codex_cfg["model"] == "gpt-6.2-sol"
     assert codex_cfg["model_reasoning_effort"] == "high"
