@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -43,6 +44,48 @@ def _make_tree_writable(root: Path) -> None:
                     item.chmod(item.stat().st_mode | stat.S_IWUSR)
             except FileNotFoundError:
                 continue
+
+
+def _opt_values(tokens: list[str], flag: str) -> list[str]:
+    assert not any(tok.startswith(f"{flag}=") for tok in tokens), (
+        f"Unexpected inline option form for {flag} in {tokens!r}"
+    )
+    vals: list[str] = []
+    for i, tok in enumerate(tokens):
+        if tok == flag:
+            assert i + 1 < len(tokens), f"Missing value for {flag} in {tokens!r}"
+            vals.append(tokens[i + 1])
+    return vals
+
+
+def _assert_flag_absent(tokens: list[str], flag: str) -> None:
+    assert not any(tok == flag or tok.startswith(f"{flag}=") for tok in tokens), (
+        f"Unexpected forbidden option {flag} in {tokens!r}"
+    )
+    assert _opt_values(tokens, flag) == []
+
+
+def test_assert_flag_absent_rejects_all_title_forms_and_accepts_valid_run_create() -> None:
+    valid_argv = [
+        "orchestration",
+        "run-create",
+        "--environment",
+        "local",
+        "--objective",
+        "test-isolated-lab :: isolated-baseline",
+        "--json",
+    ]
+    assert _opt_values(valid_argv, "--objective") == ["test-isolated-lab :: isolated-baseline"]
+    _assert_flag_absent(valid_argv, "--title")
+
+    for forbidden_argv in (
+        [*valid_argv, "--title"],
+        [*valid_argv, "--title", "Legacy Title"],
+        [*valid_argv, "--title=Legacy Title"],
+        [*valid_argv, "--title="],
+    ):
+        with pytest.raises(AssertionError):
+            _assert_flag_absent(forbidden_argv, "--title")
 
 
 def test_compute_ports_rejects_zero_and_collisions() -> None:
@@ -187,6 +230,7 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         for rel in (
             "orca.yaml",
             "convergence-lanes.yaml",
+            ".claude/settings.json",
             ".codex/config.toml",
             "opencode.json",
             ".gemini/settings.json",
@@ -196,10 +240,23 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         ):
             assert (dest / rel).is_file(), f"Missing {rel}"
 
+        claude_cfg = json.loads((dest / ".claude" / "settings.json").read_text("utf-8"))
+        assert claude_cfg["fastMode"] is False
+        assert "hooks" not in claude_cfg
+
         codex_cfg = tomllib.loads((dest / ".codex" / "config.toml").read_text("utf-8"))
+        assert codex_cfg["model"] == "gpt-6.2-sol"
+        assert codex_cfg["model_reasoning_effort"] == "high"
+        assert codex_cfg["service_tier"] == "default"
+        assert codex_cfg["features"]["fast_mode"] is False
         assert codex_cfg["features"]["multi_agent_v2"] is True
         assert "codebase-memory" not in codex_cfg["mcp_servers"]
         assert "codebase-memory-mcp" in codex_cfg["mcp_servers"]
+
+        iso_lanes = yaml.safe_load((dest / "convergence-lanes.yaml").read_text("utf-8"))
+        assert iso_lanes["agents"]["codex"]["model"] == "gpt-6.2-sol"
+        assert iso_lanes["agents"]["codex"]["reasoning_effort"] == "high"
+        assert iso_lanes["agents"]["codex"]["service_tier"] == "default"
 
         oc_cfg = json.loads((dest / "opencode.json").read_text("utf-8"))
         assert oc_cfg["model"] == "anthropic/claude-opus-5-5"
@@ -238,7 +295,11 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         orca_stub = stub_bin / "orca"
         orca_stub.write_text(
             "#!/usr/bin/env bash\n"
-            f'printf "%s\\n" "$*" >> "{log_file}"\n'
+            f"{shlex.quote(sys.executable)} -c "
+            "'import json, sys; "
+            'fh = open(sys.argv[1], "a", encoding="utf-8"); '
+            'fh.write(json.dumps(sys.argv[2:]) + "\\n"); fh.close()\' '
+            f'{shlex.quote(str(log_file))} "$@"\n'
             'if [[ "$1" == "orchestration" && "$2" == "run-create" ]]; then\n'
             '  printf \'{"ok":true,"result":{"runId":"run-stub-123"}}\\n\'\n'
             "else\n"
@@ -262,19 +323,23 @@ def test_provision_isolated_workspace_end_to_end_without_network(
             check=True,
         )
         assert "run-stub-123" in w_proc.stdout
-        calls = log_file.read_text(encoding="utf-8").splitlines()
-        run_create = [c for c in calls if "run-create" in c]
+        calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+        run_create = [c for c in calls if c[:2] == ["orchestration", "run-create"]]
         assert len(run_create) == 1
-        assert "--objective" in run_create[0]
-        assert "--title" not in run_create[0]
-        dispatches = [c for c in calls if "worker-start" in c]
+        assert len(_opt_values(run_create[0], "--objective")) == 1
+        _assert_flag_absent(run_create[0], "--title")
+        dispatches = [c for c in calls if c[:2] == ["orchestration", "worker-start"]]
         assert len(dispatches) == 3
-        assert all("--run run-stub-123" in d for d in dispatches)
-        assert any("--agent claude" in d and "--model claude-fable-5-2" in d for d in dispatches)
-        assert any("--agent codex" in d and "--model gpt-6.2-astra" in d for d in dispatches)
-        assert any(
-            "--agent antigravity" in d and "--model gemini-4-neon-xhigh" in d for d in dispatches
-        )
+        assert all(_opt_values(d, "--run") == ["run-stub-123"] for d in dispatches)
+        expected_lane_opts = [
+            (["claude"], ["claude-fable-5-2"], ["xhigh"]),
+            (["codex"], ["gpt-6.2-sol"], ["high"]),
+            (["antigravity"], ["gemini-4-neon-xhigh"], ["xhigh"]),
+        ]
+        assert [
+            (_opt_values(d, "--agent"), _opt_values(d, "--model"), _opt_values(d, "--effort"))
+            for d in dispatches
+        ] == expected_lane_opts
 
         a_proc = subprocess.run(
             [bash_bin, str(dest / "scripts" / "launch_lanes.sh"), "--mode", "agents"],
@@ -285,13 +350,15 @@ def test_provision_isolated_workspace_end_to_end_without_network(
             check=True,
         )
         assert a_proc.returncode == 0
-        agent_calls = log_file.read_text(encoding="utf-8").splitlines()
-        assert any(
-            "agent launch" in c
-            and "--agent antigravity" in c
-            and "--model gemini-4-neon-xhigh" in c
-            for c in agent_calls
-        )
+        agent_calls = [
+            json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()
+        ]
+        launches = [c for c in agent_calls if c[:2] == ["agent", "launch"]]
+        assert len(launches) == 3
+        assert [
+            (_opt_values(c, "--agent"), _opt_values(c, "--model"), _opt_values(c, "--effort"))
+            for c in launches
+        ] == expected_lane_opts
     finally:
         _make_tree_writable(dest)
         cbm_rt = info["cbm_runtime_dir"] if "info" in locals() else None

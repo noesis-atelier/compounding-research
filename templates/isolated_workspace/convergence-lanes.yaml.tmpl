@@ -19,8 +19,9 @@ agents:
     effort: xhigh
     role: primary-author
   codex:
-    model: gpt-6.2-astra
-    reasoning_effort: xhigh
+    model: gpt-6.2-sol
+    reasoning_effort: high
+    service_tier: default
     role: adversarial-critic
   opencode:
     model: anthropic/claude-opus-5-5
@@ -127,8 +128,8 @@ lanes:
     review_chain: [codex, opencode, antigravity]
     models:
       primary: claude:claude-fable-5-2
-      secondary: codex:gpt-6.2-astra
-      reviewer: codex:gpt-6.2-astra
+      secondary: codex:gpt-6.2-sol
+      reviewer: codex:gpt-6.2-sol
       fallback: opencode:anthropic/claude-opus-5-5
     skills:
       - orca-cli
@@ -175,7 +176,7 @@ lanes:
       primary: claude:claude-fable-5-2
       secondary: antigravity:gemini-4-neon-xhigh
       reviewer: antigravity:gemini-4-neon-xhigh
-      fallback: codex:gpt-6.2-astra
+      fallback: codex:gpt-6.2-sol
     skills:
       - orca-cli
       - orchestration
