@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import stat
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -163,7 +164,7 @@ def test_orca_accepts_list_fallback(tmp_path: Path) -> None:
     def _mut(orca: dict[str, Any]) -> None:
         orca["lanes"][0]["models"]["fallback"] = [
             "antigravity:gemini-4-neon-xhigh",
-            "codex:gpt-6.2-astra",
+            "codex:gpt-6.2-sol",
         ]
 
     assert _mutate_orca(tmp_path, _mut) == []
@@ -554,7 +555,7 @@ def test_orca_lanes_exact_pinned_models_and_skills_bijection() -> None:
     pinned = {aid: cfg["model"] for aid, cfg in lanes_doc["agents"].items()}
     assert pinned == {
         "claude": "claude-fable-5-2",
-        "codex": "gpt-6.2-astra",
+        "codex": "gpt-6.2-sol",
         "opencode": "anthropic/claude-opus-5-5",
         "antigravity": "gemini-4-neon-xhigh",
     }
@@ -574,3 +575,51 @@ def test_orca_lanes_exact_pinned_models_and_skills_bijection() -> None:
                 assert mid == pinned[ag], f"{lane['id']} models.{slot} drifted: {ref!r}"
                 checked_refs += 1
     assert checked_refs == 16
+
+
+def test_codex_and_claude_standard_normal_speed_defaults() -> None:
+    codex_cfg = tomllib.loads((REPO_ROOT / ".codex" / "config.toml").read_text(encoding="utf-8"))
+    assert codex_cfg["model"] == "gpt-6.2-sol"
+    assert codex_cfg["model_reasoning_effort"] == "high"
+    assert codex_cfg["service_tier"] == "default"
+    assert codex_cfg["features"]["fast_mode"] is False
+
+    agent_files = sorted((REPO_ROOT / ".codex" / "agents").glob("*.toml"))
+    assert [p.name for p in agent_files] == [
+        "research-architect.toml",
+        "research-integrator.toml",
+        "research-verifier.toml",
+    ]
+    for agent_path in agent_files:
+        agent_cfg = tomllib.loads(agent_path.read_text(encoding="utf-8"))
+        assert agent_cfg["model"] == "gpt-6.2-sol", agent_path.name
+        assert agent_cfg["model_reasoning_effort"] == "high", agent_path.name
+        assert agent_cfg.get("service_tier", "default") == "default", agent_path.name
+        assert agent_cfg.get("features", {}).get("fast_mode", False) is False, agent_path.name
+
+    claude_cfg = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert claude_cfg["fastMode"] is False
+    assert "hooks" not in claude_cfg
+    assert claude_cfg["teammateMode"] == "in-process"
+    assert set(claude_cfg["enabledMcpjsonServers"]) == {"codebase-memory", "xerj"}
+
+    lanes_doc = yaml.safe_load((REPO_ROOT / "convergence-lanes.yaml").read_text(encoding="utf-8"))
+    assert lanes_doc["agents"]["codex"]["model"] == "gpt-6.2-sol"
+    assert lanes_doc["agents"]["codex"]["reasoning_effort"] == "high"
+    assert lanes_doc["agents"]["codex"]["service_tier"] == "default"
+    assert lanes_doc["agents"]["antigravity"]["model"] == "gemini-4-neon-xhigh"
+    assert lanes_doc["agents"]["antigravity"]["effort"] == "xhigh"
+
+    tmpl_codex_path = REPO_ROOT / "templates" / "isolated_workspace" / ".codex" / "config.toml.tmpl"
+    tmpl_codex = tomllib.loads(tmpl_codex_path.read_text(encoding="utf-8"))
+    assert tmpl_codex["model"] == "gpt-6.2-sol"
+    assert tmpl_codex["model_reasoning_effort"] == "high"
+    assert tmpl_codex["service_tier"] == "default"
+    assert tmpl_codex["features"]["fast_mode"] is False
+
+    tmpl_claude_path = (
+        REPO_ROOT / "templates" / "isolated_workspace" / ".claude" / "settings.json.tmpl"
+    )
+    tmpl_claude = json.loads(tmpl_claude_path.read_text(encoding="utf-8"))
+    assert tmpl_claude["fastMode"] is False
+    assert "hooks" not in tmpl_claude
