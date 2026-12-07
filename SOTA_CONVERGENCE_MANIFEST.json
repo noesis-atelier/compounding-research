@@ -174,13 +174,13 @@
     "src_sha256": "28b1b95c4c2297f1dd0cac0bf9aeb66c301a3f59a5d7eee7d6ae901ed6841b58",
     "templates_sha256": "7e187c8189d5fa5d9efe37c153a8e9cdaf40326a9a25399f4867c5bf54f95da5",
     "trading_prereg_v1": "731bf190a78786d06d449a86a27923ed2a23b3834ae7d1fb457ff8101dc78dbf",
-    "upstream_map_toml": "25e70d0de81fb781cdf84670196b4b8c0d9dd77aea14c0855d5905c75c16cdbc",
+    "upstream_map_toml": "01f8c7ea286dad86a15184dfaa41839e7d24677b6133fbeaba8891e006c7cb02",
     "upstream_md": "a8ef9a079a7f4b62982b28dc848842cb2cb84d0e879165dfcfcca0d47980e7a0",
     "upstream_skills_lock_json": "c55592cce519a957f4cc4e7c6f77eb248307c4198d2bc4ddbe90d9814daf4520",
     "uv_lock": "c16d340e61db4fd3f0ba0b022142e111260c51a11fc23c3499e06096f25cc932",
     "verifier": "b2beeb22b91a817014015ccc74bbf4b7b7479d13c3df71c22189cdb993538879"
   },
-  "manifest_sha256": "9d8d8b02d267053ce3025d90920060d30d6ff5d2091ff8c469e84fe14f422cba",
+  "manifest_sha256": "620c5d391dd8e589afdf750c540f01dade478fae0f6dc943fe1678104b0d1cdd",
   "orca_lanes": [
     "lane-1-literature-memory",
     "lane-2-evolution-sandbox",
