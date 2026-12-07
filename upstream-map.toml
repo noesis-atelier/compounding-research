@@ -348,6 +348,13 @@ upstream = "pydantic"
 feature = "Read-only schema validation and aggregate projection of offline paired S3 verdicts"
 max_loc = 300
 
+[files."scripts/cache_break_diagnostic.py"]
+how = "integrate"
+upstream = "opentelemetry-sdk"
+secondary_upstreams = ["pytest"]
+feature = "Evidence-only >1,024-token prefix-rewrite cache-break diagnostic CLI (pure stdlib)"
+max_loc = 300
+
 [preregistration.trading_v1]
 path = "configs/trading_prereg.v1.json"
 schema_version = "tier0.compounding-trading-prereg.v1"
