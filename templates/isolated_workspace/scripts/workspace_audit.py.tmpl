@@ -295,6 +295,10 @@ def _check_adrs_ports_and_ui(root: Path, cfg: dict[str, Any]) -> list[str]:
                     if any(tag in low for tag in ("<script", "<style", "<iframe")):
                         errors.append(f"Forbidden HTML tag in {item.relative_to(root)}")
 
+    agents_txt = (root / "AGENTS.md").read_text(encoding="utf-8")
+    if len(agents_txt.splitlines()) > 45 or len(agents_txt) > 1600 or "<!--" in agents_txt:
+        errors.append("AGENTS.md fails <=45L/<=1600C/0-comment budget")
+
     if os.environ.get("MAC_BROKER_PORTS", "0").strip() != "0":
         errors.append("MAC_BROKER_PORTS must equal 0")
     return errors

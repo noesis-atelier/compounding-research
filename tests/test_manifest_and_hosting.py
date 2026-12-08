@@ -2461,3 +2461,61 @@ def test_mac_host_script_starts_every_portal_with_upstream_telemetry_off(
     with DagsterInstance.get() as instance:
         assert not instance.is_ephemeral
         assert instance.telemetry_enabled is False
+
+
+def test_agents_md_charter_pillars_overlay_budgets_and_negative_controls(tmp_path: Path) -> None:
+    agents_text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert len(agents_text.splitlines()) <= 45
+    assert len(agents_text) <= 1600
+    assert "<!--" not in agents_text
+
+    # All 4 Cross-Plane SOTA Charter pillars + preserved Rule 7 trading boundary
+    for token in (
+        "Upstream-First Autonomy",
+        "irreducible human gates",
+        "Delete-to-Add",
+        "AGENTS.md <= 45",
+        "<= 1,600",
+        "Anti-False-Green",
+        "verbatim",
+        "exit codes",
+        "handoff prose",
+        "Never read/emit secrets",
+        "127.0.0.1",
+        "MAC_BROKER_PORTS=0",
+        "network_mode: none",
+        "tier0.conviction-universe-rank.v1 <= 2026-10-15",
+    ):
+        assert token in agents_text, f"AGENTS.md missing charter token: {token}"
+
+    for rule_file in sorted((REPO_ROOT / "rules").glob("*.md")):
+        assert rule_file.stat().st_size <= 24_000, rule_file.name
+
+    for skill_md in sorted((REPO_ROOT / ".agents" / "skills").glob("*/SKILL.md")):
+        frontmatter = yaml.safe_load(skill_md.read_text(encoding="utf-8").split("---", 2)[1])
+        assert len(str(frontmatter.get("description", ""))) <= 1024, skill_md.parent.name
+
+    tmpl_text = (REPO_ROOT / "templates" / "isolated_workspace" / "AGENTS.md.tmpl").read_text(
+        encoding="utf-8"
+    )
+    assert len(tmpl_text.splitlines()) <= 45
+    assert len(tmpl_text) <= 1600
+    assert "<!--" not in tmpl_text
+    for token in ("Upstream-First Autonomy", "Delete-to-Add", "Anti-False-Green", "secrets"):
+        assert token in tmpl_text, f"AGENTS.md.tmpl missing charter token: {token}"
+
+    # Negative controls: audit must fail closed on line overflow, char overflow, and HTML comments
+    for label, target_rel, bad_content in (
+        ("line_overflow", "AGENTS.md", "\n".join(f"line {i}" for i in range(46)) + "\n"),
+        ("char_overflow", "AGENTS.md", "a" * 1601),
+        ("html_comment", "AGENTS.md", "# Rules\n<!-- hidden -->\n"),
+        (
+            "tmpl_html_comment",
+            "templates/isolated_workspace/AGENTS.md.tmpl",
+            "# Rules\n<!-- hidden -->\n",
+        ),
+    ):
+        repo = _copy_audit_workspace(tmp_path / label)
+        (repo / target_rel).write_text(bad_content, encoding="utf-8")
+        errs = run_audit(repo)
+        assert any(target_rel in msg and "budget" in msg for msg in errs), (label, errs)
