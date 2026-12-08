@@ -183,6 +183,10 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         assert status.stdout.strip() == ""
         for name in ("CLAUDE.md", "GEMINI.md"):
             assert (dest / name).read_bytes() == b"@AGENTS.md\n"
+        agents_text = (dest / "AGENTS.md").read_text("utf-8")
+        assert len(agents_text.splitlines()) <= 45
+        assert len(agents_text) <= 1600
+        assert "<!--" not in agents_text
         assert not (dest / ".claude/rules").exists()
         pre_push = dest / ".git" / "hooks" / "pre-push"
         assert os.access(pre_push, os.X_OK)
@@ -279,6 +283,19 @@ def test_provision_isolated_workspace_end_to_end_without_network(
         assert audit_spec is not None and audit_spec.loader is not None
         audit_mod = importlib.util.module_from_spec(audit_spec)
         audit_spec.loader.exec_module(audit_mod)
+        assert audit_mod.run_audit(dest) == []
+
+        orig_agents = (dest / "AGENTS.md").read_text("utf-8")
+        try:
+            for bad_agents in (
+                "# Rules\n<!-- hidden -->\n",
+                "x" * 1601,
+                "\n".join(f"line {i}" for i in range(46)) + "\n",
+            ):
+                (dest / "AGENTS.md").write_text(bad_agents, encoding="utf-8")
+                assert any("AGENTS.md" in err for err in audit_mod.run_audit(dest))
+        finally:
+            (dest / "AGENTS.md").write_text(orig_agents, encoding="utf-8")
         assert audit_mod.run_audit(dest) == []
 
         summary, lane_v = load_and_validate_orca(

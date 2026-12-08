@@ -757,6 +757,10 @@ def _audit_runtime_instructions(repo_root: Path) -> list[str]:
                 config = parse(path.read_text("utf-8"))
                 if "hooks" in config or "hooks" in config.get("features", {}):
                     errors.append(f"Remove project hooks from {path.relative_to(repo_root)}")
+        agents = root / ("AGENTS.md" + suffix)
+        atxt = agents.read_text("utf-8") if agents.is_file() else None
+        if atxt is None or len(atxt.splitlines()) > 45 or len(atxt) > 1600 or "<!--" in atxt:
+            errors.append(f"{agents.relative_to(repo_root)} fails <=45L/<=1600C/0-comment budget")
         claude = root / ("CLAUDE.md" + suffix)
         if not claude.is_file() or claude.read_bytes() != b"@AGENTS.md\n":
             errors.append(f"{claude.relative_to(repo_root)} must contain only @AGENTS.md")

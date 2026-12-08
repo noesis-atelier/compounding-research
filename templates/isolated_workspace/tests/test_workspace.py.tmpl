@@ -31,6 +31,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_workspace_privacy_and_governance_audit_passes() -> None:
     assert run_audit(ROOT) == []
+    agents_txt = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert len(agents_txt.splitlines()) <= 45
+    assert len(agents_txt) <= 1600
+    assert "<!--" not in agents_txt
 
 
 def test_monty_sandbox_blocks_imports_and_runs_pure_math() -> None:
