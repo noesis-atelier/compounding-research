@@ -23,13 +23,13 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | **P4** | `hftbacktest` | [nkaz001/hftbacktest](https://github.com/nkaz001/hftbacktest) | MIT | Vectorized Rust L1/L2 queue-modeling replay (delegated to active public successor `noesis`) |
 | **P4** | `polars` | [pola-rs/polars](https://github.com/pola-rs/polars) | MIT | Zero-copy Arrow columnar ETL & PIT feature tables |
 | **P4** | `duckdb` | [duckdb/duckdb](https://github.com/duckdb/duckdb) | MIT | Embedded analytical SQL engine for pre-wall Parquet & ledger queries |
-| **P5** | `inspect-ai` | [UKGovernmentBEIS/inspect_ai](https://github.com/UKGovernmentBEIS/inspect_ai) | MIT | Task-based safety/governance evaluation framework (`v0.3.292`) & `Inspect View` (`:7575`) |
+| **P5** | `inspect-ai` | [UKGovernmentBEIS/inspect_ai](https://github.com/UKGovernmentBEIS/inspect_ai) | MIT | Task-based safety/governance evaluation framework (`v0.3.294`) & `Inspect View` (`:7575`) |
 | **P5** | `harbor` | [harbor-framework/harbor](https://github.com/harbor-framework/harbor) | Apache-2.0 | Multi-trial state-based container grading harness & RL/eval rollout engine (`Terminal-Bench 4.1.0`) |
 | **P5** | `pydantic-monty` | [pydantic/monty](https://github.com/pydantic/monty) | MIT | Sub-millisecond Rust-isolated Python sandbox (`v1.7.0`) for untrusted code evaluation |
 | **P5** | `microsandbox` | [superradcompany/microsandbox](https://github.com/superradcompany/microsandbox) | Apache-2.0 | Hardware-isolated `libkrun` microVM execution target for untrusted agent steps |
 | **P5** | `openhands` | [OpenHands/OpenHands](https://github.com/OpenHands/OpenHands) | MIT | Sandboxed long-horizon engineering execution harness |
 | **P5** | `promptfoo` | [promptfoo/promptfoo](https://github.com/promptfoo/promptfoo) | MIT | Declarative YAML policy-matrix & OWASP multi-model red-team CLI (`v0.126.0`) |
-| **P5** | `skillevaluator` | [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Apache-2.0 | Offline multi-tier agent skill quality, deduplication & security auditor (`v1.2.1`) |
+| **P5** | `skillevaluator` | [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Apache-2.0 | Offline multi-tier agent skill quality, deduplication & security auditor (`v1.3.1`) |
 | **P6** | `dagster` | [dagster-io/dagster](https://github.com/dagster-io/dagster) | Apache-2.0 | Software-defined asset orchestration (`:3000`) & lineage graphs |
 | **P6** | `mlflow` | [mlflow/mlflow](https://github.com/mlflow/mlflow) | Apache-2.0 | Cumulative trial `N` ledger, artifact registry & OTel traces (`:5000` / `:5050`) |
 | **P6** | `optuna` | [optuna/optuna](https://github.com/optuna/optuna) | MIT | Multi-objective HPO storage paired with `optuna-dashboard` (`:8080`) |
@@ -38,7 +38,7 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 | **P6** | `prometheus-client` | [prometheus/client_python](https://github.com/prometheus/client_python) | Apache-2.0 | Official Python Prometheus exposition client (`:9464` in `telemetry.py`) |
 | **P6** | `grafana` | [grafana/grafana](https://github.com/grafana/grafana) | AGPL-3.0 | Self-hosted observability dashboards (`v11.5.2`, `:3001`) backed by Prometheus |
 | **P6** | `opentelemetry-sdk` | [open-telemetry/opentelemetry-python](https://github.com/open-telemetry/opentelemetry-python) | Apache-2.0 | Standard OpenTelemetry trace & metric instrumentation SDK |
-| **P6** | `uv` | [astral-sh/uv](https://github.com/astral-sh/uv) | Apache-2.0 OR MIT | Deterministic Python 3.13 resolver (`v0.13.10`), `uv.lock` provenance & `uv audit` |
+| **P6** | `uv` | [astral-sh/uv](https://github.com/astral-sh/uv) | Apache-2.0 OR MIT | Deterministic Python 3.13 resolver (`v0.13.11`), `uv.lock` provenance & `uv audit` |
 | **P6** | `orca` | [stablyai/orca](https://github.com/stablyai/orca) | MIT | Multi-model worktree & lane orchestrator (`v1.4.280`, `orca.yaml` + `convergence-lanes.yaml`) |
 | **P6** | `pydantic` | [pydantic/pydantic](https://github.com/pydantic/pydantic) | MIT | Frozen Pydantic v2 typed contract schema engine (`contracts.py`) |
 | **P7** | `skfolio` | [skfolio/skfolio](https://github.com/skfolio/skfolio) | BSD-3-Clause | `CombinatorialPurgedCV` (`MIN_CPCV_SAMPLES = 16`) |
@@ -88,7 +88,7 @@ Every hosted platform, discovery optimizer, sandbox runtime, and verification or
 
 ## Verification runner and Track A wire contract
 
-The repository configures prek 0.5.12 (MIT) in `prek.toml`. Its built-in checks validate TOML, JSON and merge markers. Python lint and formatting use the project's locked Ruff. [prek source at the verified revision](https://github.com/j178/prek/tree/5070d935fbb405eeeb28f95a7e745d2e65120492)
+The repository configures prek 0.6.0 (MIT) in `prek.toml`. Its built-in checks validate TOML, JSON and merge markers. Python lint and formatting use the project's locked Ruff. [prek source at the verified revision](https://github.com/j178/prek/tree/1127217ab221fe729a924cbd40a9b07677e0b75e)
 
 The research exporter uses the Pydantic v2 input model, ranking function and output serializer from Noesis commit `b7ee85e5bdc470a42f95c66f7e530a603361b743`. The exporter's separate uv script lock keeps the Noesis dependency tree outside the general research environment. [Noesis ADR-0035](https://github.com/seathatflowsinourveins/noesis/blob/b7ee85e5bdc470a42f95c66f7e530a603361b743/docs/adr/ADR-0035.md)
 

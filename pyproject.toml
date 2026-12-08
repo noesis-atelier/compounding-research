@@ -9,7 +9,7 @@ dependencies = [
     "dspy>=3.5.0",
     "duckdb>=2.0.1",
     "gepa>=0.1.4",
-    "inspect-ai>=0.3.292",
+    "inspect-ai>=0.3.294",
     "marimo>=0.26.0",
     "mlflow>=3.18.0",
     "opentelemetry-api>=1.30.0",
@@ -54,11 +54,11 @@ formal = [
     "z3-solver>=5.4.0",
 ]
 causal = [
-    "doubleml>=0.11.0",
+    "doubleml>=0.11.5",
     "mapie>=1.6.0",
 ]
 skills = [
-    "skillevaluator>=1.2.1",
+    "skillevaluator>=1.3.1",
 ]
 
 [dependency-groups]
@@ -67,8 +67,8 @@ dev = [
     "hypothesis>=6.120.0",
     "pytest>=9.0.0",
     "ruff>=0.17.0",
-    "skillevaluator>=1.2.1",
-    "ty>=0.0.112",
+    "skillevaluator>=1.3.1",
+    "ty>=1.0.0",
 ]
 
 [build-system]
