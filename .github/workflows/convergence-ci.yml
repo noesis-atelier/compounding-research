@@ -51,8 +51,8 @@ jobs:
           ZIZMOR_BIN="$(find "$TOOLS_TMP/zizmor-bin" -type f -name zizmor | head -n 1)"
           sudo install -m 0755 "$ZIZMOR_BIN" /usr/local/bin/zizmor
           curl -fsSL -o "$TOOLS_TMP/trivy.tar.gz" \
-            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
-          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $TOOLS_TMP/trivy.tar.gz" | sha256sum -c -
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $TOOLS_TMP/trivy.tar.gz" | sha256sum -c -
           sudo tar -xzf "$TOOLS_TMP/trivy.tar.gz" -C /usr/local/bin trivy
           curl -fsSL -o "$TOOLS_TMP/syft.tar.gz" \
             https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
@@ -63,7 +63,7 @@ jobs:
           echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $TOOLS_TMP/osv-scanner" | sha256sum -c -
           sudo install -m 0755 "$TOOLS_TMP/osv-scanner" /usr/local/bin/osv-scanner
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           enable-cache: true
       - name: Sync Python 3.13 environment

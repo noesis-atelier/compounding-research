@@ -21,4 +21,4 @@ jobs:
     uses: noesis-atelier/.github/.github/workflows/_tier0-security-gate.yml@f5e09ab77dd67173f4f2ea8ef534543fc667c7ad # main
     with:
       zizmor-version: "1.33.1"
-      trivy-version: "v0.76.2"
+      trivy-version: "v0.77.0"
